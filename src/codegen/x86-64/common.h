@@ -35,6 +35,7 @@ typedef struct X86Fn {
 	uint64_t *saves;
 
 	PMove *moves;
+	PMove *pm_regs;
 	PMAction *acts;
 
 	uint64_t *frees;

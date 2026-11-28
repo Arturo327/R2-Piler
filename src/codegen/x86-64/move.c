@@ -33,7 +33,7 @@ static void make_action (X86Fn *f, const PMAction *a)
 
 void x86_parallel_move (X86Fn *f, PMove *moves, uint32_t count)
 {
-	uint32_t n = parallel_actions(moves, count, f->acts);
+	uint32_t n = parallel_actions(moves, count, f->acts, f->pm_regs);
 
 	for (uint32_t i = 0; i < n; i++)
 		make_action(f, f->acts + i);

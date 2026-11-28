@@ -10,7 +10,6 @@ typedef struct Shrink {
 
 	uint32_t blocks;
 	uint32_t words;
-	uint32_t epoch;
 
 	uint64_t *dom;
 	uint64_t *ndom;
@@ -21,6 +20,13 @@ typedef struct Shrink {
 
 	uint32_t *first;
 	uint32_t *adj;
+	uint32_t *rfirst;
+	uint32_t *radj;
+	uint32_t *rcur;
+	uint32_t *iters;
+	uint32_t *order;
+	const uint32_t *walk_first;
+	const uint32_t *walk_adj;
 	uint32_t *stack;
 	uint32_t *stamp;
 
@@ -31,6 +37,7 @@ typedef struct Shrink {
 } Shrink;
 
 static uint32_t save_at (Shrink *s, uint32_t b);
+static void build_reverse (Shrink *s);
 
 static void touch_live (Shrink *s, uint32_t b, uint32_t p, const uint64_t *live)
 {
@@ -158,6 +165,29 @@ static void build_adj (Shrink *s)
 			s->adj[s->first[b] + k] = blk->succ[k];
 		s->first[b + 1] = s->first[b] + blk->succ_count;
 	}
+	build_reverse(s);
+}
+
+static void build_reverse (Shrink *s)
+{
+	uint32_t blocks = s->blocks;
+	uint32_t edges = s->first[blocks];
+
+	s->rfirst = arena_alloc(s->arena, (size_t)(blocks + 1) * sizeof(uint32_t));
+	s->radj = arena_alloc(s->arena, (size_t)(edges ? edges : 1) * sizeof(uint32_t));
+	s->rcur = arena_alloc(s->arena, (size_t)blocks * sizeof(uint32_t));
+	memset(s->rfirst, 0, (size_t)(blocks + 1) * sizeof(uint32_t));
+	for (uint32_t b = 0; b < blocks; b++) {
+		for (uint32_t e = s->first[b]; e < s->first[b + 1]; e++)
+			s->rfirst[s->adj[e] + 1]++;
+	}
+	for (uint32_t b = 0; b < blocks; b++)
+		s->rfirst[b + 1] += s->rfirst[b];
+	memcpy(s->rcur, s->rfirst, (size_t)blocks * sizeof(uint32_t));
+	for (uint32_t b = 0; b < blocks; b++) {
+		for (uint32_t e = s->first[b]; e < s->first[b + 1]; e++)
+			s->radj[s->rcur[s->adj[e]]++] = b;
+	}
 }
 
 static void mark_reach (Shrink *s)
@@ -189,21 +219,61 @@ static uint32_t block_depth (Shrink *s, uint32_t b)
 		depth += (uint32_t)__builtin_popcountll(row[w]);
 	return depth;
 }
+static uint32_t dfs_walk (Shrink *s, uint32_t root, uint32_t mark, int post)
+{
+	uint32_t sp = 0;
+	uint32_t n = 0;
 
+	s->stack[sp++] = root;
+	s->stamp[root] = mark;
+	s->iters[root] = s->walk_first[root];
+	while (sp) {
+		uint32_t u = s->stack[sp - 1];
 
-static int reaches (Shrink *s, uint32_t from, uint32_t to);
+		if (s->iters[u] == s->walk_first[u + 1]) {
+			if (post) s->order[n++] = u;
+			sp--;
+			continue;
+		}
+		uint32_t v = s->walk_adj[s->iters[u]++];
+		if (s->stamp[v]) continue;
+		s->stamp[v] = mark;
+		s->iters[v] = s->walk_first[v];
+		s->stack[sp++] = v;
+	}
+	return n;
+}
 
 static void mark_cyclic (Shrink *s)
 {
+	uint32_t n = 0;
+
 	memset(s->cyclic, 0, s->blocks);
+	memset(s->stamp, 0, (size_t)s->blocks * sizeof(uint32_t));
+	s->walk_first = s->first;
+	s->walk_adj = s->adj;
 	for (uint32_t b = 0; b < s->blocks; b++) {
-		if (!s->reach[b]) continue;
-		for (uint32_t e = s->first[b]; e < s->first[b + 1]; e++) {
-			if (reaches(s, s->adj[e], b)) {
-				s->cyclic[b] = 1;
-				break;
-			}
-		}
+		if (s->reach[b] && !s->stamp[b])
+			n += dfs_walk(s, b, 1, 1);
+	}
+
+	memset(s->stamp, 0, (size_t)s->blocks * sizeof(uint32_t));
+	s->walk_first = s->rfirst;
+	s->walk_adj = s->radj;
+	for (uint32_t i = n; i-- > 0;) {
+		uint32_t root = s->order[i];
+		uint32_t comp = i + 1;
+		uint32_t count = 0;
+
+		if (s->stamp[root]) continue;
+		dfs_walk(s, root, comp, 0);
+		for (uint32_t b = 0; b < s->blocks; b++)
+			if (s->stamp[b] == comp) count++;
+		for (uint32_t b = 0; b < s->blocks; b++)
+			if (s->stamp[b] == comp) s->cyclic[b] = count > 1;
+		if (count > 1) continue;
+		for (uint32_t e = s->first[root]; e < s->first[root + 1]; e++)
+			if (s->adj[e] == root) s->cyclic[root] = 1;
 	}
 }
 
@@ -294,28 +364,6 @@ static int dom_step (Shrink *s)
 	s->ndom = old_dom;
 	s->ndom_row = old_rows;
 	return changed;
-}
-
-static int reaches (Shrink *s, uint32_t from, uint32_t to)
-{
-	uint32_t sp = 0;
-
-	s->epoch++;
-	s->stack[sp++] = from;
-	s->stamp[from] = s->epoch;
-	while (sp) {
-		uint32_t u = s->stack[--sp];
-
-		if (u == to) return 1;
-		for (uint32_t e = s->first[u]; e < s->first[u + 1]; e++) {
-			uint32_t v = s->adj[e];
-
-			if (s->stamp[v] == s->epoch) continue;
-			s->stamp[v] = s->epoch;
-			s->stack[sp++] = v;
-		}
-	}
-	return 0;
 }
 
 static uint32_t save_at (Shrink *s, uint32_t b)
@@ -440,6 +488,8 @@ static void shrink_alloc (Shrink *s)
 	s->saved = arena_alloc(s->arena, (size_t)s->blocks * sizeof(uint64_t));
 	s->stack = arena_alloc(s->arena, (size_t)s->blocks * sizeof(uint32_t));
 	s->stamp = arena_alloc(s->arena, (size_t)s->blocks * sizeof(uint32_t));
+	s->iters = arena_alloc(s->arena, (size_t)s->blocks * sizeof(uint32_t));
+	s->order = arena_alloc(s->arena, (size_t)s->blocks * sizeof(uint32_t));
 	s->reach = arena_alloc(s->arena, s->blocks);
 	s->is_exit = arena_alloc(s->arena, s->blocks);
 	s->cyclic = arena_alloc(s->arena, s->blocks);

@@ -123,6 +123,7 @@ typedef struct RegAlloc {
 	uint64_t *tmp;
 
 	EdgeMove *moves;
+	uint32_t *move_seen;
 	uint32_t move_cap;
 	uint32_t move_count;
 

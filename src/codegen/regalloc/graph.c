@@ -7,15 +7,15 @@ static void alloc_graph (Graph *g)
 	Arena *a = g->cr->arena;
 	uint32_t regs = g->cr->fn->reg_count;
 	uint32_t blocks = g->cr->ctx->block_count;
-	size_t adj_bytes = (size_t)g->cap * g->stride * sizeof(uint64_t);
+	size_t adj_bytes = (size_t)g->node_cap * g->stride * sizeof(uint64_t);
 
-	g->nodes = arena_alloc(a, (size_t)g->cap * sizeof(CRNode));
+	g->nodes = arena_alloc(a, (size_t)g->node_cap * sizeof(CRNode));
 	g->adj = arena_alloc(a, adj_bytes);
 	g->live = arena_alloc(a, (size_t)g->stride * sizeof(uint64_t));
 	g->vlive = arena_alloc(a, (size_t)((regs + 63) >> 6) * sizeof(uint64_t));
 	g->id = arena_alloc(a, (size_t)regs * sizeof(uint32_t));
 	g->root = arena_alloc(a, (size_t)regs * sizeof(uint32_t));
-	g->stack = arena_alloc(a, (size_t)g->cap * sizeof(uint32_t));
+	g->stack = arena_alloc(a, (size_t)g->node_cap * sizeof(uint32_t));
 	g->cfg_first = arena_alloc(a, (size_t)(blocks + 1) * sizeof(uint32_t));
 	g->order = arena_alloc(a, (size_t)blocks * sizeof(uint32_t));
 	g->aff = arena_alloc(a, (size_t)g->cap * sizeof(Affinity));
@@ -30,7 +30,7 @@ static void init_rows (Graph *g)
 {
 	uint64_t *row = g->adj;
 
-	for (uint32_t i = 0; i < g->cap; i++) {
+	for (uint32_t i = 0; i < g->node_cap; i++) {
 		g->nodes[i].row = row;
 		row += g->stride;
 	}
@@ -128,6 +128,19 @@ static void build_neighbors (Graph *g)
 	visit_edges(g, 1);
 }
 
+static uint32_t graph_node_cap (ColorRegs *cr)
+{
+	uint32_t n = 0;
+
+	for (uint32_t v = 0; v < cr->fn->reg_count; v++) {
+		uint32_t r = cr->regs[v].cstate == VR_ALIAS ? cr->regs[v].slot : v;
+		Reg *reg = cr->regs + r;
+
+		if (reg->cstate == VR_MEM && reg->uses && !reg_addressed(cr->fn, r)) n++;
+	}
+	return n ? (n < GRAPH_MAX_NODES ? n : GRAPH_MAX_NODES) : 1;
+}
+
 void make_graph (ColorRegs *cr, Graph *g)
 {
 	uint32_t regs = cr->fn->reg_count;
@@ -135,7 +148,8 @@ void make_graph (ColorRegs *cr, Graph *g)
 	memset(g, 0, sizeof(Graph));
 	g->cr = cr;
 	g->cap = regs < GRAPH_MAX_NODES ? regs : GRAPH_MAX_NODES;
-	g->stride = (g->cap + 63) >> 6;
+	g->node_cap = graph_node_cap(cr);
+	g->stride = (g->node_cap + 63) >> 6;
 	g->pal = cr->ctx->arch->caller_mask | cr->ctx->arch->callee_mask;
 
 	alloc_graph(g);
@@ -153,7 +167,7 @@ static uint32_t add_node (Graph *g, uint32_t v)
 	if (g->id[r] != GRAPH_NO_NODE) return g->id[r];
 	if (reg->cstate != VR_MEM || !reg->uses) return GRAPH_NO_NODE;
 	if (reg_addressed(g->cr->fn, r)) return GRAPH_NO_NODE;
-	if (g->node_num >= g->cap) return GRAPH_NO_NODE;
+	if (g->node_num >= g->node_cap) return GRAPH_NO_NODE;
 
 	CRNode *n = g->nodes + g->node_num;
 	n->vreg = r;

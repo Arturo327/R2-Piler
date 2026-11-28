@@ -73,6 +73,7 @@ static void init_x86_fn (X86Fn *f, IR *ir)
 	f->saves = arena_alloc(f->cg->arena, (size_t)(max_instrs + 1) * sizeof(uint64_t));
 	f->frees = arena_alloc(f->cg->arena, (size_t)(max_instrs + 1) * sizeof(uint64_t));
 	f->moves = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMove));
+	f->pm_regs = arena_alloc(f->cg->arena, PM_MAX_REGS * sizeof(PMove));
 	f->acts = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMAction));
 }
 

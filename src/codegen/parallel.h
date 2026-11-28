@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define PM_SLOT (-1)
+#define PM_MAX_REGS 64
 
 typedef struct PMove {
 	int8_t from;
@@ -29,6 +30,6 @@ typedef struct PMAction {
 	uint32_t slot;
 } PMAction;
 
-uint32_t parallel_actions (PMove *moves, uint32_t count, PMAction *out);
+uint32_t parallel_actions (PMove *moves, uint32_t count, PMAction *out, PMove *regs);
 
 #endif

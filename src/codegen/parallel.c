@@ -1,9 +1,7 @@
 #include "codegen/parallel.h"
 
-#define PM_MAX_REGS 64
-
 typedef struct PMPlan {
-	PMove regs[PM_MAX_REGS];
+	PMove *regs;
 	PMAction *out;
 	uint64_t done;
 	uint32_t count;
@@ -135,11 +133,12 @@ static void plan_regs (PMove *moves, uint32_t count, PMPlan *p)
 	}
 }
 
-uint32_t parallel_actions (PMove *moves, uint32_t count, PMAction *out)
+uint32_t parallel_actions (PMove *moves, uint32_t count, PMAction *out, PMove *regs)
 {
 	PMPlan plan;
 	uint32_t n = plan_stores(moves, count, out);
 
+	plan.regs = regs;
 	plan.out = out + n;
 	plan_regs(moves, count, &plan);
 	n += plan.actions;

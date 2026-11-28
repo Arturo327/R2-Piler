@@ -5,6 +5,8 @@
 #include <string.h>
 
 #define MAX_HOMES_SIZE (4u << 20)
+#define MOVE_SEEN_SIZE 256u
+#define MOVE_KEY(f, t) (((uint32_t)((f) + 2) & 15u) * 16u + ((uint32_t)((t) + 2) & 15u))
 
 static void count_defs (IR *ir, IRFn *fn, Reg *regs)
 {
@@ -433,24 +435,14 @@ static void grow_moves (RegAlloc *ra)
 	ra->moves = arena_realloc(ra->arena, ra->moves, old_size, new_size);
 	ra->move_cap = cap;
 }
-
-static int edge_move_seen (RegAlloc *ra, uint32_t first, int8_t from, int8_t to)
-{
-	for (uint32_t i = first; i < ra->move_count; i++) {
-		EdgeMove *m = ra->moves + i;
-
-		if (m->from == from && m->to == to) return 1;
-	}
-	return 0;
-}
-
 static void add_edge_move (RegAlloc *ra, uint32_t first, uint32_t vreg, int8_t from, int8_t to)
 {
 	if (from == to || from == VR_NO_HOME || to == VR_NO_HOME) return;
-	if (edge_move_seen(ra, first, from, to)) return;
+	if (ra->move_seen[MOVE_KEY(from, to)] == first + 1) return;
 
 	if (ra->move_count == ra->move_cap) grow_moves(ra);
 
+	ra->move_seen[MOVE_KEY(from, to)] = first + 1;
 	EdgeMove *m = ra->moves + ra->move_count++;
 	m->vreg = vreg;
 	m->from = from;
@@ -702,6 +694,8 @@ static void init_state (RegAlloc *ra)
 	memset(ra->ctx->dead, 0, count);
 
 	if (!ra->words || ra->spill_all) return;
+	ra->move_seen = arena_alloc(ra->arena, MOVE_SEEN_SIZE * sizeof(uint32_t));
+	memset(ra->move_seen, 0, MOVE_SEEN_SIZE * sizeof(uint32_t));
 	alloc_regalloc(ra);
 	build_cfg(ra);
 	partition(ra);
