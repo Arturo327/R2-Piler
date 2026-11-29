@@ -26,7 +26,7 @@ un cast explícito.
 - Interoperabilidad con C vía declaraciones `extern fn` / `extern var`, que no llevan cuerpo ni init y se emiten con su nombre C sin mangling; una `extern fn` puede terminar en `, ...` sin tipo (`printf`). Ver §8.1.
 - Visibilidad top-level: privado por defecto (`pub` para exportar a nivel R2) y `export` para exponer un símbolo plano enlazable desde C, también en structs/uniones/enums/`type`/`newtype`. Un fichero puede renombrar su módulo con `module "nombre";`, que sustituye al nombre derivado de la ruta. Ver §9.1.
 - Scopes de bloque con shadowing entre scopes.
-- Entry point: `pub fn main() : i64`.
+- Entry point: `pub fn main() : i64`, con argumentos opcionales (`argc`/`argv`, ver §11).
 - La salida es assembly x86-64 AT&T; el binario se obtiene ensamblando (p. ej. `gcc prog.s -o prog`).
 
 Un error en cualquier fase aborta la compilación antes de la siguiente; los warnings no.
@@ -640,7 +640,7 @@ Un `static var cb : Op = suma;` guarda el puntero en almacenamiento estático y 
 - Por defecto cada `fn`/`var`/`arr` top-level es **privada del fichero**: no es visible desde otros módulos.
 - `pub fn`, `pub var`, `pub arr` los hacen públicos; también se acepta `pub` en `enum`, `struct`, `union`/`packed` y `type`/`newtype`. `export` se acepta en los mismos sitios que `pub` salvo `extern`; en tipos fija su nombre plano en la cabecera y en el `.r2i`.
 - `pub` solo vale en top-level (`'pub' is only valid on top-level declarations`). `pub extern` sí existe: expone una declaración C con su nombre plano en el `.r2i` (una `extern` sin `pub` sigue siendo privada del fichero y no se expone). `pub static` no existe (error de parser: `'static' cannot be 'pub'`).
-- `fn main` debe ser `pub fn main() : i64`: `'main' must be declared as 'pub fn main() : i64'`.
+- `fn main` debe ser `pub`, devolver `i64` y usar una de las firmas de §11; cualquier otra firma da el error de `'main' must be declared as ...` indicado allí.
 - **`export`** es el inverso de `extern`: expone una definición R2 con su **nombre C plano** para llamarla desde C (`export fn callback(...)` → símbolo `callback`; `export var contador` → símbolo `contador`). Implica `pub`, vale para `fn`/`var`/`arr` y para `struct`/`union`/`packed`/`enum`/`type`/`newtype`, y no se combina con `pub` ni con `extern` (`'export' cannot be combined with 'pub'` y viceversa; `expected a declaration after 'export'`). Los símbolos planos siguen protegidos por los prefijos reservados y `main` no se puede exportar (`'main' cannot be exported`). Un nombre exportado que sea keyword de C/C++ es error (`exported name 'int' is a C/C++ keyword; rename it`).
 - **ABI de `export`**: como el símbolo es plano, la firma debe ser representable en C. Se rechazan los `export fn` con structs por valor en parámetros o retorno (`export functions cannot take structs by value yet`, `... cannot return structs by value yet`), con slices como parámetro (`export functions cannot take slice parameters`), con retorno array/slice (`export functions cannot return arrays or slices yet`) y con multi-retorno (`export functions cannot return multiple values yet`). Los parámetros `&T` sí valen (se traducen a `T *`).
 - **Tipos alcanzables**: toda firma, tipo global o campo alcanzable desde una declaración `export` debe ser a su vez `export`; si no, error (`export declaration exposes non-export type 'T'`). Así la cabecera puede nombrar todos los tipos que aparecen en la API.
@@ -718,7 +718,13 @@ Un `static var cb : Op = suma;` guarda el puntero en almacenamiento estático y 
 
 ## 11. Entry point y salida
 
-- El entry point es exactamente `pub fn main() : i64`, sin parámetros. Su valor de retorno es el exit code del programa.
+- El entry point es `pub fn main() : i64` y admite estas firmas (los nombres de los parámetros son libres):
+  - `pub fn main() : i64`.
+  - `pub fn main(argc : i32) : i64` o con `i64`.
+  - `pub fn main(args : (ptr i8)[]) : i64` o con `(ptr u8)[]`: `args.len` vale `argc` y `args[i]` es el string `argv[i]`.
+  - `pub fn main(argc : i32|i64, argv : ptr ptr i8|u8) : i64`: equivalente a `int argc, char **argv` de C; `argv[argc]` es `NULL`.
+  - Cualquier otra aridad o tipo es error: `'main' must be declared as 'pub fn main() : i64', 'pub fn main(argc : i32|i64) : i64', 'pub fn main(args : (ptr i8)[]|(ptr u8)[]) : i64' or 'pub fn main(argc : i32|i64, argv : ptr ptr i8|u8) : i64'`.
+- El wrapper generado conserva `argc`/`argv` aunque haya inicializadores dinámicos de globales. El valor de retorno de `main` es el exit code del programa.
 - Los inits dinámicos de las globales se ejecutan antes de `main` (ver la sección 9).
 - Los prefijos `__r2_` y `_r2_` están reservados a nivel top-level y los rechaza el compilador (`identifiers starting with '__r2_' are reserved` / `identifiers starting with '_r2_' are reserved`). Las locales y los parámetros pueden empezar por ellos.
 - Si el programa no define `main`, se genera assembly igualmente.

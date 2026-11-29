@@ -33,6 +33,7 @@ typedef struct X86Fn {
 	uint32_t *blocks;
 	EdgeMoves *edges;
 	uint64_t *saves;
+	uint8_t *stub_done;
 
 	PMove *moves;
 	PMove *pm_regs;
@@ -110,6 +111,7 @@ void x86_make_ld_local (X86Fn *f, IRInstr *i);
 void x86_make_str_local (X86Fn *f, IRInstr *i);
 
 void x86_make_edge (X86Fn *f, uint32_t at, int taken);
+void x86_make_stubs_at (X86Fn *f, uint32_t label, int guarded);
 void x86_make_stubs (X86Fn *f);
 
 void x86_parallel_move (X86Fn *f, PMove *moves, uint32_t count);

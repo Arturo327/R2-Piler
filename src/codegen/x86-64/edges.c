@@ -27,20 +27,46 @@ void x86_make_edge (X86Fn *f, uint32_t at, int taken)
 	x86_parallel_move(f, f->moves, count);
 }
 
+static int stub_needed (X86Fn *f, uint32_t i)
+{
+	IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
+
+	if (in->op != IR_JZ && in->op != IR_JNZ) return 0;
+	if (f->regs[in->src1].cstate == VR_CONST) return 0;
+	return f->ctx.edges[i].taken != 0 && !f->stub_done[i];
+}
+
+static void make_stub (X86Fn *f, uint32_t i, int jump)
+{
+	IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
+
+	cg_printf(f->cg, ".LE%u:\n", f->fn->start + i);
+	x86_make_edge(f, i, 1);
+	if (jump) cg_printf(f->cg, "\tjmp .L%u\n", in->target);
+	f->stub_done[i] = 1;
+}
+
+void x86_make_stubs_at (X86Fn *f, uint32_t label, int guarded)
+{
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < f->fn->count; i++) {
+		IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
+
+		if (stub_needed(f, i) && in->target == label) n++;
+	}
+	if (!n) return;
+	if (guarded) cg_printf(f->cg, "\tjmp .L%u\n", label);
+	for (uint32_t i = 0; i < f->fn->count; i++) {
+		IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
+
+		if (!stub_needed(f, i) || in->target != label) continue;
+		make_stub(f, i, --n != 0);
+	}
+}
+
 void x86_make_stubs (X86Fn *f)
 {
-	IR *ir = f->cg->ir;
-	IRFn *fn = f->fn;
-
-	for (uint32_t i = 0; i < fn->count; i++) {
-		IRInstr *in = ir->instrs + fn->start + i;
-
-		if (in->op != IR_JZ && in->op != IR_JNZ) continue;
-		if (f->regs[in->src1].cstate == VR_CONST) continue;
-		if (!f->ctx.edges[i].taken) continue;
-
-		cg_printf(f->cg, ".LE%u:\n", f->fn->start + i);
-		x86_make_edge(f, i, 1);
-		cg_printf(f->cg, "\tjmp .L%u\n", in->target);
-	}
+	for (uint32_t i = 0; i < f->fn->count; i++)
+		if (stub_needed(f, i)) make_stub(f, i, 1);
 }

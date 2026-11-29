@@ -1,5 +1,7 @@
 #include "codegen/x86-64/common.h"
 
+#include <string.h>
+
 static int make_data_instr (X86Fn *f, IRInstr *i, int *n)
 {
 	switch (i->op)
@@ -109,7 +111,10 @@ static void make_body (X86Fn *f)
 
 	while (i < fn->count) {
 		instr = ir->instrs + fn->start + i;
-		if (instr->op == IR_LABEL) dead = 0;
+		if (instr->op == IR_LABEL) {
+			x86_make_stubs_at(f, instr->target, i != 0 && !dead);
+			dead = 0;
+		}
 		if (dead) {
 			i++;
 			continue;
@@ -148,6 +153,7 @@ void x86_make_fn (X86Fn *f)
 	}
 	uint32_t idx = (uint32_t)(fn - c->ir->fns);
 
+	memset(f->stub_done, 0, fn->count);
 	if (idx == c->ir->init_fn && fn->count > 1) {
 		cg_printf(c, "\tcmpb $0, __r2_init_guard_%s(%%rip)\n", c->ir->mod);
 		cg_printf(c, "\tjne .LIG%u\n", idx);

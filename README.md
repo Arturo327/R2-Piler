@@ -11,7 +11,7 @@ assembly. The result links with `gcc`; there is no runtime library to ship.
 ## Status
 
 R2-Piler is a work in progress, but the implemented subset is usable and well
-tested: `make test` passes 639 fixtures and `make bench` passes 200 executable
+tested: `make test` passes 641 fixtures and `make bench` passes 207 executable
 assembly fixtures at `-O0` through `-O3`.
 
 The only working backend is **x86-64** (System V AMD64 ABI); ARM, RISC-V and
@@ -69,8 +69,8 @@ scope exit.
   scope. Only public declarations are visible; imported interfaces are read
   from `.r2i` files and transitive dependencies are loaded automatically.
 - Visibility: top-level names are file-private by default; `pub` makes them
-  public and `export` gives them a plain C-linkable name. `main` must be
-  `pub fn main() : i64`.
+  public and `export` gives them a plain C-linkable name. `main` is
+  `pub fn main() : i64` and may take C-style `argc`/`argv` (see `LANGUAGE.md`).
 - C interop: `extern fn` / `extern var` declarations refer to plain C symbols;
   `export` declarations produce C/C++ headers with `-H`/`--header`.
 - Short-circuit `&&` and `||`, the ternary `cond ? a : b`, and strict
