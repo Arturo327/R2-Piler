@@ -101,12 +101,16 @@ static void mark_weighted (ColorRegs *cr)
 static void paint_block (Graph *g)
 {
 	uint32_t max = g->cr->ctx->arch->scratch_max;
+	uint32_t s = 0;
 
-	for (uint32_t s = 0; s <= max; s++) {
+	while (s <= max) {
 		set_palette(g, s);
 		reset_nodes(g);
 		if (g->node_num && g->k) paint_graph(g);
-		if (block_scratch(g) <= s) return;
+		uint32_t need = block_scratch(g);
+
+		if (need <= s) return;
+		s = need;
 	}
 }
 
