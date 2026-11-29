@@ -189,6 +189,7 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->no_tail = 0;
 	ir->scalarize = 0;
 	ir->init_dirty = 0;
+	ir->main_style = MAIN_NONE;
 	ir->sret = NO_REG;
 	ir->nrvo = NO_SYMBOL;
 	ir->ret_node = NO_NODE;
@@ -400,6 +401,29 @@ static int method_public (IR *ir, ASTNode *n, Symbol *sym)
 	return (flags & (NODE_FLAG_PUB | NODE_FLAG_EXPORT)) != 0;
 }
 
+static int main_ptr_ptr (TypeId t)
+{
+	TypeId u = type_unconst_of(t);
+
+	if (type_kind(u) != TK_PTR) return 0;
+	return type_kind(type_unconst_of(types[u].base)) == TK_PTR;
+}
+
+static uint8_t main_style (IR *ir, ASTNode *n)
+{
+	uint32_t first = ir->ast->nodes[n->child].child;
+	uint32_t second = first == NO_NODE ? NO_NODE : ir->ast->nodes[first].next_bro;
+
+	if (first == NO_NODE) return MAIN_NONE;
+	TypeId t = ir->ast->nodes[first].data_type;
+	if (second != NO_NODE) {
+		TypeId v = ir->ast->nodes[second].data_type;
+		return main_ptr_ptr(v) ? (t == TYPE_i64 ? MAIN_ARGV64 : MAIN_ARGV32) : MAIN_NONE;
+	}
+	if (type_kind(type_unconst_of(t)) == TK_SLICE) return MAIN_SLICE;
+	return t == TYPE_i64 ? MAIN_ARGC64 : MAIN_ARGC32;
+}
+
 static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 {
 	IRFn fn = {0};
@@ -422,6 +446,8 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 			: (n->flags & NODE_FLAG_PUB) != 0;
 	fn.sym = method ? method_symbol(ir, n, sym)
 			: decl_symbol(ir, n, fn.is_extern, "pf", "f");
+	if (!method && !fn.is_extern && n->len == 4 && !memcmp(n->str, "main", 4))
+		ir->main_style = main_style(ir, n);
 	return push_fn(ir, &fn);
 }
 

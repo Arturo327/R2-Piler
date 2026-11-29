@@ -8,19 +8,51 @@ static uint32_t find_main (IR *ir)
 	return NO_REG;
 }
 
+static void save_entry_args (CodeGen *c, int style, const char *init_sym)
+{
+	int one = style == MAIN_ARGC32 || style == MAIN_ARGC64;
+
+	cg_printf(c, "\tpushq %%rdi\n\t.cfi_def_cfa_offset 16\n");
+	if (one) {
+		cg_printf(c, "\tcall %s\n", init_sym);
+		cg_printf(c, "\tpopq %%rdi\n\t.cfi_def_cfa_offset 8\n");
+		return;
+	}
+	cg_printf(c, "\tpushq %%rsi\n\t.cfi_def_cfa_offset 24\n");
+	cg_printf(c, "\tsubq $8, %%rsp\n\t.cfi_def_cfa_offset 32\n");
+	cg_printf(c, "\tcall %s\n", init_sym);
+	cg_printf(c, "\taddq $8, %%rsp\n\t.cfi_def_cfa_offset 24\n");
+	cg_printf(c, "\tpopq %%rsi\n\t.cfi_def_cfa_offset 16\n");
+	cg_printf(c, "\tpopq %%rdi\n\t.cfi_def_cfa_offset 8\n");
+}
+
+static void reshape_entry_args (CodeGen *c, int style)
+{
+	if (style == MAIN_ARGC64 || style == MAIN_ARGV64)
+		cg_printf(c, "\tmovl %%edi, %%edi\n");
+	else if (style == MAIN_SLICE) {
+		cg_printf(c, "\tmovq %%rdi, %%rax\n");
+		cg_printf(c, "\tmovq %%rsi, %%rdi\n");
+		cg_printf(c, "\tmovl %%eax, %%esi\n");
+	}
+}
+
 static void make_entry (CodeGen *c, int run_init)
 {
 	IR *ir = c->ir;
 	uint32_t main_fn = find_main(ir);
+	int style = ir->main_style;
+	const char *init_sym = ir->fns[ir->init_fn].sym;
 
 	if (main_fn == NO_REG) return;
 	cg_printf(c, "\t.globl main\nmain:\n\t.cfi_startproc\n");
 	cg_printf(c, "\t.cfi_def_cfa %%rsp, 8\n");
-	if (run_init) {
+	if (run_init && style == MAIN_NONE) {
 		cg_printf(c, "\tsubq $8, %%rsp\n\t.cfi_def_cfa_offset 16\n");
-		cg_printf(c, "\tcall %s\n", ir->fns[ir->init_fn].sym);
+		cg_printf(c, "\tcall %s\n", init_sym);
 		cg_printf(c, "\taddq $8, %%rsp\n\t.cfi_def_cfa_offset 8\n");
-	}
+	} else if (run_init) save_entry_args(c, style, init_sym);
+	reshape_entry_args(c, style);
 	cg_printf(c, "\tjmp %s\n\t.cfi_endproc\n", ir->fns[main_fn].sym);
 }
 

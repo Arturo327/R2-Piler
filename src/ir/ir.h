@@ -66,6 +66,15 @@ typedef struct IRFn {
 	uint8_t no_tail;
 } IRFn;
 
+typedef enum {
+	MAIN_NONE = 0,
+	MAIN_ARGC32,
+	MAIN_ARGC64,
+	MAIN_ARGV32,
+	MAIN_ARGV64,
+	MAIN_SLICE
+} MainStyle;
+
 enum {
 	IR_INIT_NUM = 0,
 	IR_INIT_STR = 1,
@@ -164,6 +173,7 @@ typedef struct IR {
 	uint8_t no_tail;
 	uint8_t scalarize;
 	uint8_t init_dirty;
+	uint8_t main_style;
 	uint32_t sret;
 	uint32_t nrvo;
 

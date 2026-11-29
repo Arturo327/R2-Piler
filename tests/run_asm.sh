@@ -5,6 +5,7 @@
 # assemble with gcc, run the binary and check its exit code.
 # Expected exit code lives in <name>_exit.txt (default 0).
 # Expected compiler stderr lives in <name>_stderr.txt (default: must be empty).
+# Runtime arguments live in <name>_args.txt, one argument per line (default: none).
 # Differential: each test is compiled with -O0, -O1, -O2 and -O3 and must
 # exit with the same code (optimizer must preserve semantics).
 
@@ -33,7 +34,7 @@ trap 'rm -f "$tmp_out" "$tmp_err" "$tmp_gcc" "$tmp_vg" "$tmp_asm" "$tmp_exe"' EX
 fmt_irefs() { echo "$1" | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta'; }
 vg_run() {
 	if [ "$HAVE_VG" -eq 0 ]; then
-		"$tmp_exe" >/dev/null 2>/dev/null
+		"$tmp_exe" "$@" >/dev/null 2>/dev/null
 		code=$?
 		VG_COUNT=0
 		return $code
@@ -41,7 +42,7 @@ vg_run() {
 	valgrind --tool=callgrind --collect-atstart=no \
 		--toggle-collect='_r2_pf_*_4main' --toggle-collect='__r2_init_*' \
 		--callgrind-out-file=/dev/null \
-		"$tmp_exe" >/dev/null 2>"$tmp_vg"
+		"$tmp_exe" "$@" >/dev/null 2>"$tmp_vg"
 	code=$?
 	VG_COUNT=$(sed -n 's/.*Collected : *//p' "$tmp_vg" | tr -d ' ,')
 	return $code
@@ -55,6 +56,10 @@ for src in "$dir"/*_src.r2; do
 	name=${src##*/}; name=${name%_src.r2}
 	want_exit=0
 	[ -f "${base}_exit.txt" ] && want_exit=$(cat "${base}_exit.txt")
+	set --
+	if [ -f "${base}_args.txt" ]; then
+		while IFS= read -r arg; do set -- "$@" "$arg"; done < "${base}_args.txt"
+	fi
 	ok=1
 	r0=0; r1=0; r2=0; r3=0
 	"$bin" -p std "$src" -o "$tmp_asm" --no-r2i >"$tmp_out" 2>"$tmp_err"
@@ -78,7 +83,7 @@ for src in "$dir"/*_src.r2; do
 			if [ $? -ne 0 ]; then
 				echo "FAIL $src: gcc -O$olev failed:"; cat "$tmp_gcc"; ok=0; break
 			fi
-			vg_run
+			vg_run "$@"
 			code_opt=$?
 			case "$VG_COUNT" in ''|*[!0-9]*)
 				echo "FAIL $src: -O$olev could not parse Ir:"; cat "$tmp_vg"; ok=0; break;;

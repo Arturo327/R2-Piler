@@ -277,22 +277,71 @@ void check_var_dec (Sema *s, uint32_t idx)
 	}
 }
 
+static int main_argc_type (TypeId t)
+{
+	TypeId u = type_unconst_of(t);
+
+	return u == TYPE_i32 || u == TYPE_i64;
+}
+
+static int main_byte_ptr (TypeId t)
+{
+	TypeId u = type_unconst_of(t);
+
+	if (type_kind(u) != TK_PTR) return 0;
+	u = type_unconst_of(types[u].base);
+	return u == TYPE_i8 || u == TYPE_u8;
+}
+
+static int main_argv_type (TypeId t)
+{
+	TypeId u = type_unconst_of(t);
+
+	return type_kind(u) == TK_PTR && main_byte_ptr(types[u].base);
+}
+
+static int main_slice_type (TypeId t)
+{
+	TypeId u = type_unconst_of(t);
+
+	if (type_kind(u) != TK_SLICE || type_slice_rank(u) != 1) return 0;
+	return main_byte_ptr(types[u].base);
+}
+
+static int main_valid (ASTNode *nodes, uint32_t args)
+{
+	uint32_t p1 = nodes[args].child;
+	uint32_t p2 = p1 == NO_NODE ? NO_NODE : nodes[p1].next_bro;
+
+	if (nodes[args].flags & (NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED)) return 0;
+	if (p1 == NO_NODE) return p2 == NO_NODE;
+	if (nodes[p1].child != NO_NODE) return 0;
+	TypeId t1 = nodes[p1].data_type;
+	if (p2 == NO_NODE) return main_argc_type(t1) || main_slice_type(t1);
+	if (nodes[p2].next_bro != NO_NODE || nodes[p2].child != NO_NODE) return 0;
+	TypeId t2 = nodes[p2].data_type;
+	return main_argc_type(t1) && main_argv_type(t2);
+}
+
 void check_main_signature (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t args = n->child;
 	uint32_t ret = s->ast->nodes[args].next_bro;
-	int bad_params = s->ast->nodes[args].child != NO_NODE;
 	int bad_ret = s->ast->nodes[ret].data_type != TYPE_i64
 			|| s->ast->nodes[ret].child != NO_NODE;
+	int valid = main_valid(s->ast->nodes, args);
 
 	if (n->len != 4 || memcmp(n->str, "main", 4) != 0)
 		return;
 	if (n->flags & NODE_FLAG_EXPORT)
 		error_report(s->err, ERR_ERROR, node_loc(n), "'main' cannot be exported");
-	else if (!(n->flags & NODE_FLAG_PUB) || bad_params || bad_ret)
+	else if (!(n->flags & NODE_FLAG_PUB) || bad_ret || !valid)
 		error_report(s->err, ERR_ERROR, node_loc(n),
-				"'main' must be declared as 'pub fn main() : i64'");
+				"'main' must be declared as 'pub fn main() : i64', "
+				"'pub fn main(argc : i32|i64) : i64', "
+				"'pub fn main(args : (ptr i8)[]|(ptr u8)[]) : i64' or "
+				"'pub fn main(argc : i32|i64, argv : ptr ptr i8|u8) : i64'");
 }
 
 static void check_ret_type (Sema *s, uint32_t ret, int is_extern, int multi)

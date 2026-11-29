@@ -1,0 +1,4 @@
+fn main [1:8] depth=0 type=i64
+param a [1:13] depth=1 type=i64
+param b [1:22] depth=1 type=i64
+param c [1:31] depth=1 type=i64
