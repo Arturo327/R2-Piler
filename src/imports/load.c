@@ -53,25 +53,36 @@ typedef struct FolderLoad {
 static uint32_t load_module (ImportLoader *l, const ImportRequest *req);
 static uint32_t load_path (ImportLoader *l, const ImportRequest *req);
 static void load_folder (ImportLoader *l, const char *path, const FolderLoad *fl);
+static char *copy_name (ImportLoader *l, const char *s, uint16_t len);
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len)
 {
-	for (uint32_t i = 0; i < s->module_count; i++) {
-		ImportModule *m = s->modules + i;
+	if (!s->module_index.cap) return NO_MODULE;
+	uint32_t hash = import_name_hash(name, len);
+	uint32_t at = import_index_start(&s->module_index, hash);
 
-		if (m->name_len == len && memcmp(m->name, name, len) == 0)
-			return i;
+	while (import_index_live(&s->module_index, at)) {
+		uint32_t i = import_index_entry(&s->module_index, at);
+
+		if (s->modules[i].name_len == len
+				&& memcmp(s->modules[i].name, name, len) == 0) return i;
+		at = import_index_next(&s->module_index, at);
 	}
 	return NO_MODULE;
 }
 
 ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len)
 {
-	for (uint16_t i = 0; i < m->item_count; i++) {
-		ImportedDecl *item = m->items + i;
+	if (!m->item_index.cap) return NULL;
+	uint32_t hash = import_name_hash(name, len);
+	uint32_t at = import_index_start(&m->item_index, hash);
 
-		if (item->len == len && memcmp(item->name, name, len) == 0)
-			return item;
+	while (import_index_live(&m->item_index, at)) {
+		uint32_t i = import_index_entry(&m->item_index, at);
+
+		if (m->items[i].len == len && memcmp(m->items[i].name, name, len) == 0)
+			return m->items + i;
+		at = import_index_next(&m->item_index, at);
 	}
 	return NULL;
 }
@@ -95,29 +106,56 @@ static char *source_dir (Arena *a, const char *path)
 
 static const char **search_dirs (ImportLoader *l, uint32_t *count)
 {
-	Arena *a = &l->c->arena;
-	const CompilerOpts *o = l->opts;
-	uint32_t total = 2u + (uint32_t)o->import_path_count;
-	const char **dirs = arena_alloc(a, sizeof(char *) * total);
-	uint32_t n = 0;
+	if (!l->dirs) {
+		Arena *a = &l->c->arena;
+		const CompilerOpts *o = l->opts;
+		uint32_t total = 2u + (uint32_t)o->import_path_count;
+		const char **dirs = arena_alloc(a, sizeof(char *) * total);
+		uint32_t n = 0;
 
-	dirs[n++] = source_dir(a, o->path);
-	dirs[n++] = o->r2i_dir ? o->r2i_dir : "modules";
-	for (int i = 0; i < o->import_path_count; i++) dirs[n++] = o->import_paths[i];
-	*count = n;
-	return dirs;
+		dirs[n++] = source_dir(a, o->path);
+		dirs[n++] = o->r2i_dir ? o->r2i_dir : "modules";
+		for (int i = 0; i < o->import_path_count; i++) dirs[n++] = o->import_paths[i];
+		l->dirs = dirs;
+		l->dir_count = n;
+	}
+	*count = l->dir_count;
+	return l->dirs;
+}
+
+static uint32_t path_len (const char *dir, uint16_t rel_len, const char *suffix)
+{
+	size_t dlen = strlen(dir);
+	size_t slen = strlen(suffix);
+
+	return (uint32_t)(dlen + (dlen && dir[dlen - 1] == '/' ? 0 : 1)
+			+ rel_len + slen + 1);
 }
 
 static char *make_path (ImportLoader *l, const char *dir, const char *rel, uint16_t rel_len, const char *suffix)
 {
-	size_t dlen = strlen(dir);
-	int slash = dlen && dir[dlen - 1] == '/';
-	size_t slen = strlen(suffix);
-	size_t total = dlen + (slash ? 0 : 1) + rel_len + slen;
-	char *out = arena_alloc(&l->c->arena, total + 1);
+	uint32_t total = path_len(dir, rel_len, suffix);
+	char *out = arena_alloc(&l->c->arena, total);
 
-	snprintf(out, total + 1, "%s%s%.*s%s", dir, slash ? "" : "/", (int)rel_len, rel, suffix);
+	snprintf(out, total, "%s%s%.*s%s", dir,
+			dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", (int)rel_len, rel, suffix);
 	return out;
+}
+
+static char *scratch_path (ImportLoader *l, const char *dir, const char *rel,
+		uint16_t rel_len, const char *suffix)
+{
+	uint32_t total = path_len(dir, rel_len, suffix);
+
+	if (total > l->path_cap) {
+		uint32_t old = l->path_cap;
+
+		while (l->path_cap < total) l->path_cap = l->path_cap ? l->path_cap << 1 : 256;
+		l->path_buf = arena_realloc(&l->c->arena, l->path_buf, old, l->path_cap);
+	}
+	snprintf(l->path_buf, total, "%s%s%.*s%s", dir,
+			dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", (int)rel_len, rel, suffix);
+	return l->path_buf;
 }
 
 static int dir_has_r2i (ImportLoader *l, const char *dir, int depth)
@@ -134,9 +172,14 @@ static int dir_has_r2i (ImportLoader *l, const char *dir, int depth)
 		uint16_t len = (uint16_t)strlen(name);
 		struct stat st;
 		if (!len || name[0] == '.') continue;
-		char *full = make_path(l, dir, name, len, "");
+		char *full = scratch_path(l, dir, name, len, "");
 		if (stat(full, &st) != 0) continue;
-		if (S_ISDIR(st.st_mode)) found = dir_has_r2i(l, full, depth + 1);
+		if (S_ISDIR(st.st_mode)) {
+			uint16_t flen = (uint16_t)strlen(full);
+			char *sub = copy_name(l, full, flen);
+
+			found = dir_has_r2i(l, sub, depth + 1);
+		}
 		else if (S_ISREG(st.st_mode) && len > 4 && !strcmp(name + len - 4, ".r2i"))
 			found = 1;
 	}
@@ -152,7 +195,6 @@ typedef struct PathFind {
 
 static const PathFind FIND_FILE = { ".r2i", 0, 0 };
 static const PathFind FIND_DIR = { "", 1, 1 };
-static const PathFind FIND_ANY_DIR = { "", 1, 0 };
 
 static const char *find_in_dirs (ImportLoader *l, const char *name, uint16_t len, const PathFind *how)
 {
@@ -161,16 +203,40 @@ static const char *find_in_dirs (ImportLoader *l, const char *name, uint16_t len
 
 	for (uint32_t i = 0; i < count; i++) {
 		struct stat st;
-		const char *path = make_path(l, dirs[i], name, len, how->suffix);
-		int found = 0;
+		const char *path = scratch_path(l, dirs[i], name, len, how->suffix);
 
 		if (stat(path, &st) != 0) continue;
-		if (how->want_dir)
-			found = S_ISDIR(st.st_mode) && (!how->need_r2i || dir_has_r2i(l, path, 0));
-		else found = S_ISREG(st.st_mode);
-		if (found) return path;
+		if (how->want_dir && !S_ISDIR(st.st_mode)) continue;
+		if (!how->want_dir && !S_ISREG(st.st_mode)) continue;
+		char *result = copy_name(l, path, (uint16_t)strlen(path));
+
+		if (how->need_r2i && !dir_has_r2i(l, result, 0)) continue;
+		return result;
 	}
 	return NULL;
+}
+
+static const char *find_dir (ImportLoader *l, const char *name, uint16_t len, int *has_r2i)
+{
+	uint32_t count;
+	const char **dirs = search_dirs(l, &count);
+	const char *any = NULL;
+
+	for (uint32_t i = 0; i < count; i++) {
+		struct stat st;
+		const char *path = scratch_path(l, dirs[i], name, len, "");
+
+		if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+		char *result = copy_name(l, path, (uint16_t)strlen(path));
+
+		if (!any) any = result;
+		if (dir_has_r2i(l, result, 0)) {
+			*has_r2i = 1;
+			return result;
+		}
+	}
+	*has_r2i = 0;
+	return any;
 }
 
 static char *read_bytes (ImportLoader *l, const char *path, long *size)
@@ -443,8 +509,11 @@ static int add_alias (ImportLoader *l, uint32_t module,
 {
 	Sema *s = &l->c->sema;
 
-	for (uint32_t i = 0; i < s->alias_count; i++) {
-		ImportAlias *a = &s->aliases[i];
+	uint32_t hash = import_root_hash(name, len, '/');
+	uint32_t at = s->alias_index.cap ? import_index_start(&s->alias_index, hash) : 0;
+
+	while (s->alias_index.cap && import_index_live(&s->alias_index, at)) {
+		ImportAlias *a = &s->aliases[import_index_entry(&s->alias_index, at)];
 
 		if (a->len == len && memcmp(a->name, name, len) == 0) {
 			error_report(&l->c->err, ERR_ERROR, use_loc(l, use),
@@ -452,6 +521,7 @@ static int add_alias (ImportLoader *l, uint32_t module,
 			l->failed = 1;
 			return 1;
 		}
+		at = import_index_next(&s->alias_index, at);
 	}
 	if (s->alias_count >= s->alias_cap) {
 		uint32_t old = s->alias_cap;
@@ -459,7 +529,9 @@ static int add_alias (ImportLoader *l, uint32_t module,
 		s->aliases = arena_realloc(s->arena, s->aliases,
 				sizeof(ImportAlias) * old, sizeof(ImportAlias) * s->alias_cap);
 	}
-	s->aliases[s->alias_count++] = (ImportAlias){ name, len, module };
+	s->aliases[s->alias_count] = (ImportAlias){ name, len, module };
+	import_index_add(&s->alias_index, s->arena, hash, s->alias_count);
+	s->alias_count++;
 	return 0;
 }
 
@@ -467,8 +539,11 @@ static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint1
 {
 	Sema *s = &l->c->sema;
 
-	for (uint32_t i = 0; i < s->binding_count; i++) {
-		ImportBinding *b = s->bindings + i;
+	uint32_t hash = import_name_hash(name, len);
+	uint32_t at = s->binding_index.cap ? import_index_start(&s->binding_index, hash) : 0;
+
+	while (s->binding_index.cap && import_index_live(&s->binding_index, at)) {
+		ImportBinding *b = s->bindings + import_index_entry(&s->binding_index, at);
 
 		if (b->len == len && memcmp(b->name, name, len) == 0) {
 			error_report(&l->c->err, ERR_ERROR, use_loc(l, use),
@@ -476,6 +551,7 @@ static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint1
 			l->failed = 1;
 			return 1;
 		}
+		at = import_index_next(&s->binding_index, at);
 	}
 	if (s->binding_count >= s->binding_cap) {
 		uint32_t old = s->binding_cap;
@@ -483,7 +559,9 @@ static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint1
 		s->bindings = arena_realloc(s->arena, s->bindings,
 				sizeof(ImportBinding) * old, sizeof(ImportBinding) * s->binding_cap);
 	}
-	s->bindings[s->binding_count++] = (ImportBinding){ name, len, item, module, use };
+	s->bindings[s->binding_count] = (ImportBinding){ name, len, item, module, use };
+	import_index_add(&s->binding_index, s->arena, hash, s->binding_count);
+	s->binding_count++;
 	return 0;
 }
 
@@ -526,7 +604,7 @@ static int entry_kind (ImportLoader *l, const char *dir, const char *name,
 {
 	struct stat st;
 
-	*full = make_path(l, dir, name, len, "");
+	*full = scratch_path(l, dir, name, len, "");
 	if (stat(*full, &st) != 0) return -1;
 	if (S_ISDIR(st.st_mode)) return 1;
 	if (S_ISREG(st.st_mode) && len > 4 && !strcmp(name + len - 4, ".r2i"))
@@ -721,6 +799,7 @@ static uint32_t reuse_module (ImportLoader *l, uint32_t idx, const ImportRequest
 
 static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **src, R2iHeader *h)
 {
+	Sema *s = &l->c->sema;
 	const char *path = req->path ? req->path : find_in_dirs(l, req->name, req->len, &FIND_FILE);
 
 	if (!path) {
@@ -744,7 +823,7 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 	ImportModule *m = l->c->sema.modules + idx;
 
 	m->path = (char *)path;
-	m->mod = h->mod;
+	m->mod = copy_name(l, h->mod, (uint16_t)h->mod_len);
 	m->mod_len = (uint16_t)h->mod_len;
 	m->has_init = (uint8_t)h->has_init;
 	m->direct = (uint8_t)req->direct;
@@ -753,6 +832,7 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 		l->failed = 1;
 		return NO_MODULE;
 	}
+	import_index_add(&s->module_index, s->arena, import_name_hash(req->name, req->len), idx);
 	return idx;
 }
 
@@ -779,9 +859,10 @@ static uint32_t load_module (ImportLoader *l, const ImportRequest *req)
 
 static uint32_t load_path (ImportLoader *l, const ImportRequest *req)
 {
-	const char *dir = find_in_dirs(l, req->name, req->len, &FIND_DIR);
+	int has_r2i;
+	const char *dir = find_dir(l, req->name, req->len, &has_r2i);
 
-	if (dir) {
+	if (dir && has_r2i) {
 		ModName name = { req->name, req->len };
 		ModName alias = { req->alias, req->alias ? req->alias_len : 0 };
 		FolderLoad fl = { name, alias, req->use, 0 };
@@ -789,7 +870,7 @@ static uint32_t load_path (ImportLoader *l, const ImportRequest *req)
 		load_folder(l, dir, &fl);
 		return NO_MODULE;
 	}
-	if (find_in_dirs(l, req->name, req->len, &FIND_ANY_DIR)) {
+	if (dir) {
 		error_report(&l->c->err, ERR_ERROR, use_loc(l, req->use),
 				"module folder '%.*s' contains no .r2i files",
 				(int)req->len, req->name);
@@ -829,7 +910,7 @@ static uint32_t *collect_import_nodes (Compiler *c, uint32_t *count)
 
 int imports_load (Compiler *c, const CompilerOpts *opts)
 {
-	ImportLoader l = { c, opts, 0 };
+	ImportLoader l = { .c = c, .opts = opts, .failed = 0 };
 	uint32_t count = 0;
 	uint32_t *nodes = collect_import_nodes(c, &count);
 

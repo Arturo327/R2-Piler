@@ -3,6 +3,14 @@
 
 #include <stdint.h>
 
+typedef struct IndexEntry IndexEntry;
+
+typedef struct NameIndex {
+	IndexEntry *entries;
+	uint32_t cap;
+	uint32_t used;
+} NameIndex;
+
 typedef struct ImportedDecl {
 	const char *name;
 	uint16_t len;
@@ -19,6 +27,7 @@ typedef struct ImportModule {
 	ImportedDecl *items;
 	uint16_t item_count;
 	uint16_t item_cap;
+	NameIndex item_index;
 	uint8_t has_init;
 	uint8_t direct;
 	uint8_t loading;

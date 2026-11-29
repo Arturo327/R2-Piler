@@ -73,6 +73,11 @@ typedef struct SymbolTable {
 	uint32_t *active;
 	uint32_t act_count;
 	uint32_t act_cap;
+
+	uint32_t *flag_syms;
+	uint32_t *flag_pos;
+	uint32_t flag_count;
+	uint32_t flag_cap;
 } SymbolTable;
 
 void symtab_init (SymbolTable *t, Arena *arena);

@@ -49,12 +49,15 @@ static void init_import_state (Sema *s)
 	s->modules = NULL;
 	s->module_count = 0;
 	s->module_cap = 0;
+	memset(&s->module_index, 0, sizeof(s->module_index));
 	s->aliases = NULL;
 	s->alias_count = 0;
 	s->alias_cap = 0;
+	memset(&s->alias_index, 0, sizeof(s->alias_index));
 	s->bindings = NULL;
 	s->binding_count = 0;
 	s->binding_cap = 0;
+	memset(&s->binding_index, 0, sizeof(s->binding_index));
 	s->links = NULL;
 	s->link_count = 0;
 	s->link_cap = 0;
@@ -286,10 +289,13 @@ uint32_t sema_wrap_addr (Sema *s, uint32_t child)
 	return sema_new_node(s, &addr);
 }
 
+/* Cada nodo que inserta sema aporta a lo sumo 2 envoltorios y posee al
+ * menos 2 nodos operando, así que las inserciones caben en count+64 y
+ * sema_new_node nunca realloca: los ASTNode * vivos siguen siendo válidos. */
 void reserve_cast_nodes (Sema *s)
 {
 	uint32_t old_cap = s->ast->cap;
-	uint32_t new_cap = s->ast->count * 2 + 64;
+	uint32_t new_cap = s->ast->count + 64;
 
 	if (new_cap <= old_cap) return;
 

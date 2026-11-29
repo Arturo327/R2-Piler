@@ -16,6 +16,16 @@ static uint16_t const_tab[TYPE_HASH_SIZE];
 static Arena type_arena;
 static int type_arena_ready;
 
+static uint16_t *member_tabs[TYPE_MAX];
+static uint32_t member_masks[TYPE_MAX];
+
+static int types_frozen = 0;
+static TypeId canon_cache[TYPE_MAX];
+static TypeId repr_cache[TYPE_MAX];
+static TypeId ptr_cache[TYPE_MAX];
+
+static void build_member_tab (TypeId id);
+
 static const Type builtin_types[TYPE_COUNT] = {
 	[TYPE_VOID] = { .name = "void", .size = 0, .sign = 0 },
 	[TYPE_i8] = { .name = "i8", .size = 1, .sign = 1 },
@@ -113,6 +123,12 @@ void init_types (void)
 	memset(name_tab, 0, sizeof(name_tab));
 	memset(fn_tab, 0, sizeof(fn_tab));
 	memset(const_tab, 0, sizeof(const_tab));
+	memset(member_tabs, 0, sizeof(member_tabs));
+	memset(member_masks, 0, sizeof(member_masks));
+	memset(canon_cache, 0xFF, sizeof(canon_cache));
+	memset(repr_cache, 0xFF, sizeof(repr_cache));
+	memset(ptr_cache, 0xFF, sizeof(ptr_cache));
+	types_frozen = 0;
 	for (int i = 0; i < TYPE_COUNT; i++) {
 		types[i] = builtin_types[i];
 		types[i].len = (uint16_t)strlen(types[i].name);
@@ -130,6 +146,7 @@ void init_types (void)
 	types[TYPE_ANY].field_count = 2;
 	types[TYPE_ANY].align = 8;
 	types[TYPE_ANY].layout = 2;
+	build_member_tab(TYPE_ANY);
 }
 
 void types_destroy (void)
@@ -144,6 +161,8 @@ void types_destroy (void)
 	memset(name_tab, 0, sizeof(name_tab));
 	memset(fn_tab, 0, sizeof(fn_tab));
 	memset(const_tab, 0, sizeof(const_tab));
+	memset(member_tabs, 0, sizeof(member_tabs));
+	memset(member_masks, 0, sizeof(member_masks));
 }
 
 static const char *copy_name (const char *name, uint16_t len)
@@ -470,6 +489,8 @@ TypeId type_const_of (TypeId base)
 	types[id].plain = base;
 	types[id].builtin = 0;
 	types[base].used = 1;
+	member_tabs[id] = member_tabs[base];
+	member_masks[id] = member_masks[base];
 	*slot = id;
 	return id;
 }
@@ -504,6 +525,8 @@ void types_refresh_const (void)
 		types[id].is_packed = types[p].is_packed;
 		types[id].variants = types[p].variants;
 		types[id].variant_count = types[p].variant_count;
+		member_tabs[id] = member_tabs[p];
+		member_masks[id] = member_masks[p];
 	}
 }
 
@@ -623,6 +646,61 @@ TypeId find_type (const char *name, uint16_t len)
 	return TYPE_ERROR;
 }
 
+static uint32_t member_hash (const char *name, uint16_t len)
+{
+	uint32_t h = 2166136261u;
+
+	for (uint16_t i = 0; i < len; i++)
+		h = (h ^ (uint8_t)name[i]) * 16777619u;
+	h ^= h >> 15;
+	return h;
+}
+
+static void build_member_tab (TypeId id)
+{
+	uint32_t count = type_is_struct_like(id) ? types[id].field_count
+		: types[id].variant_count;
+	uint32_t size = 4;
+
+	while (size < count * 2u) size <<= 1;
+	uint16_t *tab = arena_alloc(&type_arena, (size_t)size * sizeof(uint16_t));
+
+	memset(tab, 0, (size_t)size * sizeof(uint16_t));
+	for (uint32_t i = 0; i < count; i++) {
+		const char *name = type_is_struct_like(id)
+			? types[id].fields[i].name : types[id].variants[i].name;
+		uint16_t len = type_is_struct_like(id)
+			? types[id].fields[i].len : types[id].variants[i].len;
+		uint32_t at = member_hash(name, len) & (size - 1);
+
+		while (tab[at]) at = (at + 1) & (size - 1);
+		tab[at] = (uint16_t)(i + 1);
+	}
+	member_tabs[id] = tab;
+	member_masks[id] = size - 1;
+}
+
+static uint16_t member_find (TypeId id, const char *name, uint16_t len)
+{
+	uint16_t *tab = member_tabs[id];
+	uint32_t mask = member_masks[id];
+	uint32_t at = member_hash(name, len) & mask;
+
+	while (tab[at]) {
+		uint16_t idx = (uint16_t)(tab[at] - 1);
+		int struct_like = type_is_struct_like(id);
+		const char *candidate = struct_like ? types[id].fields[idx].name
+			: types[id].variants[idx].name;
+		uint16_t clen = struct_like ? types[id].fields[idx].len
+			: types[id].variants[idx].len;
+
+		if (clen == len && memcmp(candidate, name, len) == 0)
+			return (uint16_t)(idx + 1);
+		at = (at + 1) & mask;
+	}
+	return 0;
+}
+
 int bind_enum_type (TypeId id, const EnumVariant *vars, uint16_t count)
 {
 	if (id < TYPE_COUNT || id >= type_count) return 0;
@@ -638,21 +716,31 @@ int bind_enum_type (TypeId id, const EnumVariant *vars, uint16_t count)
 
 	types[id].variants = copy;
 	types[id].variant_count = count;
+	build_member_tab(id);
 	return 1;
 }
 
 EnumVariant *find_variant (TypeId id, const char *name, uint16_t len)
 {
-	if (type_kind(id) != TK_ENUM) return NULL;
+	if (id >= type_count || type_kind(id) != TK_ENUM) return NULL;
 
-	for (uint16_t i = 0; i < types[id].variant_count; i++) {
-		EnumVariant *v = types[id].variants + i;
-		if (v->len != len || memcmp(v->name, name, len) != 0) continue;
-		v->used = 1;
-		types[id].used = 1;
-		return v;
+	uint16_t hit = member_tabs[id] ? member_find(id, name, len) : 0;
+
+	if (!hit) {
+		for (uint16_t i = 0; i < types[id].variant_count; i++) {
+			EnumVariant *v = types[id].variants + i;
+			if (v->len == len && memcmp(v->name, name, len) == 0) {
+				hit = (uint16_t)(i + 1);
+				break;
+			}
+		}
 	}
-	return NULL;
+	if (!hit) return NULL;
+	EnumVariant *v = types[id].variants + hit - 1;
+
+	v->used = 1;
+	types[id].used = 1;
+	return v;
 }
 
 int bind_struct_type (TypeId id, const StructField *fields, uint16_t count, uint32_t size, uint32_t align)
@@ -669,21 +757,31 @@ int bind_struct_type (TypeId id, const StructField *fields, uint16_t count, uint
 	types[id].field_count = count;
 	types[id].size = size;
 	types[id].align = align;
+	build_member_tab(id);
 	return 1;
 }
 
 StructField *find_field (TypeId id, const char *name, uint16_t len)
 {
-	if (!type_is_struct_like(id)) return NULL;
+	if (id >= type_count || !type_is_struct_like(id)) return NULL;
 
-	for (uint16_t i = 0; i < types[id].field_count; i++) {
-		StructField *f = types[id].fields + i;
-		if (f->len != len || memcmp(f->name, name, len) != 0) continue;
-		f->used = 1;
-		types[id].used = 1;
-		return f;
+	uint16_t hit = member_tabs[id] ? member_find(id, name, len) : 0;
+
+	if (!hit) {
+		for (uint16_t i = 0; i < types[id].field_count; i++) {
+			StructField *f = types[id].fields + i;
+			if (f->len == len && memcmp(f->name, name, len) == 0) {
+				hit = (uint16_t)(i + 1);
+				break;
+			}
+		}
 	}
-	return NULL;
+	if (!hit) return NULL;
+	StructField *f = types[id].fields + hit - 1;
+
+	f->used = 1;
+	types[id].used = 1;
+	return f;
 }
 
 TypeKind type_kind (TypeId id)
@@ -706,31 +804,56 @@ int type_is_struct_like (TypeId id)
 	return kind == TK_STRUCT || kind == TK_CLASS;
 }
 
+void types_freeze (void)
+{
+	types_frozen = 1;
+}
+
 TypeId type_canon (TypeId id)
 {
-	if (type_kind(id) != TK_ALIAS) return id;
-	if (type_is_const(id)) return type_const_of(types[id].base);
-	return types[id].base;
+	TypeId hit = types_frozen && id < TYPE_MAX ? canon_cache[id] : UINT16_MAX;
+
+	if (hit != UINT16_MAX) return hit;
+	TypeId result;
+
+	if (type_kind(id) != TK_ALIAS) result = id;
+	else if (type_is_const(id)) result = type_const_of(types[id].base);
+	else result = types[id].base;
+	if (types_frozen && id < TYPE_MAX) canon_cache[id] = result;
+	return result;
 }
 
 TypeId type_repr (TypeId id)
 {
+	TypeId key = id;
+	TypeId hit = types_frozen && id < TYPE_MAX ? repr_cache[id] : UINT16_MAX;
+
+	if (hit != UINT16_MAX) return hit;
 	int is_const = 0;
+	TypeId result = TYPE_ERROR;
 
 	for (int i = 0; i < TYPE_MAX; i++) {
 		TypeKind kind = type_kind(id);
 
 		if (type_is_const(id)) is_const = 1;
-		if (kind != TK_ALIAS && kind != TK_NEWTYPE)
-			return is_const ? type_const_of(id) : id;
+		if (kind != TK_ALIAS && kind != TK_NEWTYPE) {
+			result = is_const ? type_const_of(id) : id;
+			break;
+		}
 		id = types[id].base;
 	}
-	return TYPE_ERROR;
+	if (types_frozen && key < TYPE_MAX) repr_cache[key] = result;
+	return result;
 }
 
 TypeId type_ptr_repr (TypeId id)
 {
-	TypeId repr = type_repr(id);
+	TypeId hit = types_frozen && id < TYPE_MAX ? ptr_cache[id] : UINT16_MAX;
 
-	return type_kind(repr) == TK_PTR ? repr : TYPE_ERROR;
+	if (hit != UINT16_MAX) return hit;
+	TypeId repr = type_repr(id);
+	TypeId result = type_kind(repr) == TK_PTR ? repr : TYPE_ERROR;
+
+	if (types_frozen && id < TYPE_MAX) ptr_cache[id] = result;
+	return result;
 }

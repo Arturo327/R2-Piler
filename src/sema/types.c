@@ -22,6 +22,7 @@ void sema_decl_type (Sema *s, uint32_t idx)
 		error_report(s->err, ERR_ERROR, node_loc(n), "too many types");
 		return;
 	}
+	types[id].decl = idx;
 	sema_declare(s, idx, SYMBOL_TYPE, id);
 }
 
@@ -75,22 +76,50 @@ static void report_unresolved (Sema *s, uint32_t idx, uint8_t *done)
 	done[sym->type] = 1;
 }
 
+static uint32_t count_type_decls (Sema *s)
+{
+	uint32_t count = 0;
+
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		ASTNode *n = s->ast->nodes + idx;
+
+		if ((n->type == NODE_TYPE_DEC || n->type == NODE_NEWTYPE_DEC)
+				&& n->sym != NO_SYMBOL) count++;
+	}
+	return count;
+}
+
 static void resolve_types (Sema *s, int report)
 {
 	uint8_t *done = arena_alloc(s->arena, type_count);
-	uint32_t idx;
+	uint32_t total = count_type_decls(s);
+	uint32_t *decls = arena_alloc(s->arena, sizeof(uint32_t) * (total ? total : 1));
+	uint32_t count = 0;
+	uint32_t idx = s->ast->nodes[0].child;
 	int progress;
 
 	memset(done, 0, type_count);
+	while (idx != NO_NODE) {
+		ASTNode *n = s->ast->nodes + idx;
+
+		if ((n->type == NODE_TYPE_DEC || n->type == NODE_NEWTYPE_DEC)
+				&& n->sym != NO_SYMBOL) decls[count++] = idx;
+		idx = n->next_bro;
+	}
 
 	do {
+		uint32_t pending = 0;
+
 		progress = 0;
-		idx = s->ast->nodes[0].child;
-		while (idx != NO_NODE) {
-			progress |= resolve_one_type(s, idx, done);
-			idx = s->ast->nodes[idx].next_bro;
+		for (uint32_t k = 0; k < count; k++) {
+			uint32_t node = decls[k];
+
+			if (resolve_one_type(s, node, done)) progress = 1;
+			else decls[pending++] = node;
 		}
-	} while (progress);
+		count = pending;
+	} while (progress && count);
 
 	if (!report || s->type_retry || (!s->type_retry && s->type_deferred)) return;
 	idx = s->ast->nodes[0].child;

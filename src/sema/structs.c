@@ -358,7 +358,6 @@ static int layout_struct (Sema *s, TypeId id)
 {
 	Type *t = types + id;
 	int errs = s->err->err_count;
-	StructField *out = arena_alloc(s->arena, sizeof(StructField) * (count_fields(s, t->decl) + 1u));
 	uint16_t grp = 0;
 	uint16_t alt = 0;
 	uint16_t groups = 0;
@@ -366,6 +365,7 @@ static int layout_struct (Sema *s, TypeId id)
 	if (t->layout == 2) return 1;
 	if (t->layout != 0) return 0;
 
+	StructField *out = arena_alloc(s->arena, sizeof(StructField) * (count_fields(s, t->decl) + 1u));
 	if (t->kind == TK_CLASS) check_class_field_names(s, id);
 	t->layout = 1;
 	StructLayout l = {

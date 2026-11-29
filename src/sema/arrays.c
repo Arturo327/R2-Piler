@@ -1,5 +1,7 @@
 #include "sema/common.h"
 
+#include <string.h>
+
 static uint32_t check_array_scalar (Sema *s, TypeId elem, uint32_t item)
 {
 	TypeId type = check_expr(s, item);
@@ -271,50 +273,129 @@ static int designated_target (Sema *s, TypeId arr, uint32_t item_idx, TypeId *ta
 	return 1;
 }
 
-static int designated_overlap (Sema *s, uint32_t a, uint32_t b)
+typedef struct DesignatedEntry {
+	uint32_t item;
+	uint16_t depth;
+	uint16_t full_depth;
+	uint16_t used;
+} DesignatedEntry;
+
+static int designated_hash (Sema *s, uint32_t item, uint32_t depth, uint64_t *out)
 {
-	ASTNode *ia = s->ast->nodes + a;
-	ASTNode *ib = s->ast->nodes + b;
-	uint32_t x = ia->child;
-	uint32_t y = ib->child;
-	uint32_t n = ia->sym < ib->sym ? ia->sym : ib->sym;
+	uint32_t node = s->ast->nodes[item].child;
+	uint64_t h = 1469598103934665603ull;
 
-	for (uint32_t k = 0; k < n; k++) {
-		uint64_t vx;
-		uint64_t vy;
+	for (uint32_t k = 0; k < depth; k++) {
+		uint64_t v;
 
-		if (!dim_value(s, x, &vx) || !dim_value(s, y, &vy)) return 0;
-		if (vx != vy) return 0;
+		if (node == NO_NODE || !dim_value(s, node, &v)) return 0;
+		h = (h ^ v) * 1099511628211ull;
+		node = s->ast->nodes[node].next_bro;
+	}
+	*out = h;
+	return 1;
+}
+
+static int designated_same (Sema *s, uint32_t a, uint32_t b, uint32_t depth)
+{
+	uint32_t x = s->ast->nodes[a].child;
+	uint32_t y = s->ast->nodes[b].child;
+
+	for (uint32_t k = 0; k < depth; k++) {
+		uint64_t vx, vy;
+
+		if (!dim_value(s, x, &vx) || !dim_value(s, y, &vy) || vx != vy) return 0;
 		x = s->ast->nodes[x].next_bro;
 		y = s->ast->nodes[y].next_bro;
 	}
 	return 1;
 }
 
+static DesignatedEntry *designated_find (Sema *s, DesignatedEntry *tab, uint32_t mask,
+		uint64_t hash, uint32_t depth, uint32_t current, uint32_t item)
+{
+	uint32_t at = (uint32_t)hash & mask;
+
+	while (tab[at].used) {
+		uint32_t prev = tab[at].full_depth;
+		int candidate = depth == current ? prev >= depth : prev == depth;
+
+		if (candidate && designated_same(s, tab[at].item, item, depth))
+			return tab + at;
+		at = (at + 1) & mask;
+	}
+	return NULL;
+}
+
+static void designated_add (DesignatedEntry *tab, uint32_t mask, uint64_t hash,
+		uint32_t depth, uint32_t full_depth, uint32_t item)
+{
+	uint32_t at = (uint32_t)hash & mask;
+
+	while (tab[at].used) {
+		if (tab[at].depth == depth && tab[at].item == item) return;
+		at = (at + 1) & mask;
+	}
+	tab[at].used = 1;
+	tab[at].depth = (uint16_t)depth;
+	tab[at].full_depth = (uint16_t)full_depth;
+	tab[at].item = item;
+}
+
+static void designated_paths (Sema *s, DesignatedEntry *tab, uint32_t mask, uint32_t item)
+{
+	uint32_t depth = s->ast->nodes[item].sym;
+
+	for (uint32_t d = 1; d <= depth; d++) {
+		uint64_t hash;
+
+		if (!designated_hash(s, item, d, &hash)) break;
+		designated_add(tab, mask, hash, d, depth, item);
+	}
+}
+
+static int designated_duplicate (Sema *s, DesignatedEntry *tab, uint32_t mask, uint32_t item)
+{
+	uint32_t current = s->ast->nodes[item].sym;
+
+	for (uint32_t d = 1; d <= current; d++) {
+		uint64_t hash;
+
+		if (!designated_hash(s, item, d, &hash)) break;
+		if (designated_find(s, tab, mask, hash, d, current, item)) return 1;
+	}
+	return 0;
+}
+
 static void check_designated_init (Sema *s, TypeId arr, uint32_t init_idx)
 {
 	uint32_t item = s->ast->nodes[init_idx].child;
+	uint32_t entries = 0;
+
+	for (uint32_t at = item; at != NO_NODE; at = s->ast->nodes[at].next_bro)
+		entries += s->ast->nodes[at].sym;
+	uint32_t size = 4;
+
+	while (size < entries * 2u) size <<= 1;
+	DesignatedEntry *tab = arena_alloc(s->arena, (size_t)size * sizeof(*tab));
+
+	memset(tab, 0, (size_t)size * sizeof(*tab));
+	uint32_t mask = size - 1;
 
 	while (item != NO_NODE) {
 		uint32_t next = s->ast->nodes[item].next_bro;
 		TypeId target;
-		int dup = 0;
 
-		for (uint32_t prev = s->ast->nodes[init_idx].child; prev != item;
-				prev = s->ast->nodes[prev].next_bro) {
-			if (designated_overlap(s, prev, item)) {
-				error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + item),
-						"duplicate array initializer index");
-				dup = 1;
-				break;
-			}
-		}
-		if (!dup && designated_target(s, arr, item, &target)) {
+		if (designated_duplicate(s, tab, mask, item)) {
+			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + item),
+					"duplicate array initializer index");
+		} else if (designated_target(s, arr, item, &target)) {
 			uint32_t old = (uint32_t)s->ast->nodes[item].u64;
 			uint32_t out = check_array_elem(s, target, old);
 
 			if (out != old) s->ast->nodes[item].u64 = out;
 		}
+		designated_paths(s, tab, mask, item);
 		item = next;
 	}
 }

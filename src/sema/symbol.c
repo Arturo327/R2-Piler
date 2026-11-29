@@ -32,6 +32,11 @@ void symtab_init (SymbolTable *t, Arena *a)
 	for (uint32_t i = 0; i < SYMTAB_BUCKET_COUNT; i++)
 		t->buckets[i] = NO_SYMBOL;
 	t->bucket_count = SYMTAB_BUCKET_COUNT;
+
+	t->flag_count = 0;
+	t->flag_cap = SYMTAB_INIT_CAP;
+	t->flag_syms = arena_alloc(a, sizeof(uint32_t) * t->flag_cap);
+	t->flag_pos = arena_alloc(a, sizeof(uint32_t) * t->flag_cap);
 }
 
 static void symtab_grow_storage (SymbolTable *t, Arena *arena)
@@ -48,6 +53,17 @@ static void symtab_grow_active (SymbolTable *t, Arena *a)
 	t->act_cap <<= 1;
 	t->active = arena_realloc(a, t->active,
 			old_cap * sizeof(uint32_t), t->act_cap * sizeof(uint32_t));
+}
+
+static void symtab_grow_flags (SymbolTable *t, Arena *a)
+{
+	uint32_t old_cap = t->flag_cap;
+
+	t->flag_cap <<= 1;
+	t->flag_syms = arena_realloc(a, t->flag_syms,
+			old_cap * sizeof(uint32_t), t->flag_cap * sizeof(uint32_t));
+	t->flag_pos = arena_realloc(a, t->flag_pos,
+			old_cap * sizeof(uint32_t), t->flag_cap * sizeof(uint32_t));
 }
 
 static void symtab_rehash (SymbolTable *t, Arena *a)
@@ -88,7 +104,14 @@ uint32_t symtab_declare (SymbolTable *t, Arena *a, const Symbol *sym)
 	t->symbols[idx] = copy;
 	t->buckets[bucket] = idx;
 
-	t->active[t->act_count++] = idx;
+	t->active[t->act_count] = idx;
+	if (sym->kind == SYMBOL_VAR || sym->kind == SYMBOL_PARAM) {
+		if (t->flag_count >= t->flag_cap) symtab_grow_flags(t, a);
+		t->flag_syms[t->flag_count] = idx;
+		t->flag_pos[t->flag_count] = t->act_count;
+		t->flag_count++;
+	}
+	t->act_count++;
 	return idx;
 }
 
@@ -135,6 +158,8 @@ void symtab_pop_scope (SymbolTable *t, uint32_t mark)
 		t->buckets[bucket] = s->next;
 	}
 
+	while (t->flag_count && t->flag_pos[t->flag_count - 1] >= mark)
+		t->flag_count--;
 	t->act_count = mark;
 }
 
@@ -145,16 +170,28 @@ static uint8_t sym_flags (Symbol *s)
 			| (s->stack_slice ? SYM_FLAG_STACK : 0));
 }
 
+static uint32_t flag_limit (SymbolTable *t, uint32_t mark)
+{
+	uint32_t n = 0;
+
+	while (n < t->flag_count && t->flag_pos[n] < mark) n++;
+	return n;
+}
+
 void symtab_save_flags (SymbolTable *t, uint8_t *dst, uint32_t mark)
 {
-	for (uint32_t i = 0; i < mark; i++)
-		dst[i] = sym_flags(&t->symbols[t->active[i]]);
+	uint32_t n = flag_limit(t, mark);
+
+	for (uint32_t i = 0; i < n; i++)
+		dst[i] = sym_flags(&t->symbols[t->flag_syms[i]]);
 }
 
 void symtab_load_flags (SymbolTable *t, uint8_t *src, uint32_t mark)
 {
-	for (uint32_t i = 0; i < mark; i++) {
-		Symbol *s = &t->symbols[t->active[i]];
+	uint32_t n = flag_limit(t, mark);
+
+	for (uint32_t i = 0; i < n; i++) {
+		Symbol *s = &t->symbols[t->flag_syms[i]];
 
 		s->assigned = (src[i] & SYM_FLAG_ASSIGNED) != 0;
 		s->null_known = (src[i] & SYM_FLAG_NULL_KNOWN) != 0;
@@ -165,12 +202,14 @@ void symtab_load_flags (SymbolTable *t, uint8_t *src, uint32_t mark)
 
 void symtab_clear_pending (SymbolTable *t)
 {
-	for (uint32_t i = 0; i < t->act_count; i++)
-		t->symbols[t->active[i]].pending_write = 0;
+	for (uint32_t i = 0; i < t->flag_count; i++)
+		t->symbols[t->flag_syms[i]].pending_write = 0;
 }
 
 void symtab_intersect_flags (SymbolTable *t, uint8_t *dst, uint32_t mark)
 {
-	for (uint32_t i = 0; i < mark; i++)
-		dst[i] = (uint8_t)(dst[i] & sym_flags(&t->symbols[t->active[i]]));
+	uint32_t n = flag_limit(t, mark);
+
+	for (uint32_t i = 0; i < n; i++)
+		dst[i] = (uint8_t)(dst[i] & sym_flags(&t->symbols[t->flag_syms[i]]));
 }

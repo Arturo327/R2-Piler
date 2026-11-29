@@ -82,12 +82,15 @@ typedef struct Sema {
 	ImportModule *modules;
 	uint32_t module_count;
 	uint32_t module_cap;
+	NameIndex module_index;
 	ImportAlias *aliases;
 	uint32_t alias_count;
 	uint32_t alias_cap;
+	NameIndex alias_index;
 	ImportBinding *bindings;
 	uint32_t binding_count;
 	uint32_t binding_cap;
+	NameIndex binding_index;
 
 	ImportLink *links;
 	uint32_t link_count;

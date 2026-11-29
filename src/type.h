@@ -123,6 +123,7 @@ TypeId type_const_of (TypeId base);
 TypeId type_unconst_of (TypeId id);
 int type_is_const (TypeId id);
 void types_refresh_const (void);
+void types_freeze (void);
 
 int type_array_rank (TypeId id);
 int type_slice_rank (TypeId id);

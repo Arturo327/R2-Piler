@@ -20,16 +20,16 @@ static void rewrite_positions (AST *ast, uint32_t start, uint32_t use)
 	}
 }
 
-static int decode_symbol(ImportLoader *l, ImportModule *m, const char *sym, uint16_t len, const char *kind, const char **name, uint16_t *name_len)
+static int decode_symbol(ImportModule *m, const char *sym, uint16_t len, const char *kind, const char **name, uint16_t *name_len)
 {
 	size_t klen = strlen(kind);
 	size_t plen = 6u + klen + m->mod_len;
-	char *prefix = arena_alloc(&l->c->arena, plen + 1);
-	int n = snprintf(prefix, plen + 1, "_r2_%s_%.*s_", kind,
-			(int)m->mod_len, m->mod);
 
-	if (n < 0 || (size_t)n != plen) return 0;
-	if (len <= plen || memcmp(sym, prefix, plen) != 0) return 0;
+	if (len <= plen) return 0;
+	if (memcmp(sym, "_r2_", 4) != 0 || memcmp(sym + 4, kind, klen) != 0
+			|| sym[4 + klen] != '_'
+			|| memcmp(sym + 5 + klen, m->mod, m->mod_len) != 0
+			|| sym[5 + klen + m->mod_len] != '_') return 0;
 
 	const char *p = sym + plen;
 	const char *end = sym + len;
@@ -90,7 +90,7 @@ static int decl_source_name (ImportLoader *l, ImportModule *m, ASTNode *n,
 	case NODE_NEWTYPE_DEC: kind = "n"; break;
 	default: return 0;
 	}
-	if (decode_symbol(l, m, n->str, n->len, kind, name, len)) return 1;
+	if (decode_symbol(m, n->str, n->len, kind, name, len)) return 1;
 	fprintf(stderr, "Error: invalid .r2i symbol '%.*s'\n", (int)n->len, n->str);
 	l->failed = 1;
 	return 0;
@@ -114,21 +114,12 @@ static const char *method_link (Arena *a, const char *mod,
 	return mangle_symbol(a, &name);
 }
 
-static const char *module_text (Arena *a, ImportModule *m)
-{
-	char *mod = arena_alloc(a, (size_t)m->mod_len + 1);
-
-	memcpy(mod, m->mod, m->mod_len);
-	mod[m->mod_len] = '\0';
-	return mod;
-}
-
 static void record_class_links (ImportLoader *l, ImportModule *m,
 		uint32_t node, const char *name, uint16_t len)
 {
 	AST *ast = &l->c->parser.ast;
 	ASTNode *cls = &ast->nodes[node];
-	const char *mod = module_text(&l->c->arena, m);
+	const char *mod = m->mod;
 
 	for (uint32_t c = cls->child; c != NO_NODE; c = ast->nodes[c].next_bro) {
 		ASTNode *fn = &ast->nodes[c];
@@ -156,7 +147,10 @@ static void add_item (ImportLoader *l, ImportModule *m, ImportedDecl item)
 		m->items = arena_realloc(&l->c->arena, m->items,
 				sizeof(ImportedDecl) * old, sizeof(ImportedDecl) * m->item_cap);
 	}
-	m->items[m->item_count++] = item;
+	m->items[m->item_count] = item;
+	import_index_add(&m->item_index, &l->c->arena,
+			import_name_hash(item.name, item.len), m->item_count);
+	m->item_count++;
 }
 
 static void add_decl (ImportLoader *l, ImportModule *m, uint32_t node)

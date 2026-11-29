@@ -20,6 +20,7 @@ static void decl_enum (Sema *s, uint32_t idx)
 		error_report(s->err, ERR_ERROR, node_loc(n), "too many types");
 		return;
 	}
+	types[id].decl = idx;
 	sema_declare(s, idx, SYMBOL_ENUM, id);
 }
 
@@ -426,21 +427,9 @@ static void mark_exposed_decls (Sema *s)
 
 static ASTNode *named_type_decl (Sema *s, TypeId id)
 {
-	if (type_is_struct_like(id)) {
-		uint32_t decl = types[id].decl;
+	uint32_t decl = types[id].decl;
 
-		if (decl < s->ast->count) return s->ast->nodes + decl;
-	}
-	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
-			idx = s->ast->nodes[idx].next_bro) {
-		ASTNode *n = s->ast->nodes + idx;
-
-		if (n->type != NODE_ENUM_DEC && n->type != NODE_TYPE_DEC
-				&& n->type != NODE_NEWTYPE_DEC)
-			continue;
-		if (n->sym != NO_SYMBOL && s->table.symbols[n->sym].type == id)
-			return n;
-	}
+	if (decl < s->ast->count) return s->ast->nodes + decl;
 	return NULL;
 }
 
@@ -868,6 +857,7 @@ void sema_run (Sema *s)
 	decl_globals(s);
 	bind_enums(s);
 	types_refresh_const();
+	types_freeze();
 	imports_check_collisions(s);
 
 	check_fn_defaults_all(s);

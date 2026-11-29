@@ -62,23 +62,14 @@ static uint32_t count_params (Sema *s, uint32_t params_node)
 	return count;
 }
 
-static uint32_t param_at (Sema *s, uint32_t params_node, uint32_t i)
+static uint32_t find_param (Sema *s, const uint32_t *params, uint32_t count,
+		const char *name, uint16_t len)
 {
-	uint32_t p = s->ast->nodes[params_node].child;
+	for (uint32_t i = 0; i < count; i++) {
+		ASTNode *p = s->ast->nodes + params[i];
 
-	while (i-- > 0 && p != NO_NODE) p = s->ast->nodes[p].next_bro;
-	return p;
-}
-
-static uint32_t find_param (Sema *s, uint32_t params_node, char *name, uint16_t len)
-{
-	uint32_t p = s->ast->nodes[params_node].child;
-	uint32_t i = 0;
-
-	for (; p != NO_NODE; p = s->ast->nodes[p].next_bro, i++)
-		if (s->ast->nodes[p].len == len
-				&& memcmp(s->ast->nodes[p].str, name, len) == 0)
-			return i;
+		if (p->len == len && memcmp(p->str, name, len) == 0) return i;
+	}
 	return NO_NODE;
 }
 
@@ -169,7 +160,7 @@ static uint32_t check_vararg_value (Sema *s, uint32_t arg, TypeId elem)
 typedef struct CallArgs {
 	Sema *s;
 	uint32_t call_idx;
-	uint32_t params_node;
+	const uint32_t *params;
 	uint32_t *at;
 	uint32_t count;
 	uint32_t pos;
@@ -182,7 +173,7 @@ typedef struct CallArgs {
 static uint32_t named_param (CallArgs *c, uint32_t arg)
 {
 	ASTNode *a = c->s->ast->nodes + arg;
-	uint32_t pi = find_param(c->s, c->params_node, a->str, a->len);
+	uint32_t pi = find_param(c->s, c->params, c->count, a->str, a->len);
 
 	if (pi == NO_NODE) {
 		error_report(c->s->err, ERR_ERROR, node_loc(a),
@@ -221,7 +212,7 @@ static uint32_t arg_param (CallArgs *c, uint32_t arg)
 		return NO_NODE;
 	}
 	uint32_t pi = c->pos++;
-	uint32_t param = param_at(c->s, c->params_node, pi);
+	uint32_t param = c->params[pi];
 
 	if (c->pos_opt == NO_NODE && c->s->ast->nodes[param].child != NO_NODE) {
 		c->pos_opt = arg;
@@ -241,9 +232,10 @@ static void report_mixed_optionals (CallArgs *c)
 	c->bad |= 1;
 }
 
-static int collect_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx, uint32_t *arg_at, uint32_t count)
+static int collect_call_args (Sema *s, uint32_t call_idx,
+		const uint32_t *params, uint32_t *arg_at, uint32_t count)
 {
-	CallArgs c = { s, call_idx, s->ast->nodes[fn_idx].child, arg_at, count, 0,
+	CallArgs c = { s, call_idx, params, arg_at, count, 0,
 			NO_NODE, NO_NODE, 0, 0 };
 	uint32_t arg = s->ast->nodes[call_idx].child;
 
@@ -252,8 +244,7 @@ static int collect_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx, uint3
 		uint32_t pi = arg_param(&c, arg);
 		uint32_t expr = s->ast->nodes[arg].type == NODE_NAMED_ARG
 				? s->ast->nodes[arg].child : arg;
-		uint32_t param = pi == NO_NODE ? NO_NODE
-				: param_at(s, c.params_node, pi);
+		uint32_t param = pi == NO_NODE ? NO_NODE : params[pi];
 		if (s->ast->nodes[expr].type == NODE_SPREAD) {
 			c.bad = 1;
 			expr = reject_spread(s, expr);
@@ -268,13 +259,12 @@ static int collect_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx, uint3
 	return c.bad;
 }
 
-static int fill_call_defaults (Sema *s, uint32_t fn_idx, uint32_t *arg_at, uint32_t count)
+static int fill_call_defaults (Sema *s, const uint32_t *params, uint32_t *arg_at, uint32_t count)
 {
-	uint32_t params_node = s->ast->nodes[fn_idx].child;
 	int missing = 0;
 
 	for (uint32_t i = 0; i < count; i++) {
-		uint32_t p = param_at(s, params_node, i);
+		uint32_t p = params[i];
 
 		if (arg_at[i] != NO_NODE) continue;
 		if (s->ast->nodes[p].child == NO_NODE) { missing = 1; continue; }
@@ -315,7 +305,8 @@ static uint32_t reject_spread (Sema *s, uint32_t arg)
 	return child == NO_NODE ? arg : child;
 }
 
-static int collect_variadic_args(Sema *s, uint32_t call_idx, uint32_t params_node, uint32_t *arg_at, uint32_t count, uint32_t *extra)
+static int collect_variadic_args(Sema *s, uint32_t call_idx, const uint32_t *params,
+		uint32_t *arg_at, uint32_t count, uint32_t *extra)
 {
 	uint32_t arg = s->ast->nodes[call_idx].child;
 	uint32_t last = NO_NODE;
@@ -327,8 +318,7 @@ static int collect_variadic_args(Sema *s, uint32_t call_idx, uint32_t params_nod
 		uint32_t next = s->ast->nodes[arg].next_bro;
 		int named = s->ast->nodes[arg].type == NODE_NAMED_ARG;
 		uint32_t expr = named ? s->ast->nodes[arg].child : arg;
-		uint32_t param = named || pos >= count
-				? NO_NODE : param_at(s, params_node, pos);
+		uint32_t param = named || pos >= count ? NO_NODE : params[pos];
 
 		if (named) {
 			bad = 1;
@@ -369,7 +359,7 @@ static void link_variadic_args (Sema *s, uint32_t call_idx, uint32_t *arg_at,
 
 typedef struct TypedVarargs {
 	Sema *s;
-	uint32_t params_node;
+	const uint32_t *params;
 	uint32_t fixed;
 	TypeId elem;
 	uint32_t *arg_at;
@@ -431,8 +421,7 @@ static void typed_vararg_arg (TypedVarargs *v, uint32_t arg, uint32_t next, Type
 	ASTNode *n = s->ast->nodes + arg;
 	int named = n->type == NODE_NAMED_ARG;
 	uint32_t expr = named ? n->child : arg;
-	uint32_t param = named || v->pos >= v->fixed
-			? NO_NODE : param_at(s, v->params_node, v->pos);
+	uint32_t param = named || v->pos >= v->fixed ? NO_NODE : v->params[v->pos];
 
 	if (n->type == NODE_SPREAD) {
 		if (v->last != NO_NODE) {
@@ -455,11 +444,12 @@ static void typed_vararg_arg (TypedVarargs *v, uint32_t arg, uint32_t next, Type
 	push_extra(s, val, &v->last, &v->extra);
 }
 
-static int collect_typed_variadic_args(Sema *s, uint32_t call_idx, uint32_t params_node, uint32_t *arg_at, uint32_t count, uint32_t *extra)
+static int collect_typed_variadic_args(Sema *s, uint32_t call_idx,
+		const uint32_t *params, uint32_t *arg_at, uint32_t count, uint32_t *extra)
 {
 	uint32_t fixed = count - 1;
-	TypeId slice = s->ast->nodes[param_at(s, params_node, fixed)].data_type;
-	TypedVarargs v = { s, params_node, fixed, types[slice].base, arg_at,
+	TypeId slice = s->ast->nodes[params[fixed]].data_type;
+	TypedVarargs v = { s, params, fixed, types[slice].base, arg_at,
 			0, NO_NODE, NO_NODE, 0 };
 	uint32_t arg = s->ast->nodes[call_idx].child;
 
@@ -478,18 +468,23 @@ void check_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx)
 	uint32_t flags = s->ast->nodes[params_node].flags;
 	uint32_t count = count_params(s, params_node);
 	uint32_t fixed = (flags & NODE_FLAG_VARARG_TYPED) ? count - 1 : count;
+	uint32_t params[count + 1];
 	uint32_t arg_at[count + 1];
 	uint32_t extra = NO_NODE;
 	int variadic = (flags & NODE_FLAG_VARARG) != 0;
 	int typed = (flags & NODE_FLAG_VARARG_TYPED) != 0;
 
+	for (uint32_t i = 0, p = s->ast->nodes[params_node].child; i < count; i++) {
+		params[i] = p;
+		p = s->ast->nodes[p].next_bro;
+	}
 	for (uint32_t i = 0; i <= count; i++) arg_at[i] = NO_NODE;
 
 	int bad;
-	if (variadic) bad = collect_variadic_args(s, call_idx, params_node, arg_at, count, &extra);
-	else if (typed) bad = collect_typed_variadic_args(s, call_idx, params_node, arg_at, count, &extra);
-	else bad = collect_call_args(s, call_idx, fn_idx, arg_at, count);
-	if (fill_call_defaults(s, fn_idx, arg_at, fixed)) bad |= 4;
+	if (variadic) bad = collect_variadic_args(s, call_idx, params, arg_at, count, &extra);
+	else if (typed) bad = collect_typed_variadic_args(s, call_idx, params, arg_at, count, &extra);
+	else bad = collect_call_args(s, call_idx, params, arg_at, count);
+	if (fill_call_defaults(s, params, arg_at, fixed)) bad |= 4;
 	if (variadic) link_variadic_args(s, call_idx, arg_at, count, extra);
 	else if (typed) link_variadic_args(s, call_idx, arg_at, fixed, extra);
 	else link_call_args(s, call_idx, arg_at, count);

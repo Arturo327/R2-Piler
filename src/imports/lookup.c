@@ -5,38 +5,49 @@
 
 static int alias_match (Sema *s, const char *name, uint16_t len, uint32_t *module)
 {
-	for (uint32_t i = 0; i < s->alias_count; i++) {
-		ImportAlias *a = s->aliases + i;
-		uint16_t at = 0;
+	if (!s->alias_index.cap) return 0;
+	uint32_t hash = import_root_hash(name, len, ':');
+	uint32_t at = import_index_start(&s->alias_index, hash);
+
+	while (import_index_live(&s->alias_index, at)) {
+		ImportAlias *a = s->aliases + import_index_entry(&s->alias_index, at);
+		uint16_t p = 0;
 		uint16_t k = 0;
 
-		while (at < len && k < a->len) {
-			int sep = name[at] == ':' && at + 1 < len && name[at + 1] == ':';
+		while (p < len && k < a->len) {
+			int sep = name[p] == ':' && p + 1 < len && name[p + 1] == ':';
 
 			if (sep && a->name[k] != '/') break;
 			if (sep) {
-				at += 2;
+				p += 2;
 				k++;
 				continue;
 			}
-			if (name[at] != a->name[k]) break;
-			at++;
+			if (name[p] != a->name[k]) break;
+			p++;
 			k++;
 		}
-		if (at == len && k == a->len) {
+		if (p == len && k == a->len) {
 			*module = a->module;
 			return 1;
 		}
+		at = import_index_next(&s->alias_index, at);
 	}
 	return 0;
 }
 
 static int binding_find (Sema *s, const char *name, uint16_t len)
 {
-	for (uint32_t i = 0; i < s->binding_count; i++) {
-		ImportBinding *b = s->bindings + i;
+	if (!s->binding_index.cap) return -1;
+	uint32_t hash = import_name_hash(name, len);
+	uint32_t at = import_index_start(&s->binding_index, hash);
 
-		if (b->len == len && memcmp(b->name, name, len) == 0) return (int)i;
+	while (import_index_live(&s->binding_index, at)) {
+		uint32_t i = import_index_entry(&s->binding_index, at);
+
+		if (s->bindings[i].len == len
+				&& memcmp(s->bindings[i].name, name, len) == 0) return (int)i;
+		at = import_index_next(&s->binding_index, at);
 	}
 	return -1;
 }

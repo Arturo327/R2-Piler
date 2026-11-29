@@ -8,6 +8,14 @@
 
 #define NO_MODULE 0xFFFFFFFFu
 
+uint32_t import_name_hash (const char *name, uint16_t len);
+uint32_t import_root_hash (const char *name, uint16_t len, char sep);
+void import_index_add (NameIndex *ix, Arena *a, uint32_t hash, uint32_t idx);
+uint32_t import_index_start (const NameIndex *ix, uint32_t hash);
+uint32_t import_index_next (const NameIndex *ix, uint32_t at);
+uint32_t import_index_entry (const NameIndex *ix, uint32_t at);
+int import_index_live (const NameIndex *ix, uint32_t at);
+
 typedef struct R2iHeader {
 	const char *source;
 	size_t source_len;
@@ -23,6 +31,10 @@ typedef struct ImportLoader {
 	Compiler *c;
 	const CompilerOpts *opts;
 	int failed;
+	const char **dirs;
+	uint32_t dir_count;
+	char *path_buf;
+	uint32_t path_cap;
 } ImportLoader;
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);
