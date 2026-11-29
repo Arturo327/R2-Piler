@@ -1,0 +1,31 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn main(0 params, 42 regs) : i64
+    r1 = const.i64 0
+    r2 = const.i64 0
+    r8 = const.i64 3
+    str_local.i64 r0, r8
+    r14 = const.i64 5
+    str_local.i64 r0, r14 +8
+    r20 = const.i64 7
+    str_local.i64 r0, r20 +16
+    r26 = const.i64 11
+    str_local.i64 r0, r26 +24
+    r28 = addr_local.i64[4] r0
+    r30 = const.i64 8
+    r32 = move.i64 r28
+    jmp -> L1
+  L0:
+    r33 = ld_ptr.i64 r32
+    r1 = add.i64 r1, r33
+    r36 = const.i64 1
+    r2 = add.i64 r2, r36
+    r32 = add.i64 r32, r30
+  L1:
+    r39 = const.i64 4
+    r40 = lt.i64 r2, r39
+    jnz r40 -> L0
+    ret.i64 r1
+    ret
+

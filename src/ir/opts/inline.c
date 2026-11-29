@@ -3,6 +3,8 @@
 #include <string.h>
 
 #define INLINE_MAX_INSTRS 24
+#define INLINE_MAX_DEPTH 5
+#define INLINE_MAX_NODES 32
 
 typedef struct Inliner {
 	IR *ir;
@@ -13,19 +15,29 @@ typedef struct Inliner {
 	uint8_t *elig;
 	uint8_t *addressed;
 	TypeId *types;
+	uint32_t max_regs;
+	uint32_t budget;
+	uint32_t reg_cap;
+	uint32_t out_cap;
 	uint32_t count;
 	uint32_t regs;
 } Inliner;
 
 typedef struct Site {
 	const uint32_t *args;
+	IRInstr *src_end;
 	uint32_t base;
 	uint32_t lbase;
 	uint32_t llo;
 	uint32_t end;
 	uint32_t dst;
 	uint32_t hi;
+	uint8_t depth;
 } Site;
+
+static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last);
+static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth);
+static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t hi, uint32_t depth);
 
 static IRInstr inl_instr (uint8_t op, uint32_t dst, uint32_t src, TypeId type)
 {
@@ -45,7 +57,7 @@ static void mark_eligible (Inliner *n)
 
 		for (uint32_t j = 0; ok && j < fn->count; j++) {
 			uint8_t op = n->src[fn->start + j].op;
-			ok = op != IR_CALL && op != IR_JMP_TBL;
+			ok = op != IR_JMP_TBL;
 		}
 		n->elig[i] = (uint8_t)ok;
 	}
@@ -53,17 +65,8 @@ static void mark_eligible (Inliner *n)
 
 static void inl_measure (Inliner *n, IRFn *fn, uint32_t *instrs, uint32_t *regs)
 {
-	*instrs = fn->count;
-	*regs = fn->reg_count;
-	for (uint32_t j = 0; j < fn->count; j++) {
-		IRInstr *in = n->src + fn->start + j;
-		IRFn *callee;
-
-		if (in->op != IR_CALL || !n->elig[in->target]) continue;
-		callee = n->fns + in->target;
-		*instrs += 2 * callee->count + 1;
-		*regs += callee->reg_count;
-	}
+	*instrs = fn->count + INLINE_MAX_NODES * (INLINE_MAX_INSTRS + 3);
+	*regs = fn->reg_count + INLINE_MAX_NODES * n->max_regs;
 }
 
 static int args_ok (IRInstr *first, uint32_t argc)
@@ -118,18 +121,26 @@ static void inl_ret (Inliner *n, const Site *s, IRInstr *c, int last)
 	n->out[n->count++] = j;
 }
 
-static void inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
+static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
 {
 	IRInstr o = *c;
 
 	if (c->op == IR_RET) {
 		inl_ret(n, s, c, last);
-		return;
+		return 1;
 	}
 	if (c->op == IR_PARAM) {
 		n->out[n->count++] = inl_instr(IR_MOVE, s->base + c->dst,
 				s->args[c->target], c->data_type);
-		return;
+		return 1;
+	}
+	if (c->op == IR_CALL && s->depth < INLINE_MAX_DEPTH && n->elig[c->target]) {
+		IRInstr ic = *c;
+		uint32_t hi = c + 1 < s->src_end && c[1].op == IR_RETHI ? c[1].dst : NO_REG;
+
+		if (ic.dst != NO_REG) ic.dst += s->base;
+		if (hi != NO_REG) hi += s->base;
+		if (inl_call(n, &ic, hi, s->depth + 1)) return hi != NO_REG ? 2 : 1;
 	}
 
 	if (o.dst != NO_REG) o.dst += s->base;
@@ -141,12 +152,14 @@ static void inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
 	if (o.op >= IR_LABEL && o.op <= IR_JNZ)
 		o.target = s->lbase + o.target - s->llo;
 	n->out[n->count++] = o;
+	return 1;
 }
 
-static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t hi)
+static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t hi, uint32_t depth)
 {
 	IRFn *callee = n->fns + call->target;
-	Site s = { .base = n->regs, .dst = call->dst, .args = args, .hi = hi };
+	Site s = { .base = n->regs, .dst = call->dst, .args = args, .hi = hi,
+		.depth = (uint8_t)depth, .src_end = n->src + callee->start + callee->count };
 	IRInstr end = inl_instr(IR_LABEL, NO_REG, NO_REG, TYPE_VOID);
 
 	uint32_t span = 0;
@@ -163,28 +176,50 @@ static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t 
 		n->addressed[n->regs + r] = (uint8_t)reg_addressed(callee, r);
 
 	n->regs += callee->reg_count;
-	for (uint32_t j = 0; j < callee->count; j++)
-		inl_body(n, &s, n->src + callee->start + j, j + 1 == callee->count);
+	uint32_t j = 0;
+	while (j < callee->count) {
+		IRInstr *c = n->src + callee->start + j;
 
+		j += inl_body(n, &s, c, j + 1 == callee->count);
+	}
 	end.target = s.end;
 	n->out[n->count++] = end;
 }
 
-static int inl_call (Inliner *n, IRInstr *call, uint32_t hi)
+static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth)
 {
+	IRFn *callee = n->fns + call->target;
 	uint32_t argc = call->argc;
-	uint32_t *args = arena_alloc(n->arena, ((size_t)argc + 1u) * sizeof(uint32_t));
+	uint32_t *args;
 	IRInstr *first;
 
+	if (!n->budget || depth > INLINE_MAX_DEPTH) return 0;
+	if (n->count + callee->count + 3 > n->out_cap) return 0;
+	if (n->regs + callee->reg_count > n->reg_cap) return 0;
 	if (n->count < argc) return 0;
 	first = n->out + (n->count - argc);
 	if (!args_ok(first, argc)) return 0;
+	args = arena_alloc(n->arena, ((size_t)argc + 1u) * sizeof(uint32_t));
 	for (uint32_t k = 0; k < argc; k++)
 		args[k] = first[k].src1;
 
 	n->count -= argc;
-	inl_site(n, call, args, hi);
+	n->budget--;
+	inl_site(n, call, args, hi, depth);
 	return 1;
+}
+
+static void inl_prepare (Inliner *n, IRFn *old, uint32_t regs)
+{
+	n->types = old->reg_types;
+	n->addressed = old->addressed;
+	if (regs == old->reg_count) return;
+	n->types = arena_alloc(n->arena, regs * sizeof(TypeId));
+	n->addressed = arena_alloc(n->arena, regs);
+	if (!old->reg_count) return;
+	memcpy(n->types, old->reg_types, old->reg_count * sizeof(TypeId));
+	if (old->addressed)
+		memcpy(n->addressed, old->addressed, old->reg_count);
 }
 
 static void inl_fn (Inliner *n, uint32_t idx)
@@ -195,19 +230,11 @@ static void inl_fn (Inliner *n, uint32_t idx)
 	uint32_t regs;
 
 	inl_measure(n, old, &instrs, &regs);
-	n->types = old->reg_types;
-	n->addressed = old->addressed;
-	if (regs != old->reg_count) {
-		n->types = arena_alloc(n->arena, regs * sizeof(TypeId));
-		n->addressed = arena_alloc(n->arena, regs);
-		if (old->reg_count) {
-			memcpy(n->types, old->reg_types, old->reg_count * sizeof(TypeId));
-			if (old->addressed)
-				memcpy(n->addressed, old->addressed, old->reg_count);
-		}
-	}
-
+	inl_prepare(n, old, regs);
 	n->regs = old->reg_count;
+	n->reg_cap = regs;
+	n->out_cap = n->count + instrs;
+	n->budget = INLINE_MAX_NODES;
 	fn->start = n->count;
 	for (uint32_t j = 0; j < old->count; j++) {
 		IRInstr *in = n->src + old->start + j;
@@ -216,7 +243,7 @@ static void inl_fn (Inliner *n, uint32_t idx)
 			uint32_t hi = j + 1 < old->count && in[1].op == IR_RETHI
 					? in[1].dst : NO_REG;
 
-			if (inl_call(n, in, hi)) {
+			if (inl_call(n, in, hi, 0)) {
 				j += hi != NO_REG;
 				continue;
 			}
@@ -239,6 +266,9 @@ int inline_ir (IR *ir, Arena *a)
 	memcpy(n.fns, ir->fns, ir->fn_count * sizeof(IRFn));
 	n.elig = arena_alloc(a, ir->fn_count);
 	mark_eligible(&n);
+	for (uint32_t i = 0; i < ir->fn_count; i++)
+		if (n.elig[i] && n.fns[i].reg_count > n.max_regs)
+			n.max_regs = n.fns[i].reg_count;
 
 	if (!count_sites(&n)) return 0;
 

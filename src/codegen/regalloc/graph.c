@@ -380,9 +380,13 @@ static void sweep_block (Graph *g, uint32_t b)
 	uint32_t base = blk->start - g->cr->fn->start;
 
 	load_live(g, b);
+	g->blk_calls = 0;
 	for (uint32_t i = blk->count; i-- > 0;) {
-		if (code[i].op == IR_NOP) continue;
-		sweep_instr(g, code + i, base + i);
+		IRInstr *in = code + i;
+
+		if (in->op == IR_CALL || in->op == IR_CALL_IND)
+			g->blk_calls += (uint32_t)g->cr->w[base + i];
+		if (in->op != IR_NOP) sweep_instr(g, in, base + i);
 	}
 	clique_live(g);
 }

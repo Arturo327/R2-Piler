@@ -72,6 +72,9 @@ static int pick_color (Graph *g, CRNode *n, uint64_t ok, uint64_t want)
 		if (n->cross && n->cross * 2 >= n->cost) return -1;
 		cls = ok;
 	} else if (cls & caller) cls &= caller;
+	else if (g->blk_calls && n->cross * 2 >= g->blk_calls
+			&& n->cross * 2 >= n->cost) return -1;
+	if (!cls) return -1;
 	uint64_t pick = cls & n->hint & n->pref;
 	if (!pick) pick = cls & n->hint;
 	if (!pick) pick = cls & n->pref;

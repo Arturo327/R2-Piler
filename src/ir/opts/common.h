@@ -25,6 +25,7 @@ int opt_jumps (Optimizer *opt, OptFn *f);
 int opt_strength (Optimizer *opt, OptFn *f);
 int opt_globals (Optimizer *opt, OptFn *f);
 int opt_dse (Optimizer *opt, OptFn *f);
+int opt_loops (Optimizer *opt, OptFn *f);
 int opt_disp (Optimizer *opt, OptFn *f);
 int opt_frame (Optimizer *opt, OptFn *f);
 int opt_fields (Optimizer *opt, OptFn *f);

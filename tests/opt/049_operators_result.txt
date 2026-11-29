@@ -77,45 +77,18 @@ fn inc(1 params, 4 regs) : i64
     ret.i64 r3
     ret
 
-fn main(0 params, 116 regs) : i64
-    r2 = const.i64 1
-    r3 = const.i64 2
-    str_local.i64 r0, r2
-    str_local.i64 r0, r3 +8
-    r113 = const.i64 3
-    r114 = const.i64 4
-    r10 = addr_local.V r0
-    arg r10 #0
-    arg r113 #1
-    arg r114 #2
-    r16 = call.u64 V::op$add
-    r17 = rethi.u64
-    str_local.i64 r8, r16
-    str_local.i64 r8, r17 +8
-    r22 = addr_local.V r0
-    arg r22 #0
-    r23 = call.u64 V::op$neg
-    r24 = rethi.u64
-    r97 = const.i64 4
-    r83 = ld_local.i64 r0
-    r86 = eq.i64 r83, r113
-    jz r86 -> L6
-    r90 = ld_local.i64 r0 +8
-    r95 = eq.i64 r90, r97
-    jz r95 -> L6
-    r81 = const.i64 1
-    jmp -> L7
-  L6:
-    r81 = const.i64 0
-  L7:
-    r37 = ld_local.i64 r8
+fn main(0 params, 184 regs) : i64
+    r87 = const.i64 4
+    r96 = const.i64 6
+    str_local.i64 r8, r87
+    str_local.i64 r8, r96 +8
+    r23 = const.u64 18446744073709551615
     r40 = fn_addr.ptr fn(i64) : i64 inc
     r41 = const.i64 5
     arg r41 #0
     r45 = call_ind.i64 r40 fn(i64) : i64
-    r48 = add.i64 r37, r45
-    r51 = add.i64 r48, r23
-    r53 = add.i64 r51, r81
+    r48 = add.i64 r45, r87
+    r53 = add.i64 r48, r23
     ret.i64 r53
     ret
 

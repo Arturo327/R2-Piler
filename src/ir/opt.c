@@ -28,6 +28,7 @@ static const OptPassDesc passes[] = {
 	{ opt_strength, OPT_BASIC, 0 },
 	{ opt_globals, OPT_BASIC, 0 },
 	{ opt_dse, OPT_BASIC, 0 },
+	{ opt_loops, OPT_FULL, 1 },
 };
 
 void optimize_fn (Optimizer *opt, OptFn *f)

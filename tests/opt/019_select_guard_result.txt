@@ -46,12 +46,14 @@ fn f_arith(3 params, 10 regs) : i64
     ret.i64 r3
     ret
 
-fn f_call(2 params, 8 regs) : i64
+fn f_call(2 params, 19 regs) : i64
     r0 = param.i64 #0
     r1 = param.i64 #1
     jz r0 -> L5
-    arg r1 #0
-    r2 = call.i64 bump
+    r16 = const.i64 1
+    r10 = add.i64 r1, r16
+    r12 = const.i64 2
+    r2 = add.i64 r10, r12
     jmp -> L4
   L5:
     r2 = const.i64 2
@@ -75,18 +77,10 @@ fn f_elif(2 params, 9 regs) : i64
     ret.i64 r2
     ret
 
-fn main(0 params, 39 regs) : i64
+fn main(0 params, 58 regs) : i64
     r17 = const.i64 1
     str_global.i64 r17 @g
-    r6 = const.i64 6
-    r7 = const.i64 1
-    r8 = const.i64 4
-    arg r7 #0
-    arg r8 #1
-    r9 = call.i64 f_call
-    r10 = add.i64 r9, r6
-    r32 = const.i64 1
-    r14 = add.i64 r10, r32
+    r14 = const.i64 14
     ret.i64 r14
     ret
 

@@ -23,7 +23,7 @@ fn make(1 params, 10 regs) : u64
     ret.u64 r0
     ret
 
-fn main(0 params, 80 regs) : i64
+fn main(0 params, 90 regs) : i64
     r3 = const.i64 8
     arg r3 #0
     r4 = call.ptr void malloc
@@ -34,17 +34,12 @@ fn main(0 params, 80 regs) : i64
     r7 = call.ptr void malloc
     r8 = const.i64 4
     str_ptr.i64 r7, r8
-    r78 = const.i64 5
-    r20 = const.i64 7
-    arg r20 #0
-    r79 = call.u64 make
-    r25 = const.i64 2
-    r26 = add.i64 r79, r25
+    r87 = const.i64 5
+    r26 = const.i64 9
     r28 = ld_ptr.i64 r4
-    r29 = add.i64 r26, r28
-    r31 = ld_ptr.i64 r7
-    r32 = add.i64 r29, r31
-    r35 = add.i64 r32, r78
+    r29 = add.i64 r28, r26
+    r32 = add.i64 r29, r8
+    r35 = add.i64 r32, r87
     r36 = addr_global.C @g
     r37 = ld_ptr.i64 r36
     r38 = add.i64 r35, r37

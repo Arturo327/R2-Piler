@@ -1,0 +1,90 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn fact(1 params, 77 regs) : i64
+    r0 = param.i64 #0
+    r2 = const.i64 1
+    r3 = le.i64 r0, r2
+    jz r3 -> L0
+    r4 = const.i64 1
+    ret.i64 r4
+  L0:
+    r7 = const.i64 1
+    r8 = sub.i64 r0, r7
+    r11 = move.i64 r8
+    r13 = const.i64 1
+    r14 = le.i64 r8, r13
+    jz r14 -> L1
+    r9 = const.i64 1
+    jmp -> L2
+  L1:
+    r18 = const.i64 1
+    r19 = sub.i64 r11, r18
+    r22 = move.i64 r19
+    r24 = const.i64 1
+    r25 = le.i64 r19, r24
+    jz r25 -> L3
+    r20 = const.i64 1
+    jmp -> L4
+  L3:
+    r29 = const.i64 1
+    r30 = sub.i64 r22, r29
+    r33 = move.i64 r30
+    r35 = const.i64 1
+    r36 = le.i64 r30, r35
+    jz r36 -> L5
+    r31 = const.i64 1
+    jmp -> L6
+  L5:
+    r40 = const.i64 1
+    r41 = sub.i64 r33, r40
+    r44 = move.i64 r41
+    r46 = const.i64 1
+    r47 = le.i64 r41, r46
+    jz r47 -> L7
+    r42 = const.i64 1
+    jmp -> L8
+  L7:
+    r51 = const.i64 1
+    r52 = sub.i64 r44, r51
+    r55 = move.i64 r52
+    r57 = const.i64 1
+    r58 = le.i64 r52, r57
+    jz r58 -> L9
+    r53 = const.i64 1
+    jmp -> L10
+  L9:
+    r62 = const.i64 1
+    r63 = sub.i64 r55, r62
+    r66 = move.i64 r63
+    r68 = const.i64 1
+    r69 = le.i64 r63, r68
+    jz r69 -> L11
+    r64 = const.i64 1
+    jmp -> L12
+  L11:
+    r73 = const.i64 1
+    r74 = sub.i64 r66, r73
+    arg r74 #0
+    r75 = call.i64 fact
+    r64 = mul.i64 r66, r75
+  L12:
+    r53 = mul.i64 r55, r64
+  L10:
+    r42 = mul.i64 r44, r53
+  L8:
+    r31 = mul.i64 r33, r42
+  L6:
+    r20 = mul.i64 r22, r31
+  L4:
+    r9 = mul.i64 r11, r20
+  L2:
+    r10 = mul.i64 r0, r9
+    ret.i64 r10
+    ret
+
+fn main(0 params, 68 regs) : i64
+    r1 = const.i64 24
+    ret.i64 r1
+    ret
+

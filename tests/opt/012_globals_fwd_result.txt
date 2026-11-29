@@ -18,12 +18,12 @@ fn h(0 params, 3 regs) : i64
     ret.i64 r0
     ret
 
-fn main(0 params, 6 regs) : i64
+fn main(0 params, 9 regs) : i64
     r3 = const.i64 5
     str_global.i64 r3 @g
-    r0 = const.i64 5
-    r1 = call.i64 h
-    r2 = add.i64 r1, r0
+    r6 = const.i64 5
+    str_global.i64 r6 @g
+    r2 = const.i64 10
     ret.i64 r2
     ret
 

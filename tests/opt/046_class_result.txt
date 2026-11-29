@@ -36,19 +36,8 @@ fn Caja::doble(1 params, 4 regs) : i64
     ret.i64 r3
     ret
 
-fn main(0 params, 19 regs) : i64
-    r2 = const.i64 1
-    str_local.i64 r0, r2
-    r3 = addr_local.Caja r0
-    r4 = const.i64 4
-    arg r3 #0
-    arg r4 #1
-    r5 = call.ptr Caja Caja::cambia
-    r6 = addr_local.Caja r0
-    arg r6 #0
-    r7 = call.i64 Caja::suma
-    r9 = const.i64 6
-    r10 = add.i64 r7, r9
+fn main(0 params, 40 regs) : i64
+    r10 = const.i64 16
     ret.i64 r10
     ret
 

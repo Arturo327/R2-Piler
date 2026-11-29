@@ -94,7 +94,7 @@ static uint8_t instr_bits (Optimizer *opt, OptFn *f, IRInstr *in, uint8_t *bits)
 	case IR_NEG:
 		return sum_bits(bits[in->src1], 1, 0);
 	case IR_EXTEND:
-		a = (uint8_t)(types[f->fn->reg_types[in->dst]].size * 8);
+		uint8_t a = (uint8_t)(types[f->fn->reg_types[in->dst]].size * 8);
 		return min_bits(bits[in->src1], a);
 	case IR_ADD: case IR_SUB:
 		return sum_bits(bits[in->src1], bits[in->src2], 0);

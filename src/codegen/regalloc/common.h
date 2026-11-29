@@ -74,6 +74,7 @@ typedef struct Graph {
 	uint32_t cap;
 	uint32_t node_cap;
 	uint32_t stride;
+	uint32_t blk_calls;
 
 	uint32_t node_num;
 	uint32_t stack_num;
