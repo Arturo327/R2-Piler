@@ -32,6 +32,7 @@ void sroa_ir (IR *ir, Arena *a);
 int inline_ir (IR *ir, Arena *arena);
 
 void analyze_fn (Optimizer *opt, OptFn *f);
+void analyze_widths (Optimizer *opt, OptFn *f);
 void optimize_fn (Optimizer *opt, OptFn *f);
 void run_static_init (Optimizer *opt);
 

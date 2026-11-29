@@ -1,0 +1,45 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+extern fn touch(1 params, 0 regs) : void
+
+fn f(2 params, 78 regs) : i64
+    r0 = param.ptr i64 #0
+    r1 = param.i64 #1
+    r4 = const.i64 3
+    r5 = lshift.i64 r1, r4
+    r6 = add.ptr i64 r0, r5
+    r7 = ld_ptr.i64 r6
+    r14 = add.i64 r7, r7
+    r17 = const.i64 1
+    r18 = add.i64 r1, r17
+    r19 = const.i64 3
+    r20 = lshift.i64 r18, r19
+    r21 = add.ptr i64 r0, r20
+    r22 = ld_ptr.i64 r21
+    arg r0 #0
+    call touch
+    r39 = const.i64 3
+    r40 = lshift.i64 r1, r39
+    r41 = add.ptr i64 r0, r40
+    r42 = ld_ptr.i64 r41
+    r49 = add.i64 r42, r42
+    r55 = const.i64 9
+    str_ptr.i64 r0, r55
+    r58 = const.i64 3
+    r59 = lshift.i64 r1, r58
+    r60 = add.ptr i64 r0, r59
+    r61 = ld_ptr.i64 r60
+    r68 = add.i64 r61, r61
+    r71 = add.i64 r14, r22
+    r73 = add.i64 r71, r14
+    r75 = add.i64 r73, r49
+    r77 = add.i64 r75, r68
+    ret.i64 r77
+    ret
+
+fn main(0 params, 1 regs) : i64
+    r0 = const.i64 0
+    ret.i64 r0
+    ret
+

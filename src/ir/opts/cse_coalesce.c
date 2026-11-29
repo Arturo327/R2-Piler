@@ -29,7 +29,8 @@ int opt_coalesce (Optimizer *opt, OptFn *f)
 }
 
 static const uint8_t cse_cost[IR_COUNT] = {
-	[IR_MUL] = 1, [IR_DIV] = 1, [IR_MOD] = 1
+	[IR_MUL] = 1, [IR_DIV] = 1, [IR_MOD] = 1,
+	[IR_ADD] = 1, [IR_LD_PTR] = 1, [IR_ADDR_LOCAL] = 1
 };
 
 static void cse_kill (OptFn *f, uint32_t reg)
@@ -45,14 +46,35 @@ static void cse_kill (OptFn *f, uint32_t reg)
 	f->cse_count = keep;
 }
 
-static CseEntry *cse_find (OptFn *f, IRInstr *in)
+static int same_operand (Optimizer *opt, OptFn *f, uint32_t a, uint32_t b)
 {
+	if (a == b) return 1;
+	if (a == NO_REG || b == NO_REG) return 0;
+	if (f->defs[a] != 1 || f->defs[b] != 1) return 0;
+	if (reg_addressed(f->fn, a) || reg_addressed(f->fn, b)) return 0;
+
+	IRInstr *da = opt->ir->instrs + f->def_at[a];
+	IRInstr *db = opt->ir->instrs + f->def_at[b];
+	if (da->op != IR_CONST || db->op != IR_CONST) return 0;
+	if (f->fn->reg_types[a] != f->fn->reg_types[b]) return 0;
+	return norm_val((uint64_t)da->imm64, f->fn->reg_types[a])
+			== norm_val((uint64_t)db->imm64, f->fn->reg_types[b]);
+}
+
+static CseEntry *cse_find (Optimizer *opt, OptFn *f, IRInstr *in)
+{
+	int64_t off = in->op == IR_LD_PTR ? in->imm64 : 0;
+
 	for (uint32_t k = 0; k < f->cse_count; k++) {
 		CseEntry *e = f->cse + k;
-		int same = e->src1 == in->src1 && e->src2 == in->src2;
-		int swapped = in->op == IR_MUL && e->src1 == in->src2 && e->src2 == in->src1;
+		int same = same_operand(opt, f, e->src1, in->src1)
+				&& same_operand(opt, f, e->src2, in->src2);
+		int swapped = in->op == IR_MUL
+				&& same_operand(opt, f, e->src1, in->src2)
+				&& same_operand(opt, f, e->src2, in->src1);
 
-		if (e->op == in->op && e->type == in->data_type && (same || swapped))
+		if (e->op == in->op && e->type == in->data_type && e->off == off
+				&& (same || swapped))
 			return e;
 	}
 	return NULL;
@@ -68,6 +90,7 @@ static void cse_add (OptFn *f, IRInstr *in)
 	e->dst = in->dst;
 	e->src1 = in->src1;
 	e->src2 = in->src2;
+	e->off = in->op == IR_LD_PTR ? in->imm64 : 0;
 	e->op = in->op;
 	e->type = in->data_type;
 }
@@ -81,6 +104,7 @@ static void cse_replace (OptFn *f, IRInstr *in, const CseEntry *e)
 	in->op = IR_MOVE;
 	in->src1 = e->dst;
 	in->src2 = NO_REG;
+	in->imm64 = 0;
 	in->data_type = f->fn->reg_types[in->dst];
 }
 
@@ -93,11 +117,15 @@ static int cse_block (Optimizer *opt, OptFn *f, CfgBlock *blk)
 	for (uint32_t i = 0; i < blk->count; i++) {
 		IRInstr *in = code + i;
 		int64_t k;
-		int cand = cse_cost[in->op] && in->dst != NO_REG
-				&& !reg_const(opt, f, in->src2, &k);
-		CseEntry *e = cand ? cse_find(f, in) : NULL;
 
-		if (in->op == IR_STR_PTR) f->cse_count = 0;
+		if (in->op == IR_CALL || in->op == IR_CALL_IND || in->op == IR_STR_PTR
+				|| in->op == IR_STR_GLOBAL || in->op == IR_STR_LOCAL)
+			f->cse_count = 0;
+		int cand = cse_cost[in->op] && in->dst != NO_REG && !reg_addressed(f->fn, in->dst)
+				&& (in->src2 == NO_REG || in->op == IR_ADD || in->op == IR_MUL
+				|| !reg_const(opt, f, in->src2, &k));
+
+		CseEntry *e = cand ? cse_find(opt, f, in) : NULL;
 		if (e && same_rep(f->fn, in->dst, e->dst)) {
 			cse_replace(f, in, e);
 			changed = 1;

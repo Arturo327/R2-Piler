@@ -48,6 +48,7 @@ void optimize_fn (Optimizer *opt, OptFn *f)
 		}
 		if (!changed) break;
 	}
+	analyze_widths(opt, f);
 	arena_release(opt->arena, &mark);
 	f->live = NULL;
 	f->live_cap = 0;

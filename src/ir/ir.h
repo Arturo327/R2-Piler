@@ -50,6 +50,7 @@ typedef struct IRFn {
 	char *sym;
 	TypeId *reg_types;
 	uint8_t *addressed;
+	uint8_t *reg_bits;
 
 	uint64_t *gtouch;
 

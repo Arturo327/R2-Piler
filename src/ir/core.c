@@ -418,6 +418,7 @@ static uint8_t main_style (IR *ir, ASTNode *n)
 	TypeId t = ir->ast->nodes[first].data_type;
 	if (second != NO_NODE) {
 		TypeId v = ir->ast->nodes[second].data_type;
+
 		return main_ptr_ptr(v) ? (t == TYPE_i64 ? MAIN_ARGV64 : MAIN_ARGV32) : MAIN_NONE;
 	}
 	if (type_kind(type_unconst_of(t)) == TK_SLICE) return MAIN_SLICE;

@@ -19,6 +19,7 @@ typedef struct CseEntry {
 	uint32_t dst;
 	uint32_t src1;
 	uint32_t src2;
+	int64_t off;
 	uint8_t op;
 	TypeId type;
 } CseEntry;

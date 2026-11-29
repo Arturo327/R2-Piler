@@ -55,3 +55,80 @@ void analyze_fn (Optimizer *opt, OptFn *f)
 	count_regs(opt->ir, f);
 	count_label_refs(opt->ir, f);
 }
+
+static int const_bits (int64_t v, TypeId type)
+{
+	const Type *t = types + type;
+	unsigned max = (unsigned)t->size * 8u;
+
+	for (unsigned n = 1; n < max; n++) {
+		uint64_t lim = 1ull << (n - 1);
+
+		if (t->sign) {
+			if (v >= -(int64_t)lim && v < (int64_t)lim) return (int)n;
+		} else if ((uint64_t)v < (1ull << n)) return (int)n;
+	}
+	return (int)max;
+}
+
+static uint8_t sum_bits (uint8_t a, uint8_t b, int mul)
+{
+	if (!a || !b) return 0;
+	unsigned n = mul ? a + b : (a > b ? a : b) + 1;
+	return (uint8_t)(n > 64 ? 64 : n);
+}
+
+static inline uint8_t min_bits (uint8_t a, uint8_t b)
+{
+	return !a || !b ? 0 : (a < b ? a : b);
+}
+
+static uint8_t instr_bits (Optimizer *opt, OptFn *f, IRInstr *in, uint8_t *bits)
+{
+	switch (in->op)
+	{
+	case IR_CONST:
+		return (uint8_t)const_bits(in->imm64, f->fn->reg_types[in->dst]);
+	case IR_MOVE: case IR_RS:
+		return bits[in->src1];
+	case IR_NEG:
+		return sum_bits(bits[in->src1], 1, 0);
+	case IR_EXTEND:
+		a = (uint8_t)(types[f->fn->reg_types[in->dst]].size * 8);
+		return min_bits(bits[in->src1], a);
+	case IR_ADD: case IR_SUB:
+		return sum_bits(bits[in->src1], bits[in->src2], 0);
+	case IR_MUL:
+		return sum_bits(bits[in->src1], bits[in->src2], 1);
+	case IR_DIV:
+		return bits[in->src1];
+	case IR_MOD: case IR_SELECT:
+		return min_bits(bits[in->src1], bits[in->src2]);
+	case IR_LS: {
+		uint8_t a = bits[in->src1];
+		if (!a || f->defs[in->src2] != 1) return 0;
+		IRInstr *k = opt->ir->instrs + f->def_at[in->src2];
+		if (k->op != IR_CONST || k->imm64 < 0) return 0;
+		unsigned n = a + (unsigned)k->imm64;
+		return (uint8_t)(n > 64 ? 64 : n);
+	}
+	default:
+		return 0;
+	}
+}
+
+void analyze_widths (Optimizer *opt, OptFn *f)
+{
+	IRFn *fn = f->fn;
+	uint8_t *bits = arena_alloc(opt->ir->arena, fn->reg_count);
+
+	memset(bits, 0, fn->reg_count);
+	for (uint32_t i = 0; i < fn->count; i++) {
+		IRInstr *in = opt->ir->instrs + fn->start + i;
+
+		if (in->op == IR_NOP || in->dst == NO_REG) continue;
+		if (f->defs[in->dst] != 1 || reg_addressed(fn, in->dst)) continue;
+		bits[in->dst] = instr_bits(opt, f, in, bits);
+	}
+	fn->reg_bits = bits;
+}

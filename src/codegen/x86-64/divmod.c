@@ -121,11 +121,44 @@ static int make_divmod_const (X86Fn *f, IRInstr *i)
 	return 1;
 }
 
+static int fits32 (X86Fn *f, uint32_t vreg)
+{
+	if (!f->fn->reg_bits) return 0;
+	uint8_t b = f->fn->reg_bits[vreg];
+	if (!b) return 0;
+	return types[f->fn->reg_types[vreg]].sign ? b <= 31 : b <= 32;
+}
+
+static void check_narrow (X86Fn *f, uint8_t p, uint32_t tag)
+{
+	CodeGen *c = f->cg;
+
+	cg_printf(c, "\tmovq %%rax, %%rdx\n");
+	cg_printf(c, "\torq %s, %%rdx\n", reg_name(p, 8));
+	cg_printf(c, "\tshrq $32, %%rdx\n");
+	cg_printf(c, "\tjne .LDV%u\n", tag);
+}
+
+static void fast_divmod (X86Fn *f, IRInstr *i, uint8_t p, int sign)
+{
+	CodeGen *c = f->cg;
+
+	cg_printf(c, "\t%s\n", sign ? "cltd" : "xorl %edx, %edx");
+	cg_printf(c, "\tidivl %s\n", reg_name(p, 4));
+	if (sign && i->op == IR_DIV) cg_printf(c, "\tmovslq %%eax, %%rax\n");
+	else if (sign) cg_printf(c, "\tmovslq %%edx, %%rax\n");
+	else if (i->op == IR_MOD) cg_printf(c, "\tmovl %%edx, %%eax\n");
+	x86_store_reg(f, RAX, i->dst);
+}
+
 void x86_make_divmod (X86Fn *f, IRInstr *i)
 {
 	CodeGen *c = f->cg;
 	uint8_t s = types[i->data_type].size;
 	int sign = types[i->data_type].sign;
+	int narrow = s == 8;
+	int checked = 0;
+	uint32_t tag = f->fn->start + f->at;
 
 	x86_take_fixed_rw(f, RAX);
 	x86_take_fixed_rw(f, RDX);
@@ -138,9 +171,16 @@ void x86_make_divmod (X86Fn *f, IRInstr *i)
 	}
 	x86_load_reg(f, RAX, i->src1);
 
+	if (narrow) {
+		checked = !(fits32(f, i->src1) && fits32(f, i->src2));
+		if (checked) check_narrow(f, (uint8_t)p, tag);
+		fast_divmod(f, i, (uint8_t)p, sign);
+		if (checked) cg_printf(c, "\tjmp .LDVE%u\n.LDV%u:\n", tag, tag);
+	}
+
 	if (sign) cg_printf(c, "\t%s\n", sext_ops[s]);
 	else if (s > 1) cg_printf(c, "\txorl %%edx, %%edx\n");
-	cg_printf(c, "\t%s%c %s\n", sign ? "idiv" : "div", x86_mem_suf[s], reg_name(p, s));
+	cg_printf(c, "\t%s%c %s\n", sign ? "idiv" : "div", x86_mem_suf[s], reg_name((uint8_t)p, s));
 
 	if (i->op == IR_DIV) x86_store_reg(f, RAX, i->dst);
 	else if (s > 1) x86_store_reg(f, RDX, i->dst);
@@ -148,6 +188,7 @@ void x86_make_divmod (X86Fn *f, IRInstr *i)
 		cg_printf(c, "\tmovzbl %%ah, %%eax\n");
 		x86_store_reg(f, RAX, i->dst);
 	}
+	if (checked) cg_printf(c, ".LDVE%u:\n", tag);
 }
 
 uint32_t x86_divmod_scratch (X86Fn *f, IRInstr *i, const int8_t *h)

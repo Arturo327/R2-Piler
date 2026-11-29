@@ -25,10 +25,32 @@ static int cmp_mem_imm (X86Fn *f, IRInstr *i)
 	return 1;
 }
 
+static int test_zero_cmp (X86Fn *f, IRInstr *i)
+{
+	uint8_t s = types[i->data_type].size;
+	uint64_t keep = f->pool;
+
+	if (f->regs[i->src2].cstate != VR_CONST) return 0;
+	if (x86_const_ext(f, i->src2)) return 0;
+	if (types[f->fn->reg_types[i->src1]].size != s) return 0;
+	if (f->regs[i->src1].cstate == VR_GLOBAL) return 0;
+
+	int p = x86_phys_reg(f, i->src1);
+	if (p < 0) {
+		p = x86_grab(f);
+		x86_load_reg(f, (uint8_t)p, i->src1);
+	}
+	cg_printf(f->cg, "\ttest%c %s, %s\n", x86_mem_suf[s],
+			reg_name(p, s), reg_name(p, s));
+	f->pool = keep;
+	return 1;
+}
+
 static void write_cmp (X86Fn *f, IRInstr *i)
 {
 	uint64_t keep = f->pool;
 	if (cmp_mem_imm(f, i)) return;
+	if (test_zero_cmp(f, i)) return;
 
 	int p = x86_phys_reg(f, i->src1);
 	if (p < 0) {
