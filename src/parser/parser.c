@@ -172,6 +172,13 @@ void append_child (Parser *p, uint32_t parent, uint32_t *last, uint32_t child)
 {
 	if (*last == NO_NODE) p->ast.nodes[parent].child = child;
 	else p->ast.nodes[*last].next_bro = child;
+	*last = child;
+}
+
+void append_child_chain (Parser *p, uint32_t parent, uint32_t *last, uint32_t child)
+{
+	if (*last == NO_NODE) p->ast.nodes[parent].child = child;
+	else p->ast.nodes[*last].next_bro = child;
 	while (p->ast.nodes[child].next_bro != NO_NODE)
 		child = p->ast.nodes[child].next_bro;
 	*last = child;
@@ -257,7 +264,7 @@ void parse (Parser *p)
 	while (p->curr.type != TOK_EOF) {
 		Token start = p->curr;
 		uint32_t stmt = parse_statement(p);
-		append_child(p, 0, &last, stmt);
+		append_child_chain(p, 0, &last, stmt);
 		if (p->panic_mode) syncro(p, start);
 	}
 }

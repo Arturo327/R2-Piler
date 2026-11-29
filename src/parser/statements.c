@@ -108,7 +108,7 @@ uint32_t parse_block (Parser *p)
 	while (p->curr.type != TOK_RKEY && p->curr.type != TOK_EOF) {
 		Token start = p->curr;
 		uint32_t stmt = parse_statement(p);
-		append_child(p, block, &last, stmt);
+		append_child_chain(p, block, &last, stmt);
 		if (p->panic_mode) syncro(p, start);
 	}
 

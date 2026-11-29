@@ -504,36 +504,44 @@ static TokenType id_keyword (char *str, size_t length)
 	return kw ? kw->type : TOK_ID;
 }
 
-typedef struct ThreeCharOp {
-	char first;
+typedef struct SymOp {
 	char second;
 	char third;
 	TokenType type;
-} ThreeCharOp;
+} SymOp;
 
-typedef struct TwoCharOp {
-	char first;
-	char second;
-	TokenType type;
-} TwoCharOp;
+typedef struct SymOpGroup {
+	const SymOp *ops;
+	uint8_t count;
+} SymOpGroup;
 
-static const ThreeCharOp three_char_ops[] = {
-	{'<', '<', '=', TOK_LS_ASSIGN},
-	{'>', '>', '=', TOK_RS_ASSIGN},
-	{'.', '.', '.', TOK_ELLIPSIS}
+static const SymOp op_eq[] = {{'=', 0, TOK_EQ}};
+static const SymOp op_not[] = {{'=', 0, TOK_NE}};
+static const SymOp op_gt[] = {
+	{'>', '=', TOK_RS_ASSIGN}, {'>', 0, TOK_RS}, {'=', 0, TOK_GE}
 };
+static const SymOp op_lt[] = {
+	{'<', '=', TOK_LS_ASSIGN}, {'<', 0, TOK_LS}, {'=', 0, TOK_LE}
+};
+static const SymOp op_and[] = {{'&', 0, TOK_AND_L}, {'=', 0, TOK_AND_A_ASSIGN}};
+static const SymOp op_or[] = {{'|', 0, TOK_OR_L}, {'=', 0, TOK_OR_A_ASSIGN}};
+static const SymOp op_add[] = {{'=', 0, TOK_ADD_ASSIGN}, {'+', 0, TOK_INC}};
+static const SymOp op_sub[] = {{'=', 0, TOK_SUB_ASSIGN}, {'-', 0, TOK_DEC}};
+static const SymOp op_mul[] = {{'=', 0, TOK_STAR_ASSIGN}};
+static const SymOp op_div[] = {{'=', 0, TOK_SLASH_ASSIGN}};
+static const SymOp op_pct[] = {{'=', 0, TOK_PERCENT_ASSIGN}};
+static const SymOp op_xor[] = {{'=', 0, TOK_XOR_ASSIGN}};
+static const SymOp op_col[] = {{':', 0, TOK_PATHSEP}};
+static const SymOp op_dot[] = {{'.', '.', TOK_ELLIPSIS}};
 
-static const TwoCharOp two_char_ops[] = {
-	{'=', '=', TOK_EQ}, {'!', '=', TOK_NE},
-	{'>', '>', TOK_RS}, {'>', '=', TOK_GE},
-	{'<', '<', TOK_LS}, {'<', '=', TOK_LE},
-	{'&', '&', TOK_AND_L}, {'|', '|', TOK_OR_L},
-	{'+', '=', TOK_ADD_ASSIGN}, {'-', '=', TOK_SUB_ASSIGN},
-	{'*', '=', TOK_STAR_ASSIGN}, {'/', '=', TOK_SLASH_ASSIGN},
-	{'%', '=', TOK_PERCENT_ASSIGN}, {'&', '=', TOK_AND_A_ASSIGN},
-	{'|', '=', TOK_OR_A_ASSIGN}, {'^', '=', TOK_XOR_ASSIGN},
-	{'+', '+', TOK_INC}, {'-', '-', TOK_DEC},
-	{':', ':', TOK_PATHSEP}
+static const SymOpGroup sym_op_groups[256] = {
+	['='] = {op_eq, 1}, ['!'] = {op_not, 1},
+	['>'] = {op_gt, 3}, ['<'] = {op_lt, 3},
+	['&'] = {op_and, 2}, ['|'] = {op_or, 2},
+	['+'] = {op_add, 2}, ['-'] = {op_sub, 2},
+	['*'] = {op_mul, 1}, ['/'] = {op_div, 1},
+	['%'] = {op_pct, 1}, ['^'] = {op_xor, 1},
+	[':'] = {op_col, 1}, ['.'] = {op_dot, 1}
 };
 
 static const uint8_t one_char_ops[256] = {
@@ -553,23 +561,17 @@ static Token handle_symbols (Lexer *l)
 {
 	int col = (int)(l->cursor - l->line_start) + 1;
 	char c = *l->cursor++;
-	size_t count3 = sizeof(three_char_ops) / sizeof(three_char_ops[0]);
-	size_t count = sizeof(two_char_ops) / sizeof(two_char_ops[0]);
+	const SymOpGroup *group = &sym_op_groups[(unsigned char)c];
 
-	for (size_t i = 0; i < count3; i++) {
-		if (three_char_ops[i].first != c || !l->cursor[0]
-				|| three_char_ops[i].second != l->cursor[0]
-				|| three_char_ops[i].third != l->cursor[1])
-			continue;
-		l->cursor += 2;
-		return make_token(three_char_ops[i].type, NULL, 3, l->line, col);
-	}
+	for (uint8_t i = 0; i < group->count; i++) {
+		const SymOp *op = &group->ops[i];
 
-	for (size_t i = 0; i < count; i++) {
-		if (two_char_ops[i].first != c || two_char_ops[i].second != *l->cursor)
-			continue;
-		l->cursor++;
-		return make_token(two_char_ops[i].type, NULL, 2, l->line, col);
+		if (op->second != l->cursor[0]) continue;
+		if (op->third && op->third != l->cursor[1]) continue;
+		int len = op->third ? 3 : 2;
+
+		l->cursor += len - 1;
+		return make_token(op->type, NULL, len, l->line, col);
 	}
 	if (one_char_ops[(unsigned char)c] != TOK_NONE)
 		return make_token(one_char_ops[(unsigned char)c], NULL, 1, l->line, col);

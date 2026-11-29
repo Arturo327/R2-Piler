@@ -50,18 +50,24 @@ void error_source_stats (const char *src, size_t *lines, size_t *longest)
 
 static void index_lines (ErrorReporter *er)
 {
-	int count = 1;
-	int line = 1;
+	uint32_t cap = 64;
+	uint32_t count = 1;
+	char **starts = arena_alloc(er->arena, sizeof(char *) * cap);
 
-	for (const char *c = er->src; *c != '\0'; c++)
-		if (*c == '\n') count++;
+	starts[0] = er->src;
+	for (char *c = er->src; *c != '\0'; c++) {
+		if (*c != '\n') continue;
+		if (count == cap) {
+			uint32_t next = cap << 1;
 
-	er->line_starts = arena_alloc(er->arena, sizeof(char *) * (size_t)count);
-	er->line_count = count;
-	er->line_starts[0] = er->src;
-
-	for (char *c = er->src; *c != '\0'; c++)
-		if (*c == '\n') er->line_starts[line++] = c + 1;
+			starts = arena_realloc(er->arena, starts,
+					sizeof(char *) * cap, sizeof(char *) * next);
+			cap = next;
+		}
+		starts[count++] = c + 1;
+	}
+	er->line_starts = starts;
+	er->line_count = (int)count;
 }
 
 static const char *level_str (ErrorLevel level, char **col)

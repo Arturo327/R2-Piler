@@ -154,6 +154,7 @@ typedef struct OptCtx {
 	CompilerOpts *args;
 	const char ***paths;
 	int *path_count;
+	int *path_cap;
 	int *interp;
 	int *opt_spec;
 } OptCtx;
@@ -175,14 +176,18 @@ static void handle_value_opt (OptCtx *c, int opt, char *arg)
 			fprintf(stderr, "Error: --path cannot be empty\n");
 			exit(1);
 		}
-		const char **grown = realloc(*c->paths, sizeof(char *) * (size_t)(*c->path_count + 1));
+		if (*c->path_count == *c->path_cap) {
+			int next = *c->path_cap ? *c->path_cap * 2 : 4;
+			const char **grown = realloc(*c->paths, sizeof(char *) * (size_t)next);
 
-		if (!grown) {
-			fprintf(stderr, "Not enough memory\n");
-			exit(1);
+			if (!grown) {
+				fprintf(stderr, "Not enough memory\n");
+				exit(1);
+			}
+			*c->paths = grown;
+			*c->path_cap = next;
 		}
-		grown[(*c->path_count)++] = arg;
-		*c->paths = grown;
+		(*c->paths)[(*c->path_count)++] = arg;
 		break;
 	}
 	case 'H':
@@ -232,7 +237,8 @@ static CompilerOpts parse_args (int argc, char *argv[])
 	int opt_spec = 0;
 	const char **paths = NULL;
 	int path_count = 0;
-	OptCtx ctx = { &args, &paths, &path_count, &interp, &opt_spec };
+	int path_cap = 0;
+	OptCtx ctx = { &args, &paths, &path_count, &path_cap, &interp, &opt_spec };
 
 	opterr = 0;
 	const char *short_opts = ":TIASDO::o:m:p:na:ehvH::VF";

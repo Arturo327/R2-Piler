@@ -2,32 +2,42 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "imports/imports.h"
 #include "sema/sema.h"
 
+#define SB_STACK_BUF 256
+
+static void sb_reserve (char **code, size_t *len, size_t *cap, size_t need)
+{
+	if (*len + need + 1 <= *cap) return;
+	size_t next = *cap ? *cap : 64;
+
+	while (*len + need + 1 > next) next <<= 1;
+	char *grown = realloc(*code, next);
+
+	if (!grown) {
+		fprintf(stderr, "Not enough memory\n");
+		exit(1);
+	}
+	*code = grown;
+	*cap = next;
+}
+
 void sb_vprintf (char **code, size_t *len, size_t *cap, const char *fmt, va_list ap)
 {
-	va_list probe;
+	char tmp[SB_STACK_BUF];
+	va_list copy;
 
-	va_copy(probe, ap);
-	int need = vsnprintf(NULL, 0, fmt, probe);
-	va_end(probe);
+	va_copy(copy, ap);
+	int need = vsnprintf(tmp, sizeof(tmp), fmt, copy);
+	va_end(copy);
 	if (need < 0) return;
-	if (*len + (size_t)need + 1 > *cap) {
-		size_t next = *cap;
-
-		while (*len + (size_t)need + 1 > next) next <<= 1;
-		char *grown = realloc(*code, next);
-
-		if (!grown) {
-			fprintf(stderr, "Not enough memory\n");
-			exit(1);
-		}
-		*code = grown;
-		*cap = next;
-	}
-	vsnprintf(*code + *len, (size_t)need + 1, fmt, ap);
+	sb_reserve(code, len, cap, (size_t)need);
+	if ((size_t)need < sizeof(tmp))
+		memcpy(*code + *len, tmp, (size_t)need + 1);
+	else vsnprintf(*code + *len, (size_t)need + 1, fmt, ap);
 	*len += (size_t)need;
 }
 
@@ -42,8 +52,11 @@ void sb_printf (char **code, size_t *len, size_t *cap, const char *fmt, ...)
 
 void sb_indent (char **code, size_t *len, size_t *cap, int depth)
 {
-	for (int i = 0; i < depth; i++)
-		sb_printf(code, len, cap, "\t");
+	if (depth <= 0) return;
+	sb_reserve(code, len, cap, (size_t)depth);
+	memset(*code + *len, '\t', (size_t)depth);
+	*len += (size_t)depth;
+	(*code)[*len] = '\0';
 }
 
 void sb_print_meta (char **code, size_t *len, size_t *cap, const struct Sema *s, int blank)

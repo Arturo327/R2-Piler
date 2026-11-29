@@ -29,17 +29,20 @@ typedef struct FnSig {
 struct TypeSpec {
 	struct TypeSpec *base;
 
-	char *str;
-	uint32_t dim;
+	union {
+		char *str;
+		FnSig *sig;
+	};
+	union {
+		uint32_t dim;
+		TypeId builtin;
+	};
 
 	uint16_t len;
 	uint16_t line;
 	uint16_t col;
 
 	uint8_t kind;
-	TypeId builtin;
-
-	FnSig *sig;
 };
 
 static TypeId tok_to_datatype (TokenType t)

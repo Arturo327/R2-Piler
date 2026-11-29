@@ -172,40 +172,15 @@ static void mark_remat (RegAlloc *ra)
 		const Type *rt = types + fn->reg_types[in->dst];
 		if (rt->size != gt->size || (rt->size < 8 && rt->sign != gt->sign)) continue;
 
-		r->remat = 1;
+		r->cstate = VR_GLOBAL;
 		r->cval = in->target;
 	}
 }
 
-static int remat_spilled (RegAlloc *ra)
-{
-	uint32_t blocks = ra->ctx->block_count;
-	int changed = 0;
-
-	for (uint32_t r = 0; r < ra->fn->reg_count; r++) {
-		Reg *reg = ra->regs + r;
-		if (!reg->remat || !is_spilled(reg, blocks)) continue;
-		reg->cstate = VR_GLOBAL;
-		changed = 1;
-	}
-	return changed;
-}
-
 static void color_all (RegAlloc *ra)
 {
-	IRFn *fn = ra->fn;
-	ColorRegs cr = {.arena=ra->arena, .ir=ra->ir, .fn=fn,
+	ColorRegs cr = {.arena=ra->arena, .ir=ra->ir, .fn=ra->fn,
 			.regs=ra->regs, .ctx=ra->ctx, .cfg=&ra->cfg};
-	color_regs(&cr);
-	if (!remat_spilled(ra)) return;
-
-	default_homes(fn, ra->regs, ra->ctx->block_count);
-	cr.arena = ra->arena;
-	cr.ir = ra->ir;
-	cr.fn = fn;
-	cr.regs = ra->regs;
-	cr.ctx = ra->ctx;
-	cr.cfg = &ra->cfg;
 	color_regs(&cr);
 }
 
@@ -657,7 +632,6 @@ static void reset_regs (IRFn *fn, Reg *regs)
 		regs[r].cstate = VR_NONE;
 		regs[r].defs = 0;
 		regs[r].spill = 0;
-		regs[r].remat = 0;
 	}
 }
 

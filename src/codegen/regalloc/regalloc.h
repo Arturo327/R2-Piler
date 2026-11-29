@@ -51,7 +51,6 @@ typedef struct Reg {
 
 	uint8_t cstate;
 	uint8_t spill;
-	uint8_t remat;
 } Reg;
 
 typedef struct EdgeMove {
