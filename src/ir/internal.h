@@ -8,6 +8,7 @@
 uint32_t push_fn (IR *ir, const IRFn *fn);
 uint32_t new_reg (IR *ir, TypeId type);
 
+void debug_add_inline (IR *ir, const IRDInline *inl);
 uint32_t agg_root_sym (AST *ast, uint32_t idx);
 uint32_t ret_off (IR *ir, uint32_t ret, uint32_t i);
 int fn_uses_sret (IR *ir, uint32_t ret);

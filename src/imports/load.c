@@ -381,6 +381,38 @@ static int parse_deps (ImportLoader *l, const char *path, const char *val, size_
 	return 0;
 }
 
+static int parse_decl_pos (ImportLoader *l, const char *path, const char *val, size_t len, R2iHeader *h)
+{
+	const char *eq = memchr(val, '=', len);
+	if (!eq) return header_error(path, "invalid '// decl-pos:' header");
+	size_t nlen = (size_t)(eq - val);
+	const char *colon = memchr(eq + 1, ':', len - nlen - 1);
+	if (!colon) return header_error(path, "invalid '// decl-pos:' header");
+	uint32_t line = 0;
+	uint32_t col = 0;
+
+	for (const char *p = eq + 1; p < colon; p++) {
+		if (*p < '0' || *p > '9') return header_error(path, "invalid '// decl-pos:' line");
+		line = line * 10u + (uint32_t)(*p - '0');
+	}
+	for (const char *p = colon + 1; p < val + len; p++) {
+		if (*p < '0' || *p > '9') return header_error(path, "invalid '// decl-pos:' column");
+		col = col * 10u + (uint32_t)(*p - '0');
+	}
+	if (!nlen || nlen > UINT16_MAX || line > UINT16_MAX || col > UINT16_MAX)
+		return header_error(path, "invalid '// decl-pos:' header");
+
+	if (h->pose_count == h->pose_cap) {
+		uint16_t cap = h->pose_cap ? (uint16_t)(h->pose_cap * 2) : 8;
+		h->poses = arena_realloc(&l->c->arena, h->poses,
+				h->pose_cap * sizeof(DeclPos), cap * sizeof(DeclPos));
+		h->pose_cap = cap;
+	}
+	DeclPos *p = h->poses + h->pose_count++;
+	*p = (DeclPos){ val, (uint16_t)nlen, (uint16_t)line, (uint16_t)col };
+	return 0;
+}
+
 static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iHeader *h, HeaderScan *scan)
 {
 	const char *val;
@@ -406,6 +438,8 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 		scan->init = 1;
 		return 0;
 	}
+	if (line_value(line, "// decl-pos:", &val, &len))
+		return parse_decl_pos(l, path, val, len, h);
 	if (line_value(line, "// imports:", &val, &len)) {
 		if (scan->imports)
 			return header_error(path, "duplicate '// imports:' header");
@@ -427,7 +461,8 @@ static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader
 		line_no++;
 		trim_line(&line);
 		if (line.len && line.str[0] != '/') break;
-		if (line_no == 1 && line.len == 9 && memcmp(line.str, "// r2i v1", 9) == 0) {
+		if (line_no == 1 && ((line.len == 9 && memcmp(line.str, "// r2i v1", 9) == 0)
+				|| (line.len == 9 && memcmp(line.str, "// r2i v2", 9) == 0))) {
 			scan.version = 1;
 			continue;
 		}
@@ -822,9 +857,12 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 	uint32_t idx = module_new(l, req->name, req->len);
 	ImportModule *m = l->c->sema.modules + idx;
 
+	l->header = h;
 	m->path = (char *)path;
 	m->mod = copy_name(l, h->mod, (uint16_t)h->mod_len);
 	m->mod_len = (uint16_t)h->mod_len;
+	if (h->source)
+		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
 	m->has_init = (uint8_t)h->has_init;
 	m->direct = (uint8_t)req->direct;
 	if (req->alias && add_alias(l, idx, req->alias, req->alias_len, req->use)) {
@@ -853,6 +891,7 @@ static uint32_t load_module (ImportLoader *l, const ImportRequest *req)
 		return NO_MODULE;
 	}
 	load_deps(l, &h, req->use);
+	l->header = NULL;
 	s->modules[idx].loading = 0;
 	return idx;
 }

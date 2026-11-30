@@ -34,6 +34,8 @@ typedef struct X86Fn {
 	EdgeMoves *edges;
 	uint64_t *saves;
 	uint8_t *stub_done;
+	uint8_t *dw_labeled;
+	uint8_t *dw_inline;
 
 	PMove *moves;
 	PMove *pm_regs;

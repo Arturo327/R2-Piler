@@ -15,6 +15,8 @@ typedef struct ImportedDecl {
 	const char *name;
 	uint16_t len;
 	uint32_t node;
+	uint16_t line;
+	uint16_t col;
 } ImportedDecl;
 
 typedef struct ImportModule {
@@ -23,6 +25,7 @@ typedef struct ImportModule {
 	char *path;
 	const char *mod;
 	uint16_t mod_len;
+	char *source;
 	uint32_t init_node;
 	ImportedDecl *items;
 	uint16_t item_count;

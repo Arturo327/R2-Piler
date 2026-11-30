@@ -1,0 +1,4 @@
+DW_TAG_variable
+DW_AT_name        : x
+DW_AT_name        : y
+DW_TAG_subprogram

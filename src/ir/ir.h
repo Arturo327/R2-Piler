@@ -119,6 +119,51 @@ typedef struct TempSlot {
 	uint8_t busy;
 } TempSlot;
 
+enum {
+	DW_VAR_PARAM = 0,
+	DW_VAR_LOCAL,
+	DW_VAR_GLOBAL
+};
+
+typedef struct IRDVar {
+	char *name;
+	uint16_t len;
+	uint16_t line;
+	uint16_t col;
+	uint16_t file;
+	TypeId type;
+	uint32_t sym;
+	uint32_t reg;
+	uint32_t global;
+	uint32_t fn;
+	uint32_t start;
+	uint32_t end;
+	uint16_t param_idx;
+	uint8_t kind;
+} IRDVar;
+
+typedef struct IRDInline {
+	uint32_t caller;
+	uint32_t callee;
+	uint32_t start;
+	uint32_t end;
+	uint16_t line;
+	uint16_t col;
+	uint16_t file;
+} IRDInline;
+
+typedef struct IRDebug {
+	IRDVar *vars;
+	uint32_t var_count;
+	uint32_t var_cap;
+	const char **files;
+	uint32_t file_count;
+	uint32_t file_cap;
+	IRDInline *inlines;
+	uint32_t inline_count;
+	uint32_t inline_cap;
+} IRDebug;
+
 typedef struct IRLoop {
 	uint32_t break_label;
 	uint32_t cont_label;
@@ -195,6 +240,8 @@ typedef struct IR {
 	Arena *arena;
 	const char *mod;
 	const char *target;
+	const char *source;
+	IRDebug debug;
 	AST *ast;
 	SymbolTable *symtab;
 } IR;
@@ -226,6 +273,7 @@ extern const uint8_t is_deletable[IR_COUNT];
 
 void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod);
 void ir_gen (IR *ir);
+void debug_build (IR *ir, Sema *sema);
 void dump_ir (IR *ir);
 int64_t norm_val (uint64_t v, TypeId type);
 

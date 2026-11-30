@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include "compiler.h"
+#include "codegen/dwarf.h"
 
 void compiler_init (Compiler *comp)
 {
@@ -196,7 +197,9 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	ir_init(&c->ir, &c->ir_arena, &c->sema,
 			opts->opt_level == OPT_FULL && !opts->dump_ir, c->mod);
 	c->ir.target = c->codegen.target;
+	c->ir.source = opts->path;
 	ir_gen(&c->ir);
+	debug_build(&c->ir, &c->sema);
 
 	if (!opts->dump_ir) return -1;
 
@@ -219,6 +222,7 @@ static int compile_optimize (Compiler *c, CompilerOpts *opts)
 
 static int compile_interfaces (Compiler *c, CompilerOpts *opts, R2i *r2i, CHeader *header)
 {
+	r2i->dwarf = (uint8_t)opts->dwarf;
 	if (opts->r2i && r2i_generate(r2i, &c->ir, &c->sema, opts->path,
 			opts->r2i_dir)) {
 		r2i_free(r2i);
@@ -298,5 +302,6 @@ void compiler_destroy (Compiler *comp)
 	arena_destroy(&comp->gen_arena);
 	arena_destroy(&comp->opt_arena);
 	free(comp->codegen.code);
+	dwarf_release(&comp->codegen);
 	memset(comp, 0, sizeof(*comp));
 }

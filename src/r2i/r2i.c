@@ -287,7 +287,10 @@ int r2i_has_init (IR *ir)
 
 int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *dir)
 {
+	uint8_t dwarf = r->dwarf;
+
 	memset(r, 0, sizeof(*r));
+	r->dwarf = dwarf;
 	r->ir = ir;
 	r->sema = sema;
 	r->source = source;
@@ -314,6 +317,7 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 		first = 0;
 	}
 	r2i_printf(r, "\n");
+	if (r->dwarf) r2i_make_decl_positions(r);
 	sb_print_meta(&r->code, &r->len, &r->cap, r->sema, 1);
 	r2i_make_decls(r);
 	r2i_make_init(r);

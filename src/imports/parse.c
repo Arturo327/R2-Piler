@@ -153,6 +153,21 @@ static void add_item (ImportLoader *l, ImportModule *m, ImportedDecl item)
 	m->item_count++;
 }
 
+static void decl_position (ImportLoader *l, const char *name, uint16_t len, uint16_t *line, uint16_t *col)
+{
+	*line = 0;
+	*col = 0;
+	if (!l->header) return;
+	for (uint16_t i = 0; i < l->header->pose_count; i++) {
+		DeclPos *p = l->header->poses + i;
+		if (p->len == len && memcmp(p->name, name, len) == 0) {
+			*line = p->line;
+			*col = p->col;
+			return;
+		}
+	}
+}
+
 static void add_decl (ImportLoader *l, ImportModule *m, uint32_t node)
 {
 	ASTNode *n = &l->c->parser.ast.nodes[node];
@@ -164,8 +179,9 @@ static void add_decl (ImportLoader *l, ImportModule *m, uint32_t node)
 		return;
 	}
 	if (!decl_source_name(l, m, n, &name, &len)) return;
-	ImportedDecl item = { name, len, node };
+	ImportedDecl item = { .name = name, .len = len, .node = node };
 
+	decl_position(l, name, len, &item.line, &item.col);
 	add_item(l, m, item);
 	if (n->type == NODE_CLASS_DEC) record_class_links(l, m, node, name, len);
 }

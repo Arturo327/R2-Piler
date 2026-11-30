@@ -16,6 +16,13 @@ uint32_t import_index_next (const NameIndex *ix, uint32_t at);
 uint32_t import_index_entry (const NameIndex *ix, uint32_t at);
 int import_index_live (const NameIndex *ix, uint32_t at);
 
+typedef struct DeclPos {
+	const char *name;
+	uint16_t len;
+	uint16_t line;
+	uint16_t col;
+} DeclPos;
+
 typedef struct R2iHeader {
 	const char *source;
 	size_t source_len;
@@ -25,11 +32,15 @@ typedef struct R2iHeader {
 	const char **deps;
 	uint16_t *dep_lens;
 	uint16_t dep_count;
+	DeclPos *poses;
+	uint16_t pose_count;
+	uint16_t pose_cap;
 } R2iHeader;
 
 typedef struct ImportLoader {
 	Compiler *c;
 	const CompilerOpts *opts;
+	R2iHeader *header;
 	int failed;
 	const char **dirs;
 	uint32_t dir_count;

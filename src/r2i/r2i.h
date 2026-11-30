@@ -29,6 +29,7 @@ typedef struct R2i {
 
 	uint8_t ready;
 	uint8_t failed;
+	uint8_t dwarf;
 } R2i;
 
 int r2i_valid_name (const char *name, size_t len);

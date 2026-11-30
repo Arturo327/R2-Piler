@@ -1,0 +1,8 @@
+DW_TAG_structure_type
+DW_TAG_union_type
+DW_TAG_enumeration_type
+DW_TAG_enumerator
+DW_TAG_member
+DW_TAG_pointer_type
+DW_TAG_subroutine_type
+DW_AT_bit_size

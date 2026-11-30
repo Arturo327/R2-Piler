@@ -1,4 +1,5 @@
 #include "codegen/x86-64/common.h"
+#include "codegen/dwarf.h"
 
 #include <string.h>
 
@@ -100,6 +101,31 @@ static int ends_with_ret (IR *ir, IRFn *fn, uint32_t i)
 		&& ir->instrs[fn->start + i + 1].op == IR_RET;
 }
 
+static void make_dw_markers (X86Fn *f, uint32_t i, uint32_t idx, uint32_t *block)
+{
+	IR *ir = f->cg->ir;
+	uint32_t b = f->ctx.ins_block[i];
+
+	if (b != *block) {
+		cg_printf(f->cg, ".Ldw_b%u_%u:\n", idx, b);
+		f->dw_labeled[b] = 1;
+		*block = b;
+	}
+	for (uint32_t k = 0; k < ir->debug.inline_count; k++) {
+		IRDInline *in = ir->debug.inlines + k;
+
+		if (in->caller != idx) continue;
+		if (!f->dw_inline[k * 2] && i >= in->start) {
+			cg_printf(f->cg, ".Ldw_i%u_s:\n", k);
+			f->dw_inline[k * 2] = 1;
+		}
+		if (!f->dw_inline[k * 2 + 1] && i >= in->end) {
+			cg_printf(f->cg, ".Ldw_i%u_e:\n", k);
+			f->dw_inline[k * 2 + 1] = 1;
+		}
+	}
+}
+
 static void make_body (X86Fn *f)
 {
 	IR *ir = f->cg->ir;
@@ -109,9 +135,17 @@ static void make_body (X86Fn *f)
 	int guard = idx == ir->init_fn && fn->count > 1;
 	uint32_t i = 0;
 	int dead = 0;
+	uint32_t block = UINT32_MAX;
 
+	if (f->cg->dwarf) {
+		f->cg->dwarf_line = 0;
+		dwarf_make_loc(f->cg, fn->line);
+		cg_printf(f->cg, ".Ldw_fn%u:\n", idx);
+		memset(f->dw_inline, 0, ir->debug.inline_count * 2);
+	}
 	while (i < fn->count) {
 		instr = ir->instrs + fn->start + i;
+		if (f->cg->dwarf && !dead) make_dw_markers(f, i, idx, &block);
 		if (instr->op == IR_LABEL) {
 			x86_make_stubs_at(f, instr->target, i != 0 && !dead);
 			dead = 0;
@@ -131,6 +165,35 @@ static void make_body (X86Fn *f)
 		if (!dead) x86_make_edge(f, i + n - 1, 0);
 		i += n;
 	}
+	if (f->cg->dwarf)
+		for (uint32_t k = 0; k < ir->debug.inline_count; k++) {
+			IRDInline *in = ir->debug.inlines + k;
+
+			if (in->caller != idx) continue;
+			if (!f->dw_inline[k * 2]) cg_printf(f->cg, ".Ldw_i%u_s:\n", k);
+			if (!f->dw_inline[k * 2 + 1]) cg_printf(f->cg, ".Ldw_i%u_e:\n", k);
+		}
+}
+
+static void make_dw_capture (X86Fn *f)
+{
+	CodeGen *c = f->cg;
+	IRFn *fn = f->fn;
+	uint32_t idx = (uint32_t)(fn - c->ir->fns);
+	DwFnData d = { .fn = idx, .block_count = f->ctx.block_count,
+		.frame = f->frame, .labeled = f->dw_labeled };
+
+	if (fn->reg_count) {
+		d.cstate = arena_alloc(c->arena, fn->reg_count);
+		d.homes = f->regs[0].home;
+		d.slots = arena_alloc(c->arena, fn->reg_count * sizeof(uint32_t));
+		for (uint32_t r = 0; r < fn->reg_count; r++) {
+			d.cstate[r] = f->regs[r].cstate;
+			d.slots[r] = f->regs[r].slot;
+		}
+	}
+	cg_printf(c, ".Ldw_fn%u_end:\n", idx);
+	dwarf_capture(c, &d);
 }
 
 void x86_make_fn (X86Fn *f)
@@ -146,8 +209,6 @@ void x86_make_fn (X86Fn *f)
 	cg_printf(c, "%s", fn->sym);
 
 	cg_printf(c, ":\n");
-	c->dwarf_line = 0;
-	dwarf_make_loc(c, fn->line);
 	if (f->frame) {
 		cg_printf(c, "\tsubq $%u, %%rsp\n", f->frame);
 		cg_printf(c, "\t.cfi_def_cfa_offset %u\n", f->frame + 8);
@@ -157,6 +218,7 @@ void x86_make_fn (X86Fn *f)
 	uint32_t idx = (uint32_t)(fn - c->ir->fns);
 
 	memset(f->stub_done, 0, fn->count);
+	memset(f->dw_labeled, 0, fn->count + 1);
 	if (idx == c->ir->init_fn && fn->count > 1) {
 		cg_printf(c, "\tcmpb $0, __r2_init_guard_%s(%%rip)\n", c->ir->mod);
 		cg_printf(c, "\tjne .LIG%u\n", idx);
@@ -171,4 +233,5 @@ void x86_make_fn (X86Fn *f)
 	cg_printf(c, ", .-");
 	cg_printf(c, "%s", fn->sym);
 	cg_printf(c, "\n");
+	if (c->dwarf) make_dw_capture(f);
 }

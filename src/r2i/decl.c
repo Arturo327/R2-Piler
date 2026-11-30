@@ -121,6 +121,29 @@ static void r2i_make_decl (R2i *r, ASTNode *n)
 	}
 }
 
+void r2i_make_decl_positions (R2i *r)
+{
+	AST *ast = r->ir->ast;
+
+	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
+			idx = ast->nodes[idx].next_bro) {
+		ASTNode *n = ast->nodes + idx;
+
+		if (!(n->flags & NODE_FLAG_PUB) || (n->flags & NODE_FLAG_IMPORTED)) continue;
+		if (n->sym == NO_SYMBOL) continue;
+		Symbol *s = r->ir->symtab->symbols + n->sym;
+		const char *name = s->name;
+		uint16_t len = 0;
+
+		if (!name) continue;
+		while (name[len] && name[len] != ' ' && name[len] != '('
+				&& name[len] != ':' && name[len] != '{') len++;
+		if (!len) continue;
+		r2i_printf(r, "// decl-pos: %.*s=%u:%u\n", (int)len, name,
+				(unsigned)n->line, (unsigned)n->col);
+	}
+}
+
 void r2i_make_decls (R2i *r)
 {
 	AST *ast = r->ir->ast;

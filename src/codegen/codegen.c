@@ -1,4 +1,5 @@
 #include "codegen/codegen.h"
+#include "codegen/dwarf.h"
 #include "codegen/x86-64/x86_64.h"
 #include "util/strbuf.h"
 
@@ -147,6 +148,7 @@ static void mark_tail_frames (CodeGen *c)
 
 int codegen_run (CodeGen *c)
 {
+	dwarf_init(c);
 	mark_written_globals(c->ir);
 	mark_tail_frames(c);
 	int failed = c->generate(c) || write_output(c);
@@ -164,18 +166,6 @@ void cg_printf (CodeGen *c, const char *fmt, ...)
 	va_end(ap);
 }
 
-void dwarf_make_file (CodeGen *c, const char *path)
-{
-	if (!c->dwarf) return;
-	cg_printf(c, "\t.file 1 \"%s\"\n", path);
-}
-
-void dwarf_make_loc (CodeGen *c, uint16_t line)
-{
-	if (!c->dwarf || !line || line == c->dwarf_line) return;
-	cg_printf(c, "\t.loc 1 %u\n", (unsigned)line);
-	c->dwarf_line = line;
-}
 
 int cg_is_tail_call (IR *ir, IRFn *fn, Reg *regs, RegCtx *ctx, IRInstr *call)
 {

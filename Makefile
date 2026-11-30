@@ -13,7 +13,7 @@ SRC := $(shell find src -name '*.c')
 OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRC))
 DEP := $(OBJ:.o=.d)
 
-.PHONY: all clean test test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import bench
+.PHONY: all clean test test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf bench
 
 all: $(TARGET)
 
@@ -25,7 +25,7 @@ $(BUILD_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPP_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-test: test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import
+test: test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf
 
 test_lexer: $(TARGET)
 	@tests/run_suite.sh $(TARGET) --dump-tokens tests/lexer
@@ -53,6 +53,9 @@ test_headers: $(TARGET)
 
 test_import: $(TARGET)
 	@tests/run_import.sh $(TARGET) tests/import
+
+test_dwarf: $(TARGET)
+	@tests/run_dwarf.sh $(TARGET) tests/dwarf
 
 bench: $(TARGET)
 	@tests/run_asm.sh $(TARGET) tests/asm

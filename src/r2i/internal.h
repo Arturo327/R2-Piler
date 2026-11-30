@@ -11,6 +11,7 @@ void r2i_collect_imports (R2i *r);
 void r2i_print_type (R2i *r, TypeId type);
 
 void r2i_make_decls (R2i *r);
+void r2i_make_decl_positions (R2i *r);
 void r2i_make_init (R2i *r);
 void r2i_make_struct (R2i *r, ASTNode *n);
 void r2i_make_class (R2i *r, ASTNode *n);
