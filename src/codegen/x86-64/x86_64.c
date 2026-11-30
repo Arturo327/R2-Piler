@@ -106,9 +106,11 @@ static void init_x86_fn (X86Fn *f, IR *ir)
 	f->saves = arena_alloc(f->cg->arena, (size_t)(max_instrs + 1) * sizeof(uint64_t));
 	f->frees = arena_alloc(f->cg->arena, (size_t)(max_instrs + 1) * sizeof(uint64_t));
 	f->stub_done = arena_alloc(f->cg->arena, (size_t)max_instrs);
-	f->dw_labeled = arena_alloc(f->cg->arena, (size_t)max_instrs + 1);
-	f->dw_inline = arena_alloc(f->cg->arena, (size_t)(ir->debug.inline_count > max_instrs
-			? ir->debug.inline_count : max_instrs) * 2 + 2);
+	if (f->cg->dwarf) {
+		f->dw_labeled = arena_alloc(f->cg->arena, (size_t)max_instrs + 1);
+		f->dw_inline = arena_alloc(f->cg->arena, (size_t)(ir->debug.inline_count > max_instrs
+				? ir->debug.inline_count : max_instrs) * 2 + 2);
+	}
 	f->moves = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMove));
 	f->pm_regs = arena_alloc(f->cg->arena, PM_MAX_REGS * sizeof(PMove));
 	f->acts = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMAction));
@@ -126,7 +128,7 @@ int gen_x86_64 (CodeGen *c)
 
 	int init_empty = ir->fns[ir->init_fn].count <= 1;
 
-	dwarf_make_file(c, c->source);
+	if (c->dwarf) dwarf_make_file(c, c->source);
 	x86_make_globals(c);
 	x86_make_strings(c);
 	x86_make_jump_tables(c);
@@ -137,7 +139,7 @@ int gen_x86_64 (CodeGen *c)
 
 	make_entry(c, !init_empty);
 	cg_printf(c, "\t.section .note.GNU-stack,\"\",@progbits\n");
-	dwarf_make_sections(c);
+	if (c->dwarf) dwarf_make_sections(c);
 
 	return 0;
 }

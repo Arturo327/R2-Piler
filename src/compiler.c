@@ -194,12 +194,13 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 {
 	if (apply_module_name(c)) return 1;
 
+	c->ir.dwarf = c->codegen.dwarf; /* already clear in dump modes */
 	ir_init(&c->ir, &c->ir_arena, &c->sema,
 			opts->opt_level == OPT_FULL && !opts->dump_ir, c->mod);
 	c->ir.target = c->codegen.target;
-	c->ir.source = opts->path;
+	if (c->ir.dwarf) c->ir.source = opts->path;
 	ir_gen(&c->ir);
-	debug_build(&c->ir, &c->sema);
+	if (c->ir.dwarf) debug_build(&c->ir, &c->sema);
 
 	if (!opts->dump_ir) return -1;
 
@@ -302,6 +303,6 @@ void compiler_destroy (Compiler *comp)
 	arena_destroy(&comp->gen_arena);
 	arena_destroy(&comp->opt_arena);
 	free(comp->codegen.code);
-	dwarf_release(&comp->codegen);
+	if (comp->codegen.dw) dwarf_release(&comp->codegen);
 	memset(comp, 0, sizeof(*comp));
 }

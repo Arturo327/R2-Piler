@@ -205,15 +205,19 @@ static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth)
 	for (uint32_t k = 0; k < argc; k++)
 		args[k] = first[k].src1;
 
-	uint32_t start = n->count - argc;
-
 	n->count -= argc;
 	n->budget--;
-	inl_site(n, call, args, hi, depth);
-	IRDInline inl = { .caller = n->cur_fn, .callee = call->target,
-		.start = start, .end = n->count, .line = call->line, .file = 0 };
+	if (n->ir->dwarf) {
+		uint32_t start = n->count;
 
-	debug_add_inline(n->ir, &inl);
+		inl_site(n, call, args, hi, depth);
+		IRDInline inl = { .caller = n->cur_fn, .callee = call->target,
+			.start = start, .end = n->count, .line = call->line, .file = 0 };
+
+		debug_add_inline(n->ir, &inl);
+	} else {
+		inl_site(n, call, args, hi, depth);
+	}
 	return 1;
 }
 
@@ -243,7 +247,7 @@ static void inl_fn (Inliner *n, uint32_t idx)
 	n->reg_cap = regs;
 	n->out_cap = n->count + instrs;
 	n->budget = INLINE_MAX_NODES;
-	n->cur_fn = idx;
+	if (n->ir->dwarf) n->cur_fn = idx;
 	fn->start = n->count;
 	for (uint32_t j = 0; j < old->count; j++) {
 		IRInstr *in = n->src + old->start + j;

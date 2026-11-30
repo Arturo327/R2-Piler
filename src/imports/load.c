@@ -861,7 +861,7 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 	m->path = (char *)path;
 	m->mod = copy_name(l, h->mod, (uint16_t)h->mod_len);
 	m->mod_len = (uint16_t)h->mod_len;
-	if (h->source)
+	if (l->c->codegen.dwarf && h->source)
 		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
 	m->has_init = (uint8_t)h->has_init;
 	m->direct = (uint8_t)req->direct;

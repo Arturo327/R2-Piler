@@ -81,7 +81,7 @@ static int make_instr (X86Fn *f, IRInstr *i)
 	int n = 0;
 
 	if (cg_is_silent(f->regs, f->ctx.dead + at, i)) return 1;
-	dwarf_make_loc(f->cg, i->line);
+	if (f->cg->dwarf) dwarf_make_loc(f->cg, i->line);
 	x86_begin_instr(f, i);
 	if (x86_try_rmw_inplace(f, i)) return 1;
 	int consumed = make_data_instr(f, i, &n);
@@ -218,7 +218,7 @@ void x86_make_fn (X86Fn *f)
 	uint32_t idx = (uint32_t)(fn - c->ir->fns);
 
 	memset(f->stub_done, 0, fn->count);
-	memset(f->dw_labeled, 0, fn->count + 1);
+	if (c->dwarf) memset(f->dw_labeled, 0, fn->count + 1);
 	if (idx == c->ir->init_fn && fn->count > 1) {
 		cg_printf(c, "\tcmpb $0, __r2_init_guard_%s(%%rip)\n", c->ir->mod);
 		cg_printf(c, "\tjne .LIG%u\n", idx);

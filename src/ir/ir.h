@@ -209,6 +209,7 @@ typedef struct IR {
 	uint32_t reg_count;
 	uint32_t label_count;
 	uint16_t cur_line;
+	uint8_t dwarf;
 
 	IRLoop *loops;
 	uint32_t loop_count;

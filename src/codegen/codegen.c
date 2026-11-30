@@ -148,7 +148,7 @@ static void mark_tail_frames (CodeGen *c)
 
 int codegen_run (CodeGen *c)
 {
-	dwarf_init(c);
+	if (c->dwarf) dwarf_init(c);
 	mark_written_globals(c->ir);
 	mark_tail_frames(c);
 	int failed = c->generate(c) || write_output(c);

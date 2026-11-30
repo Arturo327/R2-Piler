@@ -17,7 +17,7 @@ static uint32_t push_instr (IR *ir, const IRInstr *instr)
 
 	uint32_t idx = ir->instr_count++;
 	ir->instrs[idx] = *instr;
-	ir->instrs[idx].line = ir->cur_line;
+	if (ir->dwarf) ir->instrs[idx].line = ir->cur_line;
 	return idx;
 }
 
@@ -178,7 +178,7 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->static_count = sema->static_count;
 
 	ir->init_fn = 0;
-	ir->cur_line = 0;
+	if (ir->dwarf) ir->cur_line = 0;
 	ir->fn_malloc = 0;
 	ir->fn_free = 0;
 	init_dep_list(ir, sema, arena);

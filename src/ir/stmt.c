@@ -562,11 +562,15 @@ static void gen_stmt_inner (IR *ir, ASTNode *n)
 
 static void gen_stmt (IR *ir, ASTNode *n)
 {
-	uint16_t prev = ir->cur_line;
+	if (ir->dwarf) {
+		uint16_t prev = ir->cur_line;
 
-	ir->cur_line = n->line;
-	gen_stmt_inner(ir, n);
-	ir->cur_line = prev;
+		ir->cur_line = n->line;
+		gen_stmt_inner(ir, n);
+		ir->cur_line = prev;
+	} else {
+		gen_stmt_inner(ir, n);
+	}
 	for (uint32_t i = 0; i < ir->temp_count; i++)
 		ir->temps[i].busy = 0;
 }
@@ -711,8 +715,10 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	ir->desc_epoch++;
 
 	ir->fns[fn_idx].start = ir->instr_count;
-	ir->fns[fn_idx].line = n->line;
-	ir->cur_line = n->line;
+	if (ir->dwarf) {
+		ir->fns[fn_idx].line = n->line;
+		ir->cur_line = n->line;
+	}
 	if (fn_uses_sret(ir, ret)) {
 		TypeId ptr = type_ptr_to(ret_buf_type(ir, ret));
 
@@ -746,7 +752,7 @@ static void gen_var_init (IR *ir, uint32_t idx)
 	ASTNode *n = ir->ast->nodes + idx;
 	Symbol *s = ir->symtab->symbols + n->sym;
 
-	ir->cur_line = n->line;
+	if (ir->dwarf) ir->cur_line = n->line;
 	if (n->child == NO_NODE) return;
 	if (bind_image(ir, n, s)) return;
 	if (type_dyn_rank(s->type) > 0 || type_kind(s->type) == TK_SLICE
