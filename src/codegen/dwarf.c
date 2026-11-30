@@ -11,12 +11,15 @@ typedef struct CGDwFn {
 	uint32_t *slots;
 	uint8_t *labeled;
 	uint8_t *cstate;
+	int64_t *cvals;
+	uint32_t *block_of;
 } CGDwFn;
 
 typedef struct DwarfCtx {
 	CGDwFn *fns;
 	uint8_t *type_done;
 	uint32_t lo;
+	uint32_t next_rt;
 } DwarfCtx;
 
 void dwarf_init (CodeGen *c)
@@ -123,7 +126,8 @@ enum {
 	DW_A_STRUCT, DW_A_MEMBER, DW_A_BITMEMBER, DW_A_ENUM, DW_A_ENUMERATOR,
 	DW_A_TYPEDEF, DW_A_LOCAL, DW_A_GLOBAL, DW_A_PARAM, DW_A_SUBROUTINE,
 	DW_A_INLINED, DW_A_UNION, DW_A_CLASS, DW_A_ENUMV, DW_A_FORMAL,
-	DW_A_LOCAL_FIXED, DW_A_PARAM_FIXED
+	DW_A_LOCAL_FIXED, DW_A_PARAM_FIXED, DW_A_LEX, DW_A_LOCAL_CONST,
+	DW_A_PARAM_CONST, DW_A_RETSTRUCT
 };
 
 static void dw_abbrev (CodeGen *c, unsigned code, unsigned tag, unsigned kids,
@@ -157,6 +161,10 @@ static void dw_make_abbrevs (CodeGen *c)
 	static const uint8_t en[] = { 3,8, 0x1c,7 };
 	static const uint8_t enc_st[] = { 3,8, 0x3e,0x0b, 0x0b,0x06 };
 	static const uint8_t formal[] = { 3,8, 0x49,0x13 };
+	static const uint8_t lex[] = { 0x11,1, 0x12,1 };
+	static const uint8_t lconst[] = { 3,8, 0x49,0x13, 0x1c,7, 0x3a,0x0b, 0x3b,6 };
+	static const uint8_t pconst[] = { 3,8, 0x49,0x13, 0x1c,7 };
+	static const uint8_t retst[] = { 0x0b,6 };
 
 	cg_printf(c, "\t.section .debug_abbrev,\"\",@progbits\n.Ldw_abbrev:\n");
 	dw_abbrev(c, DW_A_CU, 0x11, 1, cu, sizeof(cu)/2);
@@ -182,6 +190,10 @@ static void dw_make_abbrevs (CodeGen *c)
 	dw_abbrev(c, DW_A_FORMAL, 0x05, 0, formal, 2);
 	dw_abbrev(c, DW_A_LOCAL_FIXED, 0x34, 0, glob, 5);
 	dw_abbrev(c, DW_A_PARAM_FIXED, 0x05, 0, glob, 5);
+	dw_abbrev(c, DW_A_LEX, 0x0b, 1, lex, 2);
+	dw_abbrev(c, DW_A_LOCAL_CONST, 0x34, 0, lconst, 5);
+	dw_abbrev(c, DW_A_PARAM_CONST, 0x05, 0, pconst, 3);
+	dw_abbrev(c, DW_A_RETSTRUCT, 0x13, 1, retst, 1);
 	cg_printf(c, "\t.byte %u\n", 0);
 }
 
@@ -230,14 +242,89 @@ static void dw_enum_type (CodeGen *c, Type *ty)
 	cg_printf(c, "\t.byte %u\n", 0);
 }
 
+static TypeId dw_slot_type (TypeId t)
+{
+	if (type_kind(t) == TK_ARRAY && type_dyn_rank(t) == 0)
+		return type_ptr_to(type_flat_element(t));
+	return t;
+}
+
+static uint32_t dw_ret_size (const TypeId *rets, uint16_t count)
+{
+	uint32_t off = 0;
+
+	for (uint16_t i = 0; i < count; i++) {
+		TypeId st = dw_slot_type(rets[i]);
+		uint32_t size = st < type_count ? types[st].size : 0;
+
+		off += (size + 7u) & ~7u;
+	}
+	return off;
+}
+
+static void dw_ret_struct (CodeGen *c, const TypeId *rets, uint16_t count, unsigned id)
+{
+	uint32_t off = 0;
+
+	cg_printf(c, ".Ldw_rt%u:\n", id);
+	dw_uleb(c, DW_A_RETSTRUCT);
+	cg_printf(c, "\t.long %u\n", dw_ret_size(rets, count));
+	for (uint16_t i = 0; i < count; i++) {
+		TypeId st = dw_slot_type(rets[i]);
+		char name[16];
+		int n = snprintf(name, sizeof(name), "ret%u", (unsigned)i);
+
+		dw_uleb(c, DW_A_MEMBER);
+		dw_string_n(c, name, (uint16_t)n);
+		dw_type_ref(c, st);
+		cg_printf(c, "\t.long %u\n", off);
+		if (st < type_count) off += (types[st].size + 7u) & ~7u;
+	}
+	cg_printf(c, "\t.byte %u\n", 0);
+}
+
 static void dw_fn_type (CodeGen *c, Type *ty)
 {
+	unsigned id = 0;
+	int multi = ty->ret_count > 1;
+
+	if (multi) id = c->dw->next_rt++;
 	dw_uleb(c, DW_A_SUBROUTINE);
-	dw_type_ref(c, ty->ret_count ? ty->rets[0] : TYPE_VOID);
+	if (multi) cg_printf(c, "\t.long .Ldw_rt%u - .Ldw_cu\n", id);
+	else dw_type_ref(c, ty->ret_count ? ty->rets[0] : TYPE_VOID);
 	for (uint16_t i = 0; i < ty->param_count; i++) {
 		dw_uleb(c, DW_A_FORMAL);
 		dw_string(c, "");
 		dw_type_ref(c, ty->params[i]);
+	}
+	cg_printf(c, "\t.byte %u\n", 0);
+	if (multi) dw_ret_struct(c, ty->rets, ty->ret_count, id);
+}
+
+static void dw_slice_member (CodeGen *c, const char *name, TypeId type, uint32_t off)
+{
+	dw_uleb(c, DW_A_MEMBER);
+	dw_string(c, name);
+	dw_type_ref(c, type);
+	cg_printf(c, "\t.long %u\n", off);
+}
+
+static void dw_slice_type (CodeGen *c, Type *ty)
+{
+	TypeId leaf = type_flat_element(ty->base);
+	TypeId ptr = leaf < type_count ? type_ptr_to(leaf) : TYPE_ERROR;
+	uint32_t nlen = (uint32_t)type_dyn_rank(ty->base) + 1u;
+
+	dw_uleb(c, DW_A_STRUCT);
+	dw_string_n(c, ty->name ? ty->name : "", ty->name ? ty->len : 0);
+	cg_printf(c, "\t.long %u\n", (unsigned)ty->size);
+	dw_slice_member(c, "data", ptr, 0);
+	for (uint32_t k = 0; k < nlen; k++) {
+		char name[16];
+
+		if (k == 0) snprintf(name, sizeof(name), "len");
+		else snprintf(name, sizeof(name), "len%u", k);
+		dw_slice_member(c, name, TYPE_i64, 8u * (k + 1u));
 	}
 	cg_printf(c, "\t.byte %u\n", 0);
 }
@@ -276,7 +363,7 @@ static void dw_ensure_type (CodeGen *c, TypeId t)
 	case TK_FN: dw_fn_type(c, ty);
 		return;
 	case TK_SLICE:
-		dw_struct_type(c, ty, DW_A_STRUCT);
+		dw_slice_type(c, ty);
 		return;
 	default: dw_base_type(c, ty);
 		return;
@@ -308,15 +395,66 @@ void dwarf_capture (CodeGen *c, const DwFnData *d)
 		f->cstate = arena_alloc(c->ir->arena, regs);
 		memcpy(f->cstate, d->cstate, regs);
 	}
+	if (d->cvals && regs) {
+		f->cvals = arena_alloc(c->ir->arena, regs * sizeof(int64_t));
+		memcpy(f->cvals, d->cvals, regs * sizeof(int64_t));
+	}
+	uint32_t count = c->ir->fns[d->fn].count;
+
+	if (d->block_of && count) {
+		f->block_of = arena_alloc(c->ir->arena, count * sizeof(uint32_t));
+		memcpy(f->block_of, d->block_of, count * sizeof(uint32_t));
+	}
 }
 
-static int dw_is_const (CodeGen *c, uint32_t fn, uint32_t reg)
+enum {
+	DW_LOC_LIST = 0,
+	DW_LOC_CONST,
+	DW_LOC_GLOBAL,
+	DW_LOC_FIXED
+};
+
+static int dw_uniform_home (CodeGen *c, const IRDVar *v, int8_t *home, uint32_t *slot);
+
+static uint8_t dw_cstate (CodeGen *c, uint32_t fn, uint32_t reg)
 {
 	CGDwFn *f = c->dw->fns + fn;
 
-	return reg < c->ir->fns[fn].reg_count && f->cstate
-		&& (f->cstate[reg] == VR_CONST || f->cstate[reg] == VR_ALIAS
-		|| f->cstate[reg] == VR_GLOBAL);
+	if (reg >= c->ir->fns[fn].reg_count || !f->cstate) return VR_NONE;
+	return f->cstate[reg];
+}
+
+static uint32_t dw_base_reg (CodeGen *c, uint32_t fn, uint32_t reg)
+{
+	CGDwFn *f = c->dw->fns + fn;
+
+	if (dw_cstate(c, fn, reg) == VR_ALIAS && f->slots) return f->slots[reg];
+	return reg;
+}
+
+static int dw_scalar (TypeId t)
+{
+	TypeKind kind = type_kind(t);
+
+	return types[t].size && types[t].size <= 8 && kind != TK_STRUCT
+		&& kind != TK_CLASS && kind != TK_ARRAY && kind != TK_SLICE
+		&& kind != TK_VOID;
+}
+
+static int dw_var_kind (CodeGen *c, const IRDVar *v, int8_t *home, uint32_t *slot)
+{
+	uint8_t cs = dw_cstate(c, v->fn, v->reg);
+
+	if (cs == VR_CONST && dw_scalar(v->type)) return DW_LOC_CONST;
+	if (cs == VR_GLOBAL && dw_scalar(v->type)) return DW_LOC_GLOBAL;
+	if (dw_uniform_home(c, v, home, slot)) return DW_LOC_FIXED;
+	return DW_LOC_LIST;
+}
+
+static int64_t dw_reg_cval (CodeGen *c, const IRDVar *v)
+{
+	CGDwFn *f = c->dw->fns + v->fn;
+	return f->cvals && v->reg < c->ir->fns[v->fn].reg_count ? f->cvals[v->reg] : 0;
 }
 
 static unsigned dw_dwarf_reg (unsigned r)
@@ -341,36 +479,87 @@ static void dw_expr (CodeGen *c, int8_t home, uint32_t slot, uint32_t frame)
 	(void)frame;
 }
 
-static void dw_loclist (CodeGen *c, const IRDVar *v, uint32_t idx)
+static void dw_loc_term (CodeGen *c)
 {
-	CGDwFn *f = c->dw->fns + v->fn;
-	uint32_t regs = c->ir->fns[v->fn].reg_count;
-	uint32_t stride = f->block_count;
-
-	cg_printf(c, ".Ldw_loc%u:\n", idx);
-	if (v->reg >= regs || !stride) {
-		cg_printf(c, "\t.quad %u\n", 0);
-		cg_printf(c, "\t.quad %u\n", 0);
-		cg_printf(c, "\t.short %u\n", 0);
-		return;
-	}
-	for (uint32_t b = 0; b < stride; b++) {
-		uint32_t end = b + 1;
-
-		if (!f->labeled[b]) continue;
-		while (end < stride && !f->labeled[end]) end++;
-		cg_printf(c, "\t.quad .Ldw_b%u_%u - .Ldw_fn%u\n", v->fn, b, c->dw->lo);
-		if (end < stride)
-			cg_printf(c, "\t.quad .Ldw_b%u_%u - .Ldw_fn%u\n", v->fn, end, c->dw->lo);
-		else cg_printf(c, "\t.quad .Ldw_fn%u_end - .Ldw_fn%u\n", v->fn, c->dw->lo);
-		cg_printf(c, "\t.short .Ldw_le%u_%u_e - .Ldw_le%u_%u_s\n", idx, b, idx, b);
-		cg_printf(c, ".Ldw_le%u_%u_s:\n", idx, b);
-		dw_expr(c, f->homes[v->reg * stride + b], f->slots[v->reg], f->frame);
-		cg_printf(c, ".Ldw_le%u_%u_e:\n", idx, b);
-	}
 	cg_printf(c, "\t.quad %u\n", 0);
 	cg_printf(c, "\t.quad %u\n", 0);
 	cg_printf(c, "\t.short %u\n", 0);
+}
+
+static int dw_block_loc (CodeGen *c, const IRDVar *v, uint32_t block, int8_t *home, uint32_t *slot)
+{
+	CGDwFn *f = c->dw->fns + v->fn;
+	uint32_t stride = f->block_count;
+	uint32_t reg = dw_base_reg(c, v->fn, v->reg);
+
+	if (!stride || block >= stride || reg >= c->ir->fns[v->fn].reg_count)
+		return 0;
+	*home = f->homes[reg * stride + block];
+	if (*home == VR_NO_HOME) return 0;
+	*slot = f->slots[reg];
+	return 1;
+}
+
+static void dw_range_label (CodeGen *c, uint32_t fn, uint32_t i)
+{
+	if (i >= c->ir->fns[fn].count)
+		cg_printf(c, ".Ldw_fn%u_end - .Ldw_fn%u\n", fn, c->dw->lo);
+	else cg_printf(c, ".Ldw_i%u_%u - .Ldw_fn%u\n", fn, i, c->dw->lo);
+}
+
+static void dw_abs_label (CodeGen *c, uint32_t fn, uint32_t i)
+{
+	if (i >= c->ir->fns[fn].count)
+		cg_printf(c, ".Ldw_fn%u_end\n", fn);
+	else cg_printf(c, ".Ldw_i%u_%u\n", fn, i);
+}
+
+static void dw_loclist (CodeGen *c, const IRDVar *v, uint32_t idx)
+{
+	CGDwFn *f = c->dw->fns + v->fn;
+	IRFn *fn = c->ir->fns + v->fn;
+	IRScope *sc = v->scope < c->ir->debug.scope_count
+			? c->ir->debug.scopes + v->scope : NULL;
+	uint32_t lo = sc ? sc->start : 0;
+	uint32_t hi = sc ? sc->end : fn->count;
+
+	if (v->decl > lo) lo = v->decl;
+	if (hi > fn->count) hi = fn->count;
+
+	cg_printf(c, ".Ldw_loc%u:\n", idx);
+	if (v->reg >= fn->reg_count || !f->block_of || lo >= hi) {
+		dw_loc_term(c);
+		return;
+	}
+	uint32_t i = lo;
+	while (i < hi) {
+		int8_t home;
+		uint32_t slot;
+
+		if (!dw_block_loc(c, v, f->block_of[i], &home, &slot)) {
+			i++;
+			continue;
+		}
+		uint32_t j = i + 1;
+		while (j < hi) {
+			int8_t h2;
+			uint32_t s2;
+
+			if (!dw_block_loc(c, v, f->block_of[j], &h2, &s2)) break;
+			if (h2 != home || s2 != slot) break;
+			j++;
+		}
+		cg_printf(c, "\t.quad ");
+		dw_range_label(c, v->fn, i);
+		cg_printf(c, "\t.quad ");
+		dw_range_label(c, v->fn, j);
+		cg_printf(c, "\t.short .Ldw_le%u_%u_e - .Ldw_le%u_%u_s\n", idx, i, idx, i);
+		cg_printf(c, ".Ldw_le%u_%u_s:\n", idx, i);
+		dw_expr(c, home, slot, f->frame);
+		cg_printf(c, ".Ldw_le%u_%u_e:\n", idx, i);
+		i = j;
+	}
+	dw_loc_term(c);
 }
 
 static void dw_make_loclists (CodeGen *c)
@@ -380,22 +569,27 @@ static void dw_make_loclists (CodeGen *c)
 	cg_printf(c, "\t.section .debug_loc,\"\",@progbits\n.Ldw_loc:\n");
 	for (uint32_t i = 0; i < db->var_count; i++) {
 		IRDVar *v = db->vars + i;
+		int8_t home;
+		uint32_t slot;
 
-		if (v->kind != DW_VAR_GLOBAL && v->fn < c->ir->fn_count)
+		if (v->kind == DW_VAR_GLOBAL || v->fn >= c->ir->fn_count) continue;
+		if (dw_var_kind(c, v, &home, &slot) == DW_LOC_LIST)
 			dw_loclist(c, v, i);
 	}
 }
 
-static int dw_uniform_home (CodeGen *c, const IRDVar *v, int8_t *home)
+static int dw_uniform_home (CodeGen *c, const IRDVar *v, int8_t *home, uint32_t *slot)
 {
 	CGDwFn *f = c->dw->fns + v->fn;
 	uint32_t stride = f->block_count;
+	uint32_t reg = dw_base_reg(c, v->fn, v->reg);
 
-	if (!stride || v->reg >= c->ir->fns[v->fn].reg_count) return 0;
-	if (dw_is_const(c, v->fn, v->reg)) return 0;
-	*home = f->homes[v->reg * stride];
+	if (!stride || reg >= c->ir->fns[v->fn].reg_count || !f->homes) return 0;
+	*home = f->homes[reg * stride];
+	if (*home == VR_NO_HOME) return 0;
+	*slot = f->slots ? f->slots[reg] : 0;
 	for (uint32_t b = 1; b < stride; b++)
-		if (f->homes[v->reg * stride + b] != *home) return 0;
+		if (f->homes[reg * stride + b] != *home) return 0;
 	return 1;
 }
 
@@ -407,15 +601,44 @@ static void dw_fixed_expr (CodeGen *c, int8_t home, uint32_t slot, uint32_t idx)
 	cg_printf(c, ".Ldw_xe%u_e:\n", idx);
 }
 
+static void dw_global_expr (CodeGen *c, uint32_t global, uint32_t size, uint32_t idx)
+{
+	cg_printf(c, "\t.byte .Ldw_xe%u_e - .Ldw_xe%u_s\n", idx, idx);
+	cg_printf(c, ".Ldw_xe%u_s:\n", idx);
+	cg_printf(c, "\t.byte %u\n", 0x03);
+	cg_printf(c, "\t.quad %s\n", c->ir->globals[global].sym);
+	cg_printf(c, "\t.byte %u\n\t.byte %u\n", 0x94, (unsigned)size);
+	cg_printf(c, "\t.byte %u\n", 0x9f);
+	cg_printf(c, ".Ldw_xe%u_e:\n", idx);
+}
+
 static void dw_param_die (CodeGen *c, const IRDVar *v, uint32_t idx)
 {
 	int8_t home;
+	uint32_t slot;
+	int kind = dw_var_kind(c, v, &home, &slot);
 
-	if (dw_uniform_home(c, v, &home)) {
+	if (kind == DW_LOC_CONST) {
+		dw_uleb(c, DW_A_PARAM_CONST);
+		dw_string_n(c, v->name, v->len);
+		dw_type_ref(c, v->type);
+		cg_printf(c, "\t.quad %lld\n",
+				(long long)norm_val((uint64_t)dw_reg_cval(c, v), v->type));
+		return;
+	}
+	if (kind == DW_LOC_GLOBAL) {
 		dw_uleb(c, DW_A_PARAM_FIXED);
 		dw_string_n(c, v->name, v->len);
 		dw_type_ref(c, v->type);
-		dw_fixed_expr(c, home, c->dw->fns[v->fn].slots[v->reg], idx);
+		dw_global_expr(c, (uint32_t)dw_reg_cval(c, v), types[v->type].size, idx);
+		cg_printf(c, "\t.byte %u\n\t.long %u\n", v->file + 1, (unsigned)v->line);
+		return;
+	}
+	if (kind == DW_LOC_FIXED) {
+		dw_uleb(c, DW_A_PARAM_FIXED);
+		dw_string_n(c, v->name, v->len);
+		dw_type_ref(c, v->type);
+		dw_fixed_expr(c, home, slot, idx);
 		cg_printf(c, "\t.byte %u\n\t.long %u\n", v->file + 1, (unsigned)v->line);
 		return;
 	}
@@ -428,12 +651,31 @@ static void dw_param_die (CodeGen *c, const IRDVar *v, uint32_t idx)
 static void dw_local_die (CodeGen *c, const IRDVar *v, uint32_t idx)
 {
 	int8_t home;
+	uint32_t slot;
+	int kind = dw_var_kind(c, v, &home, &slot);
 
-	if (dw_uniform_home(c, v, &home)) {
+	if (kind == DW_LOC_CONST) {
+		dw_uleb(c, DW_A_LOCAL_CONST);
+		dw_string_n(c, v->name, v->len);
+		dw_type_ref(c, v->type);
+		cg_printf(c, "\t.quad %lld\n",
+				(long long)norm_val((uint64_t)dw_reg_cval(c, v), v->type));
+		cg_printf(c, "\t.byte %u\n\t.long %u\n", v->file + 1, (unsigned)v->line);
+		return;
+	}
+	if (kind == DW_LOC_GLOBAL) {
 		dw_uleb(c, DW_A_LOCAL_FIXED);
 		dw_string_n(c, v->name, v->len);
 		dw_type_ref(c, v->type);
-		dw_fixed_expr(c, home, c->dw->fns[v->fn].slots[v->reg], idx);
+		dw_global_expr(c, (uint32_t)dw_reg_cval(c, v), types[v->type].size, idx);
+		cg_printf(c, "\t.byte %u\n\t.long %u\n", v->file + 1, (unsigned)v->line);
+		return;
+	}
+	if (kind == DW_LOC_FIXED) {
+		dw_uleb(c, DW_A_LOCAL_FIXED);
+		dw_string_n(c, v->name, v->len);
+		dw_type_ref(c, v->type);
+		dw_fixed_expr(c, home, slot, idx);
 		cg_printf(c, "\t.byte %u\n\t.long %u\n", v->file + 1, (unsigned)v->line);
 		return;
 	}
@@ -455,33 +697,91 @@ static void dw_inlined_die (CodeGen *c, uint32_t idx)
 	cg_printf(c, "\t.long %u\n", (unsigned)(in->line));
 }
 
-static void dw_fn_children (CodeGen *c, uint32_t fn)
+static int dw_scope_used (CodeGen *c, uint32_t scope)
 {
 	IRDebug *db = &c->ir->debug;
 
+	for (uint32_t i = 0; i < db->var_count; i++)
+		if (db->vars[i].kind != DW_VAR_GLOBAL && db->vars[i].scope == scope)
+			return 1;
+	for (uint32_t i = 0; i < db->scope_count; i++)
+		if (db->scopes[i].parent == scope && i != scope && dw_scope_used(c, i))
+			return 1;
+	return 0;
+}
+
+static void dw_scope_die (CodeGen *c, uint32_t scope)
+{
+	IRDebug *db = &c->ir->debug;
+	IRScope *sc = db->scopes + scope;
+
+	dw_uleb(c, DW_A_LEX);
+	cg_printf(c, "\t.quad ");
+	dw_abs_label(c, sc->fn, sc->start);
+	cg_printf(c, "\t.quad ");
+	dw_abs_label(c, sc->fn, sc->end);
 	for (uint32_t i = 0; i < db->var_count; i++) {
 		IRDVar *v = db->vars + i;
 
-		if (v->fn != fn) continue;
+		if (v->scope != scope || v->kind == DW_VAR_GLOBAL) continue;
 		if (v->kind == DW_VAR_PARAM) dw_param_die(c, v, i);
 		else dw_local_die(c, v, i);
 	}
+	for (uint32_t i = 0; i < db->scope_count; i++)
+		if (db->scopes[i].parent == scope && i != scope && dw_scope_used(c, i))
+			dw_scope_die(c, i);
+	cg_printf(c, "\t.byte %u\n", 0);
+}
+
+static void dw_fn_children (CodeGen *c, uint32_t fn)
+{
+	IRDebug *db = &c->ir->debug;
+	uint32_t root = NO_REG;
+
+	for (uint32_t i = 0; i < db->scope_count; i++)
+		if (db->scopes[i].fn == fn && db->scopes[i].parent == NO_REG)
+			root = i;
+	for (uint32_t i = 0; i < db->var_count; i++) {
+		IRDVar *v = db->vars + i;
+
+		if (v->fn != fn || v->kind == DW_VAR_GLOBAL) continue;
+		if (v->kind == DW_VAR_PARAM) { dw_param_die(c, v, i); continue; }
+		if (v->scope == root || v->scope >= db->scope_count)
+			dw_local_die(c, v, i);
+	}
+	for (uint32_t i = 0; i < db->scope_count; i++)
+		if (db->scopes[i].parent == root && i != root
+				&& dw_scope_used(c, i)) dw_scope_die(c, i);
 	for (uint32_t i = 0; i < db->inline_count; i++)
 		if (db->inlines[i].caller == fn) dw_inlined_die(c, i);
 	cg_printf(c, "\t.byte %u\n", 0);
 }
 
+static IRDRet *dw_fn_ret (CodeGen *c, uint32_t fn)
+{
+	for (uint32_t i = 0; i < c->ir->debug.ret_count; i++)
+		if (c->ir->debug.rets[i].fn == fn) return c->ir->debug.rets + i;
+	return NULL;
+}
+
 static void dw_fn_die (CodeGen *c, uint32_t fn)
 {
 	IRFn *f = c->ir->fns + fn;
+	IRDRet *r = dw_fn_ret(c, fn);
+	unsigned id = 0;
 
+	if (r) {
+		id = c->dw->next_rt++;
+		dw_ret_struct(c, r->types, r->count, id);
+	}
 	cg_printf(c, ".Ldw_f%u:\n", fn);
 	dw_uleb(c, DW_A_FN);
 	dw_string_n(c, f->name ? f->name : "", f->len);
 	cg_printf(c, "\t.quad .Ldw_fn%u\n\t.quad .Ldw_fn%u_end\n", fn, fn);
 	cg_printf(c, "\t.byte %u\n", (unsigned)(1));
 	cg_printf(c, "\t.byte %u\n", (unsigned)(0x9c));
-	dw_type_ref(c, f->ret_type);
+	if (r) cg_printf(c, "\t.long .Ldw_rt%u - .Ldw_cu\n", id);
+	else dw_type_ref(c, f->ret_type);
 	dw_fn_children(c, fn);
 }
 
@@ -525,6 +825,12 @@ static void dw_make_info (CodeGen *c)
 	dw_string(c, "");
 	cg_printf(c, "\t.byte %u\n", (unsigned)(0x0c));
 
+	for (uint32_t i = 0; i < ir->debug.ret_count; i++) {
+		IRDRet *r = ir->debug.rets + i;
+
+		for (uint16_t j = 0; j < r->count; j++)
+			dw_slot_type(r->types[j]);
+	}
 	for (uint32_t t = 0; t < type_count; t++)
 		dw_ensure_type(c, (TypeId)t);
 	for (uint32_t f = 0; f < ir->fn_count; f++)
@@ -538,7 +844,7 @@ static void dw_make_info (CodeGen *c)
 void dwarf_make_sections (CodeGen *c)
 {
 	if (!c->dwarf || !c->ir->fn_count) return;
-	c->dw->type_done = calloc(type_count, 1);
+	c->dw->type_done = calloc(TYPE_MAX, 1);
 	c->dw->lo = NO_REG;
 	for (uint32_t f = 0; f < c->ir->fn_count; f++)
 		if (c->dw->lo == NO_REG && c->dw->fns[f].block_count) c->dw->lo = f;

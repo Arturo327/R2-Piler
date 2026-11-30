@@ -145,6 +145,7 @@ static void make_body (X86Fn *f)
 	}
 	while (i < fn->count) {
 		instr = ir->instrs + fn->start + i;
+		if (f->cg->dwarf) cg_printf(f->cg, ".Ldw_i%u_%u:\n", idx, i);
 		if (f->cg->dwarf && !dead) make_dw_markers(f, i, idx, &block);
 		if (instr->op == IR_LABEL) {
 			x86_make_stubs_at(f, instr->target, i != 0 && !dead);
@@ -159,6 +160,10 @@ static void make_body (X86Fn *f)
 		if (f->ctx.save_in[i]) x86_move_saved(f, f->ctx.save_in[i], 0);
 		if (!i) cg_printf(f->cg, ".LS%u:\n", idx);
 		uint32_t n = make_instr(f, instr);
+
+		if (f->cg->dwarf)
+			for (uint32_t k = 1; k < n && i + k < fn->count; k++)
+				cg_printf(f->cg, ".Ldw_i%u_%u:\n", idx, i + k);
 		last = instr + n - 1;
 		dead = last->op == IR_RET || last->op == IR_JMP
 				|| last->op == IR_JMP_TBL || x86_const_jump(f, last);
@@ -181,15 +186,18 @@ static void make_dw_capture (X86Fn *f)
 	IRFn *fn = f->fn;
 	uint32_t idx = (uint32_t)(fn - c->ir->fns);
 	DwFnData d = { .fn = idx, .block_count = f->ctx.block_count,
-		.frame = f->frame, .labeled = f->dw_labeled };
+		.frame = f->frame, .labeled = f->dw_labeled,
+		.block_of = f->ctx.ins_block };
 
 	if (fn->reg_count) {
 		d.cstate = arena_alloc(c->arena, fn->reg_count);
 		d.homes = f->regs[0].home;
 		d.slots = arena_alloc(c->arena, fn->reg_count * sizeof(uint32_t));
+		d.cvals = arena_alloc(c->arena, fn->reg_count * sizeof(int64_t));
 		for (uint32_t r = 0; r < fn->reg_count; r++) {
 			d.cstate[r] = f->regs[r].cstate;
 			d.slots[r] = f->regs[r].slot;
+			d.cvals[r] = f->regs[r].cval;
 		}
 	}
 	cg_printf(c, ".Ldw_fn%u_end:\n", idx);

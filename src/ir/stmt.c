@@ -7,6 +7,9 @@
 
 static void gen_stmt (IR *ir, ASTNode *n);
 static void gen_block (IR *ir, ASTNode *parent);
+static void gen_block_body (IR *ir, ASTNode *parent);
+static uint32_t dw_scope_begin (IR *ir);
+static void dw_scope_end (IR *ir, uint32_t saved);
 
 static void gen_desc_dec (IR *ir, ASTNode *n, Symbol *s)
 {
@@ -54,6 +57,7 @@ static void gen_array_dec (IR *ir, ASTNode *n, Symbol *s)
 void gen_var_dec (IR *ir, ASTNode *n)
 {
 	if (n->flags & NODE_FLAG_STATIC) return;
+	if (ir->dwarf) debug_var_decl(ir, n->sym);
 	Symbol *s = ir->symtab->symbols + n->sym;
 	if (s->view || type_dyn_rank(s->type) > 0 || type_kind(s->type) == TK_SLICE)
 		gen_desc_dec(ir, n, s);
@@ -245,7 +249,9 @@ static void gen_for (IR *ir, ASTNode *n)
 	uint32_t l_body = ir->label_count++;
 	uint32_t l_cond = ir->label_count++;
 	uint32_t slot = push_loop(ir, NO_LABEL, NO_LABEL);
+	uint32_t saved = NO_REG;
 
+	if (ir->dwarf) saved = dw_scope_begin(ir);
 	gen_stmt(ir, nodes + n->child);
 	if (cond->type != NODE_EMPTY)
 		make_jump(ir, IR_JMP, NO_REG, l_cond);
@@ -264,6 +270,7 @@ static void gen_for (IR *ir, ASTNode *n)
 	ir->loop_count--;
 	if (els != NO_NODE) gen_stmt(ir, nodes + nodes[els].child);
 	if (brk != NO_LABEL) make_label(ir, brk);
+	if (ir->dwarf) dw_scope_end(ir, saved);
 }
 
 static uint32_t ir_case_body (IR *ir, uint32_t clause)
@@ -575,7 +582,7 @@ static void gen_stmt (IR *ir, ASTNode *n)
 		ir->temps[i].busy = 0;
 }
 
-static void gen_block (IR *ir, ASTNode *parent)
+static void gen_block_body (IR *ir, ASTNode *parent)
 {
 	uint32_t stmt = parent->child;
 	while (stmt != NO_NODE) {
@@ -583,6 +590,37 @@ static void gen_block (IR *ir, ASTNode *parent)
 		gen_stmt(ir, n);
 		stmt = n->next_bro;
 	}
+}
+
+static uint32_t dw_scope_begin (IR *ir)
+{
+	uint32_t saved = ir->cur_scope;
+	uint32_t fn = ir->debug.scopes[saved].fn;
+	uint32_t start = ir->instr_count - ir->fns[fn].start;
+
+	ir->cur_scope = debug_open_scope(ir, start);
+	return saved;
+}
+
+static void dw_scope_end (IR *ir, uint32_t saved)
+{
+	uint32_t fn = ir->debug.scopes[saved].fn;
+
+	debug_close_scope(ir, ir->instr_count - ir->fns[fn].start);
+	ir->cur_scope = saved;
+}
+
+static void gen_block (IR *ir, ASTNode *parent)
+{
+	uint32_t saved = NO_REG;
+
+	if (!ir->dwarf) {
+		gen_block_body(ir, parent);
+		return;
+	}
+	saved = dw_scope_begin(ir);
+	gen_block_body(ir, parent);
+	dw_scope_end(ir, saved);
 }
 
 static uint32_t dec_aggregate_param (IR *ir, Symbol *s, uint32_t idx)
@@ -727,7 +765,12 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	}
 	gen_args_dec(ir, args);
 	ir->nrvo = find_nrvo(ir, ret, body);
-	gen_block(ir, ir->ast->nodes + body);
+	if (ir->dwarf) ir->cur_scope = debug_open_fn(ir, fn_idx);
+	gen_block_body(ir, ir->ast->nodes + body);
+	if (ir->dwarf) {
+		debug_close_scope(ir, ir->instr_count - ir->fns[fn_idx].start);
+		ir->cur_scope = NO_REG;
+	}
 	fn_end(ir, fn_idx);
 }
 

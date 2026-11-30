@@ -11,7 +11,7 @@ assembly. The result links with `gcc`; there is no runtime library to ship.
 ## Status
 
 R2-Piler is a work in progress, but the implemented subset is usable and well
-tested: `make test` passes 646 fixtures and `make bench` passes 207 executable
+tested: `make test` passes 650 fixtures and `make bench` passes 209 executable
 assembly fixtures at `-O0` through `-O3`.
 
 The only working backend is **x86-64** (System V AMD64 ABI); ARM, RISC-V and
@@ -78,8 +78,9 @@ scope exit.
 - Compiles to x86-64 AT&T assembly (System V AMD64 ABI) that links with `gcc`.
   Four optimization levels (`-O0` to `-O3`, default `-O2`) and stage-inspection
   flags `--dump-tokens`, `--dump-ast`, `--dump-symbols`, `--dump-ir` and
-  `--dump-opt`. `-g`/`--dwarf` adds source lines, functions, variables, types,
-  inlined calls and register/stack locations for debugging with `gdb`/`lldb`.
+  `--dump-opt`. `-g`/`--dwarf` adds source lines, lexical scopes, functions,
+  variables, types, inlined calls and register/stack locations for debugging
+  with `gdb`/`lldb`.
 
 ---
 
@@ -134,8 +135,9 @@ Some debug flags:
 ./build/r2p -g path/to/file.r2     # source-line debug info for gdb/lldb
 ```
 
-`-g`/`--dwarf` adds source-line debug information to the assembly, so programs
-can be stepped through in a debugger. `--dump-ir` shows the unoptimized IR;
+`-g`/`--dwarf` adds source-level debug information (lines, scopes, variables
+and types) to the assembly, so programs can be stepped through in a debugger.
+`--dump-ir` shows the unoptimized IR;
 `--dump-opt` without `-O` uses the maximum optimization level.
 
 ---

@@ -1,0 +1,5 @@
+break @SRC@:4
+run
+print v
+print v.len
+print v.data

@@ -56,6 +56,128 @@ static uint32_t push_file (IR *ir, const char *path)
 	return idx;
 }
 
+static uint32_t push_scope (IR *ir, const IRScope *s)
+{
+	if (ir->debug.scope_count == ir->debug.scope_cap) {
+		uint32_t cap = ir->debug.scope_cap ? ir->debug.scope_cap * 2 : 16;
+
+		ir->debug.scopes = arena_realloc(ir->arena, ir->debug.scopes,
+				ir->debug.scope_cap * sizeof(IRScope), cap * sizeof(IRScope));
+		ir->debug.scope_cap = cap;
+	}
+	uint32_t idx = ir->debug.scope_count++;
+
+	ir->debug.scopes[idx] = *s;
+	return idx;
+}
+
+static void push_vdecl (IR *ir, const IRVarDecl *v)
+{
+	if (ir->debug.vdecl_count == ir->debug.vdecl_cap) {
+		uint32_t cap = ir->debug.vdecl_cap ? ir->debug.vdecl_cap * 2 : 32;
+
+		ir->debug.vdecls = arena_realloc(ir->arena, ir->debug.vdecls,
+				ir->debug.vdecl_cap * sizeof(IRVarDecl), cap * sizeof(IRVarDecl));
+		ir->debug.vdecl_cap = cap;
+	}
+	ir->debug.vdecls[ir->debug.vdecl_count++] = *v;
+}
+
+uint32_t debug_open_fn (IR *ir, uint32_t fn)
+{
+	IRScope s = { .fn = fn, .start = 0, .end = 0, .parent = NO_REG };
+
+	if (!ir->dwarf) return NO_REG;
+	return push_scope(ir, &s);
+}
+
+uint32_t debug_open_scope (IR *ir, uint32_t start)
+{
+	if (!ir->dwarf) return NO_REG;
+	IRScope *parent = ir->debug.scopes + ir->cur_scope;
+	IRScope s = { .fn = parent->fn, .start = start, .end = start,
+		.parent = ir->cur_scope };
+
+	return push_scope(ir, &s);
+}
+
+void debug_close_scope (IR *ir, uint32_t end)
+{
+	if (!ir->dwarf || ir->cur_scope == NO_REG) return;
+	ir->debug.scopes[ir->cur_scope].end = end;
+}
+
+void debug_var_decl (IR *ir, uint32_t sym)
+{
+	if (!ir->dwarf || ir->cur_scope == NO_REG) return;
+	IRScope *sc = ir->debug.scopes + ir->cur_scope;
+	IRVarDecl v = { .sym = sym, .scope = ir->cur_scope,
+		.instr = ir->instr_count - ir->fns[sc->fn].start };
+
+	push_vdecl(ir, &v);
+}
+
+void debug_remap_fn (IR *ir, uint32_t fn, const uint32_t *map,
+		uint32_t count)
+{
+	if (!ir->dwarf) return;
+	for (uint32_t i = 0; i < ir->debug.scope_count; i++) {
+		IRScope *s = ir->debug.scopes + i;
+
+		if (s->fn != fn) continue;
+		s->start = map[s->start <= count ? s->start : count];
+		s->end = map[s->end <= count ? s->end : count];
+	}
+	for (uint32_t i = 0; i < ir->debug.vdecl_count; i++) {
+		IRVarDecl *v = ir->debug.vdecls + i;
+		IRScope *s;
+
+		if (v->scope >= ir->debug.scope_count) continue;
+		s = ir->debug.scopes + v->scope;
+		if (s->fn != fn) continue;
+		v->instr = map[v->instr <= count ? v->instr : count];
+	}
+	for (uint32_t i = 0; i < ir->debug.var_count; i++) {
+		IRDVar *v = ir->debug.vars + i;
+
+		if (v->fn == fn && v->kind == DW_VAR_LOCAL)
+			v->decl = map[v->decl <= count ? v->decl : count];
+	}
+}
+
+static uint32_t fn_scope (IR *ir, uint32_t fn)
+{
+	for (uint32_t i = 0; i < ir->debug.scope_count; i++)
+		if (ir->debug.scopes[i].fn == fn
+				&& ir->debug.scopes[i].parent == NO_REG) return i;
+	return NO_REG;
+}
+
+static IRVarDecl *find_vdecl (IR *ir, uint32_t sym)
+{
+	for (uint32_t i = 0; i < ir->debug.vdecl_count; i++)
+		if (ir->debug.vdecls[i].sym == sym) return ir->debug.vdecls + i;
+	return NULL;
+}
+
+static void add_ret (IR *ir, uint32_t fn, uint32_t ret)
+{
+	uint32_t count = ast_ret_count(ir->ast, ret);
+	IRDRet d = { .fn = fn, .count = (uint16_t)count };
+
+	d.types = arena_alloc(ir->arena, count * sizeof(TypeId));
+	for (uint32_t i = 0; i < count; i++)
+		d.types[i] = ret_slot_type(ir->ast->nodes[ast_ret_at(ir->ast, ret, i)].data_type);
+	if (ir->debug.ret_count == ir->debug.ret_cap) {
+		uint32_t cap = ir->debug.ret_cap ? ir->debug.ret_cap * 2 : 8;
+
+		ir->debug.rets = arena_realloc(ir->arena, ir->debug.rets,
+				ir->debug.ret_cap * sizeof(IRDRet), cap * sizeof(IRDRet));
+		ir->debug.ret_cap = cap;
+	}
+	ir->debug.rets[ir->debug.ret_count++] = d;
+}
+
 static int decl_has_node (IR *ir, ImportedDecl *it, uint32_t node)
 {
 	uint32_t next = ir->ast->nodes[it->node].next_bro;
@@ -117,6 +239,18 @@ static void add_var (DebugCtx *d, const VarInfo *info)
 	}
 	v.param_idx = info->param_idx;
 	v.kind = info->kind;
+	if (info->kind == DW_VAR_GLOBAL) {
+		v.scope = NO_REG;
+		v.decl = 0;
+	} else if (info->kind == DW_VAR_PARAM) {
+		v.scope = fn_scope(ir, info->fn);
+		v.decl = 0;
+	} else {
+		IRVarDecl *vd = find_vdecl(ir, info->sym);
+
+		v.scope = vd ? vd->scope : fn_scope(ir, info->fn);
+		v.decl = vd ? vd->instr : 0;
+	}
 	push_var(ir, &v);
 }
 
@@ -164,6 +298,8 @@ static void collect_fn (DebugCtx *d, uint32_t node, uint32_t fn)
 
 	collect_params(d, args, fn);
 	if (body != NO_NODE) walk_vars(d, body, fn);
+	if (ret != NO_NODE && ast_ret_count(d->ir->ast, ret) > 1)
+		add_ret(d->ir, fn, ret);
 }
 
 static void collect_globals (DebugCtx *d)
@@ -239,7 +375,6 @@ void debug_build (IR *ir, Sema *sema)
 	DebugCtx d = { .ir = ir, .sema = sema };
 
 	d.files = arena_alloc(ir->arena, (sema->module_count + 1) * sizeof(uint32_t));
-	memset(&ir->debug, 0, sizeof(ir->debug));
 	push_file(ir, ir->source ? ir->source : "");
 	for (uint32_t m = 0; m < sema->module_count; m++) {
 		ImportModule *mod = sema->modules + m;

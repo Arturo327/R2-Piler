@@ -11,6 +11,8 @@ typedef struct DwFnData {
 	uint32_t *slots;
 	uint8_t *labeled;
 	uint8_t *cstate;
+	int64_t *cvals;
+	uint32_t *block_of;
 } DwFnData;
 
 void dwarf_init (CodeGen *c);

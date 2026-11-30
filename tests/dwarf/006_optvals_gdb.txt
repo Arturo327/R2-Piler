@@ -1,0 +1,4 @@
+break @SRC@:5
+run
+print x
+print y

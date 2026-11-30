@@ -138,6 +138,8 @@ typedef struct IRDVar {
 	uint32_t fn;
 	uint32_t start;
 	uint32_t end;
+	uint32_t scope;
+	uint32_t decl;
 	uint16_t param_idx;
 	uint8_t kind;
 } IRDVar;
@@ -152,6 +154,25 @@ typedef struct IRDInline {
 	uint16_t file;
 } IRDInline;
 
+typedef struct IRScope {
+	uint32_t fn;
+	uint32_t start;
+	uint32_t end;
+	uint32_t parent;
+} IRScope;
+
+typedef struct IRVarDecl {
+	uint32_t sym;
+	uint32_t scope;
+	uint32_t instr;
+} IRVarDecl;
+
+typedef struct IRDRet {
+	uint32_t fn;
+	TypeId *types;
+	uint16_t count;
+} IRDRet;
+
 typedef struct IRDebug {
 	IRDVar *vars;
 	uint32_t var_count;
@@ -162,6 +183,15 @@ typedef struct IRDebug {
 	IRDInline *inlines;
 	uint32_t inline_count;
 	uint32_t inline_cap;
+	IRScope *scopes;
+	uint32_t scope_count;
+	uint32_t scope_cap;
+	IRVarDecl *vdecls;
+	uint32_t vdecl_count;
+	uint32_t vdecl_cap;
+	IRDRet *rets;
+	uint32_t ret_count;
+	uint32_t ret_cap;
 } IRDebug;
 
 typedef struct IRLoop {
@@ -210,6 +240,7 @@ typedef struct IR {
 	uint32_t label_count;
 	uint16_t cur_line;
 	uint8_t dwarf;
+	uint32_t cur_scope;
 
 	IRLoop *loops;
 	uint32_t loop_count;

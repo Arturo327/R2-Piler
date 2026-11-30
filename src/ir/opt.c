@@ -1,4 +1,5 @@
 #include "ir/opt.h"
+#include "ir/internal.h"
 #include "ir/opts/common.h"
 
 #include <string.h>
@@ -55,7 +56,7 @@ void optimize_fn (Optimizer *opt, OptFn *f)
 	f->live_cap = 0;
 }
 
-static void compact_ir (IR *ir)
+static void compact_ir (IR *ir, Arena *a)
 {
 	uint32_t out = 0;
 
@@ -63,10 +64,19 @@ static void compact_ir (IR *ir)
 		IRFn *fn = ir->fns + i;
 		uint32_t begin = fn->start;
 		uint32_t end = begin + fn->count;
+		uint32_t *map = NULL;
 
+		if (ir->dwarf)
+			map = arena_alloc(a, ((size_t)fn->count + 1) * sizeof(uint32_t));
 		fn->start = out;
-		for (uint32_t j = begin; j < end; j++)
+		for (uint32_t j = begin; j < end; j++) {
+			if (map) map[j - begin] = out - fn->start;
 			if (ir->instrs[j].op != IR_NOP) ir->instrs[out++] = ir->instrs[j];
+		}
+		if (map) {
+			map[fn->count] = out - fn->start;
+			debug_remap_fn(ir, i, map, fn->count);
+		}
 		fn->count = out - fn->start;
 	}
 	ir->instr_count = out;
@@ -174,7 +184,7 @@ void optimize_ir (IR *ir, Arena *a, OptLevel level)
 	optimize_all(&opt);
 
 	if (level == OPT_FULL) {
-		compact_ir(ir);
+		compact_ir(ir, a);
 		if (inline_ir(ir, a)) {
 			sroa_ir(ir, a);
 			init_opt(&opt, ir, a, level);
@@ -183,5 +193,5 @@ void optimize_ir (IR *ir, Arena *a, OptLevel level)
 	}
 
 	run_static_init(&opt);
-	compact_ir(ir);
+	compact_ir(ir, a);
 }

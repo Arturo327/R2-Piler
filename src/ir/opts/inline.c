@@ -240,6 +240,7 @@ static void inl_fn (Inliner *n, uint32_t idx)
 	IRFn *old = n->fns + idx;
 	uint32_t instrs;
 	uint32_t regs;
+	uint32_t *map = NULL;
 
 	inl_measure(n, old, &instrs, &regs);
 	inl_prepare(n, old, regs);
@@ -247,23 +248,39 @@ static void inl_fn (Inliner *n, uint32_t idx)
 	n->reg_cap = regs;
 	n->out_cap = n->count + instrs;
 	n->budget = INLINE_MAX_NODES;
-	if (n->ir->dwarf) n->cur_fn = idx;
+	if (n->ir->dwarf) {
+		n->cur_fn = idx;
+		map = arena_alloc(n->arena,
+				((size_t)old->count + 1) * sizeof(uint32_t));
+	}
 	fn->start = n->count;
 	for (uint32_t j = 0; j < old->count; j++) {
 		IRInstr *in = n->src + old->start + j;
 
+		if (map) map[j] = n->count - fn->start;
 		if (in->op == IR_CALL && n->elig[in->target]) {
 			uint32_t hi = j + 1 < old->count && in[1].op == IR_RETHI
 					? in[1].dst : NO_REG;
+			uint32_t argc = in->argc;
 
 			if (inl_call(n, in, hi, 0)) {
+				if (map) {
+					uint32_t k = argc <= j ? j - argc : 0;
+
+					for (; k <= j; k++) map[k] = n->count - fn->start;
+					if (hi != NO_REG && j + 1 < old->count)
+						map[j + 1] = n->count - fn->start;
+				}
 				j += hi != NO_REG;
 				continue;
 			}
 		}
 		n->out[n->count++] = *in;
 	}
-
+	if (map) {
+		map[old->count] = n->count - fn->start;
+		debug_remap_fn(n->ir, idx, map, old->count);
+	}
 	fn->count = n->count - fn->start;
 	fn->reg_count = n->regs;
 	fn->reg_types = n->types;

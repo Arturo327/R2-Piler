@@ -178,7 +178,11 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->static_count = sema->static_count;
 
 	ir->init_fn = 0;
-	if (ir->dwarf) ir->cur_line = 0;
+	if (ir->dwarf) {
+		memset(&ir->debug, 0, sizeof(ir->debug));
+		ir->cur_line = 0;
+		ir->cur_scope = NO_REG;
+	}
 	ir->fn_malloc = 0;
 	ir->fn_free = 0;
 	init_dep_list(ir, sema, arena);

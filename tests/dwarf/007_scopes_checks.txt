@@ -1,0 +1,3 @@
+DW_TAG_lexical_block
+DW_AT_name        : b
+DW_AT_name        : c

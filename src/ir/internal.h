@@ -9,6 +9,11 @@ uint32_t push_fn (IR *ir, const IRFn *fn);
 uint32_t new_reg (IR *ir, TypeId type);
 
 void debug_add_inline (IR *ir, const IRDInline *inl);
+uint32_t debug_open_fn (IR *ir, uint32_t fn);
+uint32_t debug_open_scope (IR *ir, uint32_t start);
+void debug_close_scope (IR *ir, uint32_t end);
+void debug_var_decl (IR *ir, uint32_t sym);
+void debug_remap_fn (IR *ir, uint32_t fn, const uint32_t *map, uint32_t count);
 uint32_t agg_root_sym (AST *ast, uint32_t idx);
 uint32_t ret_off (IR *ir, uint32_t ret, uint32_t i);
 int fn_uses_sret (IR *ir, uint32_t ret);
