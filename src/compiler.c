@@ -140,6 +140,8 @@ static int compile_setup (Compiler *c, CompilerOpts *opts, int dumping)
 		c->codegen.arena = &c->gen_arena;
 		if (init_codegen(&c->codegen, opts->arch, &c->ir, opts->out, opts->opt_level))
 			return 1;
+		c->codegen.dwarf = opts->dwarf;
+		c->codegen.source = opts->path;
 	}
 	return 0;
 }

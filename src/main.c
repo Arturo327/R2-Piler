@@ -26,6 +26,7 @@ static void print_help (const char *build)
 	printf("    -m|--modules-dir DIR    Directory for generated .r2i files (default: modules)\n");
 	printf("    -p|--path DIR           Extra directory to search for imported .r2i files (repeatable)\n");
 	printf("    -n|--no-r2i             Do not generate the .r2i interface file\n");
+	printf("    -g|--dwarf              Emit source-line debug information (.file/.loc)\n");
 	printf("    -H|--header[=DIR]       Generate a C/C++ header in DIR (default: include)\n");
 	printf("    -a|--arch ARCH          Indicates the architecture. Default: x86-64.\n");
 	printf("    -e|--execute            Runs the program with the interpreter instead of generating assembly (not implemented yet).\n");
@@ -53,6 +54,7 @@ static const struct option long_options[] = {
 	{"modules-dir", required_argument, 0, 'm'},
 	{"path", required_argument, 0, 'p'},
 	{"no-r2i", no_argument, 0, 'n'},
+	{"dwarf", no_argument, 0, 'g'},
 	{"header", optional_argument, 0, 'H'},
 	{"help", no_argument, 0, 'h'},
 	{"version", no_argument, 0, 'v'},
@@ -208,6 +210,7 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 	switch (opt)
 	{
 	case 'n': c->args->r2i = 0; break;
+	case 'g': c->args->dwarf = 1; break;
 	case 'e': *c->interp = 1; break;
 	case 'h': print_help(prog); exit(0);
 	case 'v': printf("%s\n", VERSION); exit(0);
@@ -241,7 +244,7 @@ static CompilerOpts parse_args (int argc, char *argv[])
 	OptCtx ctx = { &args, &paths, &path_count, &path_cap, &interp, &opt_spec };
 
 	opterr = 0;
-	const char *short_opts = ":TIASDO::o:m:p:na:ehvH::VF";
+	const char *short_opts = ":TIASDO::o:m:p:na:ehvH::VFg";
 	while ((opt = getopt_long(argc, argv, short_opts, long_options, NULL)) != -1) {
 		if (opt == 'o' || opt == 'm' || opt == 'p' || opt == 'H'
 				|| opt == 'a' || opt == 'O')

@@ -121,6 +121,8 @@ int gen_x86_64 (CodeGen *c)
 	memset(state, 0, ir->fn_count + 1);
 
 	int init_empty = ir->fns[ir->init_fn].count <= 1;
+
+	dwarf_make_file(c, c->source);
 	x86_make_globals(c);
 	x86_make_strings(c);
 	x86_make_jump_tables(c);

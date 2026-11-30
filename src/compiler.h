@@ -26,6 +26,7 @@ typedef struct CompilerOpts {
 
 	int r2i;
 	int header;
+	int dwarf;
 	int werror;
 	int dump_tokens;
 	int dump_ast;

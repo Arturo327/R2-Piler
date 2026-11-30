@@ -80,6 +80,7 @@ static int make_instr (X86Fn *f, IRInstr *i)
 	int n = 0;
 
 	if (cg_is_silent(f->regs, f->ctx.dead + at, i)) return 1;
+	dwarf_make_loc(f->cg, i->line);
 	x86_begin_instr(f, i);
 	if (x86_try_rmw_inplace(f, i)) return 1;
 	int consumed = make_data_instr(f, i, &n);
@@ -145,6 +146,8 @@ void x86_make_fn (X86Fn *f)
 	cg_printf(c, "%s", fn->sym);
 
 	cg_printf(c, ":\n");
+	c->dwarf_line = 0;
+	dwarf_make_loc(c, fn->line);
 	if (f->frame) {
 		cg_printf(c, "\tsubq $%u, %%rsp\n", f->frame);
 		cg_printf(c, "\t.cfi_def_cfa_offset %u\n", f->frame + 8);

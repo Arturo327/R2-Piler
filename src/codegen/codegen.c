@@ -164,6 +164,19 @@ void cg_printf (CodeGen *c, const char *fmt, ...)
 	va_end(ap);
 }
 
+void dwarf_make_file (CodeGen *c, const char *path)
+{
+	if (!c->dwarf) return;
+	cg_printf(c, "\t.file 1 \"%s\"\n", path);
+}
+
+void dwarf_make_loc (CodeGen *c, uint16_t line)
+{
+	if (!c->dwarf || !line || line == c->dwarf_line) return;
+	cg_printf(c, "\t.loc 1 %u\n", (unsigned)line);
+	c->dwarf_line = line;
+}
+
 int cg_is_tail_call (IR *ir, IRFn *fn, Reg *regs, RegCtx *ctx, IRInstr *call)
 {
 	if (fn->no_tail || call->op != IR_CALL) return 0;

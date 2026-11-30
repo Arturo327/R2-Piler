@@ -43,7 +43,10 @@ typedef struct IRInstr {
 
 	uint8_t op;
 	TypeId data_type;
+	uint16_t line;
 } IRInstr;
+
+_Static_assert(sizeof(IRInstr) == 32, "IRInstr must stay 32 bytes");
 
 typedef struct IRFn {
 	char *name;
@@ -61,6 +64,7 @@ typedef struct IRFn {
 	uint32_t param_count;
 
 	uint16_t len;
+	uint16_t line;
 	TypeId ret_type;
 	uint8_t is_extern;
 	uint8_t is_pub;
@@ -159,6 +163,7 @@ typedef struct IR {
 
 	uint32_t reg_count;
 	uint32_t label_count;
+	uint16_t cur_line;
 
 	IRLoop *loops;
 	uint32_t loop_count;
