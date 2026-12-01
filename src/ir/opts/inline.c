@@ -6,6 +6,7 @@
 #define INLINE_MAX_INSTRS 24
 #define INLINE_MAX_DEPTH 5
 #define INLINE_MAX_NODES 32
+#define INLINE_LIVE_BUDGET 24
 
 typedef struct Inliner {
 	IR *ir;
@@ -14,8 +15,11 @@ typedef struct Inliner {
 	IRInstr *src;
 	IRInstr *out;
 	uint8_t *elig;
+	uint8_t *recursive;
 	uint8_t *addressed;
 	TypeId *types;
+	uint32_t **live_at;
+	uint32_t *peak;
 	uint32_t max_regs;
 	uint32_t budget;
 	uint32_t reg_cap;
@@ -34,12 +38,20 @@ typedef struct Site {
 	uint32_t end;
 	uint32_t dst;
 	uint32_t hi;
+	uint32_t fn;
+	uint32_t live;
 	uint8_t depth;
 } Site;
 
+typedef struct CallSite {
+	uint32_t hi;
+	uint32_t live;
+	uint8_t depth;
+} CallSite;
+
 static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last);
-static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth);
-static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t hi, uint32_t depth);
+static int inl_call (Inliner *n, IRInstr *call, const CallSite *cs);
+static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, const CallSite *cs);
 
 static IRInstr inl_instr (uint8_t op, uint32_t dst, uint32_t src, TypeId type)
 {
@@ -48,6 +60,81 @@ static IRInstr inl_instr (uint8_t op, uint32_t dst, uint32_t src, TypeId type)
 	i.op = op;
 	i.data_type = type;
 	return i;
+}
+
+static void mark_recursive (Inliner *n)
+{
+	for (uint32_t i = 0; i < n->ir->fn_count; i++) {
+		IRFn *fn = n->fns + i;
+		uint8_t rec = 0;
+
+		for (uint32_t j = 0; j < fn->count; j++) {
+			IRInstr *in = n->src + fn->start + j;
+
+			if (in->op == IR_CALL && in->target == i) rec = 1;
+		}
+		n->recursive[i] = rec;
+	}
+}
+
+static uint32_t live_count (const uint64_t *bits, uint32_t words)
+{
+	uint32_t c = 0;
+
+	for (uint32_t w = 0; w < words; w++)
+		c += (uint32_t)__builtin_popcountll(bits[w]);
+	return c;
+}
+
+static void scan_live (Inliner *n, uint32_t idx, Cfg *cfg, uint32_t words)
+{
+	IRFn *fn = n->fns + idx;
+	uint64_t *tmp = arena_alloc(n->arena, (size_t)words * sizeof(uint64_t));
+
+	n->peak[idx] = 0;
+	for (uint32_t b = 0; b < cfg->block_count; b++) {
+		CfgBlock *blk = cfg->blocks + b;
+		uint32_t base = blk->start - fn->start;
+
+		memcpy(tmp, blk->live_in, (size_t)words * sizeof(uint64_t));
+		for (uint32_t j = 0; j < blk->count; j++) {
+			uint32_t c = live_count(tmp, words);
+
+			n->live_at[idx][base + j] = c;
+			if (c > n->peak[idx]) n->peak[idx] = c;
+			cfg_live_step_full(n->ir->instrs + blk->start + j, tmp);
+		}
+	}
+}
+
+static void measure_live (Inliner *n, uint32_t idx)
+{
+	IRFn *fn = n->fns + idx;
+	Cfg cfg = {0};
+	uint32_t count = fn->count ? fn->count : 1;
+	uint32_t words = (fn->reg_count + 63) >> 6;
+
+	n->live_at[idx] = arena_alloc(n->arena, (size_t)count * sizeof(uint32_t));
+	n->peak[idx] = 0;
+	if (!words) return;
+	cfg_label_span(n->ir, fn, &cfg.lbase, &cfg.lcount);
+
+	uint32_t labels = cfg.lcount ? cfg.lcount : 1;
+	cfg.blocks = arena_alloc(n->arena, (size_t)count * sizeof(CfgBlock));
+	cfg.lmap = arena_alloc(n->arena, (size_t)labels * sizeof(uint32_t));
+	cfg.lrefs = arena_alloc(n->arena, (size_t)labels * sizeof(uint32_t));
+	memset(cfg.lmap, 0xFF, (size_t)labels * sizeof(uint32_t));
+
+	cfg.work = NULL;
+	cfg.block_count = 0;
+	cfg_fill_blocks(n->arena, n->ir, fn, cfg.blocks, &cfg.block_count);
+	cfg_build_lmap(n->ir, &cfg);
+	cfg_build_edges(n->ir, &cfg);
+
+	uint64_t *live = arena_alloc(n->arena, (size_t)cfg.block_count * words * sizeof(uint64_t));
+	uint64_t *tmp = arena_alloc(n->arena, (size_t)words * sizeof(uint64_t));
+	cfg_live_solve_full(n->ir, &cfg, live, tmp, words);
+	scan_live(n, idx, &cfg, words);
 }
 
 static void mark_eligible (Inliner *n)
@@ -138,11 +225,15 @@ static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
 	}
 	if (c->op == IR_CALL && s->depth < INLINE_MAX_DEPTH && n->elig[c->target]) {
 		IRInstr ic = *c;
+		uint32_t pos = (uint32_t)(c - (n->src + n->fns[s->fn].start));
 		uint32_t hi = c + 1 < s->src_end && c[1].op == IR_RETHI ? c[1].dst : NO_REG;
+		CallSite cs = { .hi = hi,
+			.live = s->live + n->live_at[s->fn][pos], .depth = s->depth + 1 };
 
 		if (ic.dst != NO_REG) ic.dst += s->base;
 		if (hi != NO_REG) hi += s->base;
-		if (inl_call(n, &ic, hi, s->depth + 1)) return hi != NO_REG ? 2 : 1;
+		cs.hi = hi;
+		if (inl_call(n, &ic, &cs)) return hi != NO_REG ? 2 : 1;
 	}
 
 	if (o.dst != NO_REG) o.dst += s->base;
@@ -157,13 +248,14 @@ static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
 	return 1;
 }
 
-static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t hi, uint32_t depth)
+static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, const CallSite *cs)
 {
 	IRFn *callee = n->fns + call->target;
-	Site s = { .base = n->regs, .dst = call->dst, .args = args, .hi = hi,
-		.depth = (uint8_t)depth, .src_end = n->src + callee->start + callee->count };
+	Site s = { .base = n->regs, .dst = call->dst, .args = args, .hi = cs->hi,
+		.fn = call->target, .live = cs->live, .depth = cs->depth,
+		.src_end = n->src + callee->start + callee->count };
 	IRInstr end = inl_instr(IR_LABEL, NO_REG, NO_REG, TYPE_VOID);
-
+	uint32_t hi = cs->hi;
 	uint32_t span = 0;
 
 	label_span(n, callee, &s.llo, &hi);
@@ -188,14 +280,16 @@ static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, uint32_t 
 	n->out[n->count++] = end;
 }
 
-static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth)
+static int inl_call (Inliner *n, IRInstr *call, const CallSite *cs)
 {
 	IRFn *callee = n->fns + call->target;
 	uint32_t argc = call->argc;
 	uint32_t *args;
 	IRInstr *first;
 
-	if (!n->budget || depth > INLINE_MAX_DEPTH) return 0;
+	if (!n->budget || cs->depth > INLINE_MAX_DEPTH) return 0;
+	if (n->recursive[call->target] && cs->live + n->peak[call->target] > INLINE_LIVE_BUDGET)
+		return 0;
 	if (n->count + callee->count + 3 > n->out_cap) return 0;
 	if (n->regs + callee->reg_count > n->reg_cap) return 0;
 	if (n->count < argc) return 0;
@@ -210,13 +304,13 @@ static int inl_call (Inliner *n, IRInstr *call, uint32_t hi, uint32_t depth)
 	if (n->ir->dwarf) {
 		uint32_t start = n->count;
 
-		inl_site(n, call, args, hi, depth);
+		inl_site(n, call, args, cs);
 		IRDInline inl = { .caller = n->cur_fn, .callee = call->target,
 			.start = start, .end = n->count, .line = call->line, .file = 0 };
 
 		debug_add_inline(n->ir, &inl);
 	} else {
-		inl_site(n, call, args, hi, depth);
+		inl_site(n, call, args, cs);
 	}
 	return 1;
 }
@@ -259,11 +353,11 @@ static void inl_fn (Inliner *n, uint32_t idx)
 
 		if (map) map[j] = n->count - fn->start;
 		if (in->op == IR_CALL && n->elig[in->target]) {
-			uint32_t hi = j + 1 < old->count && in[1].op == IR_RETHI
-					? in[1].dst : NO_REG;
+			uint32_t hi = j + 1 < old->count && in[1].op == IR_RETHI ? in[1].dst : NO_REG;
 			uint32_t argc = in->argc;
+			CallSite cs = { .hi = hi, .live = n->live_at[idx][j], .depth = 0 };
 
-			if (inl_call(n, in, hi, 0)) {
+			if (inl_call(n, in, &cs)) {
 				if (map) {
 					uint32_t k = argc <= j ? j - argc : 0;
 
@@ -296,6 +390,12 @@ int inline_ir (IR *ir, Arena *a)
 	memcpy(n.fns, ir->fns, ir->fn_count * sizeof(IRFn));
 	n.elig = arena_alloc(a, ir->fn_count);
 	mark_eligible(&n);
+	n.recursive = arena_alloc(a, ir->fn_count);
+	mark_recursive(&n);
+	n.live_at = arena_alloc(a, ir->fn_count * sizeof(uint32_t *));
+	n.peak = arena_alloc(a, ir->fn_count * sizeof(uint32_t));
+	for (uint32_t i = 0; i < ir->fn_count; i++)
+		measure_live(&n, i);
 	for (uint32_t i = 0; i < ir->fn_count; i++)
 		if (n.elig[i] && n.fns[i].reg_count > n.max_regs)
 			n.max_regs = n.fns[i].reg_count;
