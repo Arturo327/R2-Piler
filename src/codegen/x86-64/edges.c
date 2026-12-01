@@ -46,25 +46,6 @@ static void make_stub (X86Fn *f, uint32_t i, int jump)
 	f->stub_done[i] = 1;
 }
 
-void x86_make_stubs_at (X86Fn *f, uint32_t label, int guarded)
-{
-	uint32_t n = 0;
-
-	for (uint32_t i = 0; i < f->fn->count; i++) {
-		IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
-
-		if (stub_needed(f, i) && in->target == label) n++;
-	}
-	if (!n) return;
-	if (guarded) cg_printf(f->cg, "\tjmp .L%u\n", label);
-	for (uint32_t i = 0; i < f->fn->count; i++) {
-		IRInstr *in = f->cg->ir->instrs + f->fn->start + i;
-
-		if (!stub_needed(f, i) || in->target != label) continue;
-		make_stub(f, i, --n != 0);
-	}
-}
-
 void x86_make_stubs (X86Fn *f)
 {
 	for (uint32_t i = 0; i < f->fn->count; i++)

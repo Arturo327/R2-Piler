@@ -29,7 +29,7 @@ fn n(1 params, 4 regs) : i64
     ret.i64 r3
     ret
 
-fn main(0 params, 31 regs) : i64
+fn main(0 params, 12 regs) : i64
     r11 = const.i64 132
     ret.i64 r11
     ret

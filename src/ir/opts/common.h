@@ -31,6 +31,7 @@ int opt_frame (Optimizer *opt, OptFn *f);
 int opt_fields (Optimizer *opt, OptFn *f);
 void sroa_ir (IR *ir, Arena *a);
 int inline_ir (IR *ir, Arena *arena);
+int fold_pure_calls (IR *ir, Arena *a);
 
 void analyze_fn (Optimizer *opt, OptFn *f);
 void analyze_widths (Optimizer *opt, OptFn *f);

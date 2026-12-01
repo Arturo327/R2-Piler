@@ -8,7 +8,7 @@ fn f(2 params, 8 regs) : i64
     ret.i64 r5
     ret
 
-fn main(0 params, 11 regs) : i64
+fn main(0 params, 3 regs) : i64
     r2 = const.i64 99
     ret.i64 r2
     ret

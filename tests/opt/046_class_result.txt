@@ -36,7 +36,7 @@ fn Caja::doble(1 params, 4 regs) : i64
     ret.i64 r3
     ret
 
-fn main(0 params, 40 regs) : i64
+fn main(0 params, 36 regs) : i64
     r10 = const.i64 16
     ret.i64 r10
     ret

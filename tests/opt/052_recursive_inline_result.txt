@@ -83,7 +83,7 @@ fn fact(1 params, 77 regs) : i64
     ret.i64 r10
     ret
 
-fn main(0 params, 68 regs) : i64
+fn main(0 params, 2 regs) : i64
     r1 = const.i64 24
     ret.i64 r1
     ret

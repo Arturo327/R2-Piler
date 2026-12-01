@@ -228,6 +228,17 @@ static uint32_t collect_hoist (LoopCtx *c, uint32_t reg, IRInstr *out, uint32_t 
 	return n;
 }
 
+static int hoist_ok (LoopCtx *c, uint32_t reg)
+{
+	if (!inside(c, reg)) return 1;
+	IRInstr *in = c->ir->instrs + c->f->def_at[reg];
+	if (in->op != IR_CONST && in->op != IR_ADDR_LOCAL
+			&& in->op != IR_ADDR_GLOBAL && in->op != IR_MOVE) return 0;
+	if (in->src1 != NO_REG && inside(c, in->src1)) return 0;
+	if (in->src2 != NO_REG && inside(c, in->src2)) return 0;
+	return 1;
+}
+
 static int apply (LoopCtx *c)
 {
 	Chain *first = c->chains;
@@ -241,6 +252,7 @@ static int apply (LoopCtx *c)
 	};
 	uint32_t n = 0;
 
+	if (!hoist_ok(c, first->base) || !hoist_ok(c, first->scale)) return 0;
 	n = collect_hoist(c, first->base, in, n);
 	n = collect_hoist(c, first->scale, in, n);
 	mul.src1 = c->init;

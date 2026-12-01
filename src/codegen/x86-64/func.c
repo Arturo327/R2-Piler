@@ -147,10 +147,7 @@ static void make_body (X86Fn *f)
 		instr = ir->instrs + fn->start + i;
 		if (f->cg->dwarf) cg_printf(f->cg, ".Ldw_i%u_%u:\n", idx, i);
 		if (f->cg->dwarf && !dead) make_dw_markers(f, i, idx, &block);
-		if (instr->op == IR_LABEL) {
-			x86_make_stubs_at(f, instr->target, i != 0 && !dead);
-			dead = 0;
-		}
+		if (instr->op == IR_LABEL) dead = 0;
 		if (dead) {
 			i++;
 			continue;

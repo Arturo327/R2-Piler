@@ -11,8 +11,8 @@ fn f(3 params, 11 regs) : i64
     ret.i64 r6
     ret
 
-fn main(0 params, 15 regs) : i64
-    r11 = const.i64 1
-    ret.i64 r11
+fn main(0 params, 4 regs) : i64
+    r3 = const.i64 1
+    ret.i64 r3
     ret
 

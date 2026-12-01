@@ -184,11 +184,23 @@ void optimize_ir (IR *ir, Arena *a, OptLevel level)
 	optimize_all(&opt);
 
 	if (level == OPT_FULL) {
+		if (!ir->dwarf) {
+			for (int round = 0; round < 3 && fold_pure_calls(ir, a); round++) {
+				init_opt(&opt, ir, a, level);
+				optimize_all(&opt);
+			}
+		}
 		compact_ir(ir, a);
 		if (inline_ir(ir, a)) {
 			sroa_ir(ir, a);
 			init_opt(&opt, ir, a, level);
 			optimize_all(&opt);
+			if (!ir->dwarf) {
+				for (int round = 0; round < 3 && fold_pure_calls(ir, a); round++) {
+					init_opt(&opt, ir, a, level);
+					optimize_all(&opt);
+				}
+			}
 		}
 	}
 
