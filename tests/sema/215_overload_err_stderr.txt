@@ -1,0 +1,37 @@
+tests/sema/215_overload_err_src.r2:7:4: ERROR: 'dup' already declared in this scope
+      7 | fn dup (x : i64) : i64 { return x + 1; }
+        |    ^~~
+tests/sema/215_overload_err_src.r2:5:10: WARNING: unused parameter 'x'
+      5 | fn nope (x : ptr i64) : i64 { return 0; }
+        |          ^
+tests/sema/215_overload_err_src.r2:11:12: ERROR: overloaded function 'amb' cannot be used here without an explicit function-pointer type
+     11 |         var bad = amb;
+        |                   ^~~
+tests/sema/215_overload_err_src.r2:12:9: ERROR: ambiguous call to overloaded 'amb'
+     12 |         return amb(1) + nope(s);
+        |                ^~~
+tests/sema/215_overload_err_src.r2:12:18: ERROR: no overload of 'nope' matches the arguments
+     12 |         return amb(1) + nope(s);
+        |                         ^~~~
+tests/sema/215_overload_err_src.r2:11:6: WARNING: unused variable 'bad'
+     11 |         var bad = amb;
+        |             ^~~
+tests/sema/215_overload_err_src.r2:2:4: WARNING: unused function 'amb'
+      2 | fn amb (x : i32) : i64 { return x as i64; }
+        |    ^~~
+tests/sema/215_overload_err_src.r2:3:4: WARNING: unused function 'amb'
+      3 | fn amb (x : u32) : i64 { return x as i64; }
+        |    ^~~
+tests/sema/215_overload_err_src.r2:4:4: WARNING: unused function 'nope'
+      4 | fn nope (x : i64) : i64 { return x; }
+        |    ^~~~
+tests/sema/215_overload_err_src.r2:5:4: WARNING: unused function 'nope'
+      5 | fn nope (x : ptr i64) : i64 { return 0; }
+        |    ^~~~
+tests/sema/215_overload_err_src.r2:6:4: WARNING: unused function 'dup'
+      6 | fn dup (x : i64) : i64 { return x; }
+        |    ^~~
+tests/sema/215_overload_err_src.r2:7:4: WARNING: unused function 'dup'
+      7 | fn dup (x : i64) : i64 { return x + 1; }
+        |    ^~~
+4 errors, 8 warnings

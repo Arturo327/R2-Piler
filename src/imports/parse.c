@@ -41,7 +41,10 @@ static int decode_symbol(ImportModule *m, const char *sym, uint16_t len, const c
 		if (count > UINT16_MAX) return 0;
 		p++;
 	}
-	if ((size_t)(end - p) != count) return 0;
+	if ((size_t)(end - p) < count) return 0;
+	if (end - p > count && (strcmp(kind, "pf") != 0 || p[count] != '_'
+			|| (size_t)(end - p) < count + 2u
+			|| p[count + 1] < '0' || p[count + 1] > '9')) return 0;
 	*name = p;
 	*name_len = (uint16_t)count;
 	return 1;

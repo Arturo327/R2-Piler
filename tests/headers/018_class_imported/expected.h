@@ -71,11 +71,11 @@ struct _r2_s_3dep_1D {
 #endif
 
 R2_API void _r2_o_3dep_1D_init (_r2_s_3dep_1D * self, int64_t v);
-R2_API int64_t _r2_m_3dep_1D_3get (_r2_s_3dep_1D * self);
+R2_API int64_t _r2_m_3dep_1D_3get_1pC_r2_s_3dep_1D (_r2_s_3dep_1D * self);
 R2_API void _r2_o_3dep_1D_destroy (_r2_s_3dep_1D * self);
 #ifdef __cplusplus
 inline _r2_s_3dep_1D::_r2_s_3dep_1D (int64_t v) { _r2_o_3dep_1D_init (const_cast<_r2_s_3dep_1D *>(this), v); }
-inline int64_t _r2_s_3dep_1D::get (void) const { return _r2_m_3dep_1D_3get (const_cast<_r2_s_3dep_1D *>(this)); }
+inline int64_t _r2_s_3dep_1D::get (void) const { return _r2_m_3dep_1D_3get_1pC_r2_s_3dep_1D (const_cast<_r2_s_3dep_1D *>(this)); }
 inline void _r2_s_3dep_1D::destroy (void) const { _r2_o_3dep_1D_destroy (const_cast<_r2_s_3dep_1D *>(this)); }
 #endif
 #if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)

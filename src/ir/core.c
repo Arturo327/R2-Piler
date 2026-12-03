@@ -1,6 +1,7 @@
 #include "ir/ir.h"
 #include "ir/internal.h"
 #include "mangle/mangle.h"
+#include "mangle/signature.h"
 #include "parser/operators.h"
 
 #include <stdio.h>
@@ -353,6 +354,8 @@ static char *decl_symbol (IR *ir, ASTNode *n, int is_extern,
 	return mangle_symbol(ir->arena, &m);
 }
 
+static int method_public (IR *ir, ASTNode *n, Symbol *sym);
+
 static char *method_name (IR *ir, ASTNode *n, Symbol *sym, uint16_t *len)
 {
 	Type *cls = types + sym->owner;
@@ -379,23 +382,23 @@ static char *method_name (IR *ir, ASTNode *n, Symbol *sym, uint16_t *len)
 static char *method_symbol (IR *ir, ASTNode *n, Symbol *sym)
 {
 	Type *cls = types + sym->owner;
+	uint32_t idx = (uint32_t)(n - ir->ast->nodes);
 
-	if (sym->link) return (char *)sym->link;
-	if (n->op != OP_NONE)
-		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len,
-				op_canon(n->op));
-	if (n->flags & NODE_FLAG_INIT)
+	if (n->op != OP_NONE) {
+		if (sym->link) return (char *)sym->link;
+		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, op_canon(n->op));
+	}
+	if (n->flags & NODE_FLAG_INIT) {
+		if (sym->link) return (char *)sym->link;
 		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, "init");
-	if (n->flags & NODE_FLAG_DESTROY)
+	}
+	if (n->flags & NODE_FLAG_DESTROY) {
+		if (sym->link) return (char *)sym->link;
 		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, "destroy");
+	}
+	MangleMethod m = { sym->link, idx, sym->owner, method_public(ir, n, sym) };
 
-	MangleName m = {
-		.kind = "m", .mod = ir->mod,
-		.a = cls->name, .alen = cls->len,
-		.b = n->str, .blen = n->len
-	};
-
-	return mangle_symbol(ir->arena, &m);
+	return method_symbol_name(ir->arena, ir->ast, ir->mod, &m);
 }
 
 static int method_public (IR *ir, ASTNode *n, Symbol *sym)
@@ -431,6 +434,20 @@ static uint8_t main_style (IR *ir, ASTNode *n)
 	return t == TYPE_i64 ? MAIN_ARGC64 : MAIN_ARGC32;
 }
 
+static char *fn_symbol (IR *ir, ASTNode *n, int is_extern)
+{
+	uint32_t idx = (uint32_t)(n - ir->ast->nodes);
+	char *base = decl_symbol(ir, n, is_extern, "pf", "f");
+
+	if (is_extern || (n->flags & NODE_FLAG_EXPORT)) return base;
+	if (!(n->flags & NODE_FLAG_PUB)
+			&& !fn_name_shared(ir->ast, ir->ast->nodes[0].child, idx, 0))
+		return base;
+
+	char *sig = fn_signature_suffix(ir->arena, ir->ast, ir->mod, idx);
+	return mangle_with_signature(ir->arena, base, sig);
+}
+
 static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 {
 	IRFn fn = {0};
@@ -452,7 +469,7 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 	fn.is_pub = method ? method_public(ir, n, sym)
 			: (n->flags & NODE_FLAG_PUB) != 0;
 	fn.sym = method ? method_symbol(ir, n, sym)
-			: decl_symbol(ir, n, fn.is_extern, "pf", "f");
+			: fn_symbol(ir, n, fn.is_extern);
 	if (!method && !fn.is_extern && n->len == 4 && !memcmp(n->str, "main", 4))
 		ir->main_style = main_style(ir, n);
 	return push_fn(ir, &fn);

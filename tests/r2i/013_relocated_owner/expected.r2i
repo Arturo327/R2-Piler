@@ -7,5 +7,5 @@
 // depends:
 // total_imports:
 
-pub fn _r2_pf_1a_1f () : i64;
+pub fn _r2_pf_1a_1f_0 () : i64;
 

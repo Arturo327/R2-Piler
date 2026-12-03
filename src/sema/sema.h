@@ -26,6 +26,11 @@ typedef struct ImportLink {
 	const char *sym;
 } ImportLink;
 
+typedef struct PreArg {
+	uint32_t node;
+	TypeId type;
+} PreArg;
+
 typedef struct Sema {
 	SymbolTable table;
 
@@ -99,6 +104,11 @@ typedef struct Sema {
 	uint8_t *flag_stack;
 	uint32_t flag_cap;
 	uint32_t flag_top;
+
+	PreArg *pre_args;
+	uint32_t pre_count;
+	uint32_t pre_cap;
+	TypeId fn_expected;
 } Sema;
 
 void sema_init (Sema *sema, Arena *arena, AST *ast, ErrorReporter *err);

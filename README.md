@@ -40,6 +40,11 @@ scope exit.
 - Function pointers: `ptr fn(a : i32, b : i32) : i32` (bare `fn(...)` is the
   same type), with signatures checked on initialization, assignment, arguments
   and returns.
+- Function and method overloading: declarations may share a name when their
+  parameter signatures differ (the return type does not participate). Calls
+  pick the cheapest candidate (exact type, untyped-literal fit, then implicit
+  conversions) with deterministic tie-breaks; `p.m()` prefers instance methods
+  and `C::m(...)` associated ones.
 - Arrays and slices of any rank: `arr a : T[N]` with `{...}` and string
   initializers, designated initializers, element-scaled indexing, `.len`,
   `sizeof`, decay to `ptr T`, slice parameters `T[]` and fixed-size array

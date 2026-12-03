@@ -642,7 +642,7 @@ static TypeId ternary_unify(Sema *s, uint32_t idx, uint32_t *then_idx, uint32_t 
 	return a;
 }
 
-TypeId check_ternary (Sema *s, uint32_t idx)
+TypeId check_ternary (Sema *s, uint32_t idx, TypeId want)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t cond = n->child;
@@ -658,11 +658,11 @@ TypeId check_ternary (Sema *s, uint32_t idx)
 	symtab_save_flags(&s->table, snap, mark);
 	sema_clear_pending(s);
 
-	TypeId a = check_expr(s, then_idx);
+	TypeId a = check_expr_expect(s, then_idx, want);
 	symtab_save_flags(&s->table, acc, mark);
 	sema_load_flags(s, snap, mark);
 	sema_clear_pending(s);
-	TypeId b = check_expr(s, else_idx);
+	TypeId b = check_expr_expect(s, else_idx, want);
 
 	symtab_intersect_flags(&s->table, acc, mark);
 	sema_load_flags(s, acc, mark);
@@ -762,7 +762,7 @@ TypeId check_cast (Sema *s, uint32_t idx)
 
 	if (literal != TYPE_VOID) return literal;
 	n = s->ast->nodes + idx;
-	TypeId from = check_expr(s, n->child);
+	TypeId from = check_expr_expect(s, n->child, to);
 
 	n = s->ast->nodes + idx;
 	if (from == TYPE_ERROR) {

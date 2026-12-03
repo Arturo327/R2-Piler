@@ -197,7 +197,7 @@ static void check_view_init (Sema *s, uint32_t idx)
 				" use an array or slice expression");
 		return;
 	}
-	TypeId init = check_expr(s, n->child);
+	TypeId init = check_expr_expect(s, n->child, n->data_type);
 
 	n = s->ast->nodes + idx;
 	if (init == TYPE_ERROR || n->data_type == TYPE_ERROR) return;
@@ -231,7 +231,7 @@ static void check_decl_init (Sema *s, uint32_t idx, int is_view)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + n->child),
 				"'{...}' initializer requires an array type");
 	} else {
-		check_var_init_type(s, n, check_expr(s, n->child));
+		check_var_init_type(s, n, check_expr_expect(s, n->child, n->data_type));
 	}
 }
 
@@ -464,7 +464,7 @@ static void check_param_default (Sema *s, uint32_t param, int is_public)
 		return;
 	}
 
-	TypeId def_type = check_expr(s, def);
+	TypeId def_type = check_expr_expect(s, def, type);
 	if (def_type == TYPE_ERROR) return;
 	if (!is_static_const(s, def)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + def),

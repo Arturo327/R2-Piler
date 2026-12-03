@@ -1,0 +1,15 @@
+fn amb [2:4] depth=0 type=i64
+fn amb [3:4] depth=0 type=i64
+fn nope [4:4] depth=0 type=i64
+fn nope [5:4] depth=0 type=i64
+fn dup [6:4] depth=0 type=i64
+fn dup [7:4] depth=0 type=i64
+fn main [9:8] depth=0 type=i64
+param x [2:9] depth=1 type=i32
+param x [3:9] depth=1 type=u32
+param x [4:10] depth=1 type=i64
+param x [5:10] depth=1 type=ptr i64
+param x [6:9] depth=1 type=i64
+param x [7:9] depth=1 type=i64
+var s [10:6] depth=1 type=ptr i8
+var bad [11:6] depth=1 type=error

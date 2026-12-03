@@ -20,7 +20,7 @@ static TypeId expr_rejected (Sema *s, uint32_t idx, const char *msg)
 	return TYPE_ERROR;
 }
 
-static TypeId check_expr_node (Sema *s, uint32_t idx)
+static TypeId check_expr_node (Sema *s, uint32_t idx, TypeId want)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	switch (n->type)
@@ -28,7 +28,7 @@ static TypeId check_expr_node (Sema *s, uint32_t idx)
 	case NODE_LIT_i64: case NODE_LIT_u64:
 	case NODE_LIT_CHAR: case NODE_LIT_STR:
 		return check_literal(s, idx);
-	case NODE_ID: return check_id(s, idx);
+	case NODE_ID: return check_id(s, idx, want);
 	case NODE_LIT_NULL: n->data_type = TYPE_NULL; return TYPE_NULL;
 	case NODE_DEREF: return check_deref(s, idx);
 	case NODE_INDEX: return check_index(s, idx);
@@ -51,7 +51,7 @@ static TypeId check_expr_node (Sema *s, uint32_t idx)
 	case NODE_NEG: case NODE_NOT_L: case NODE_NOT_A:
 		return check_unary(s, idx);
 	case NODE_CAST: return check_cast(s, idx);
-	case NODE_TERNARY: return check_ternary(s, idx);
+	case NODE_TERNARY: return check_ternary(s, idx, want);
 	case NODE_EMPTY: n->data_type = TYPE_VOID; return TYPE_VOID;
 	case NODE_ARRAY_INIT: case NODE_STRUCT_INIT:
 		return expr_rejected(s, idx, "a '{...}' literal needs an explicit type; write '{...} as T'");
@@ -62,9 +62,20 @@ static TypeId check_expr_node (Sema *s, uint32_t idx)
 	}
 }
 
+TypeId check_expr_expect (Sema *s, uint32_t idx, TypeId want)
+{
+	TypeId saved = s->fn_expected;
+
+	s->fn_expected = want;
+	TypeId type = check_expr(s, idx);
+	s->fn_expected = saved;
+	return type;
+}
+
 TypeId check_expr (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
+	TypeId want = s->fn_expected;
 
 	if (s->expr_depth >= MAX_EXPR_DEPTH) {
 		if (!s->too_deep)
@@ -74,8 +85,9 @@ TypeId check_expr (Sema *s, uint32_t idx)
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
+	s->fn_expected = TYPE_ERROR;
 	s->expr_depth++;
-	TypeId type = check_expr_node(s, idx);
+	TypeId type = check_expr_node(s, idx, want);
 	s->expr_depth--;
 	return type;
 }

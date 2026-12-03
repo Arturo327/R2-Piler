@@ -17,7 +17,7 @@ static TypeId check_member_base (Sema *s, uint32_t child)
 	if (sym_idx == NO_SYMBOL || !s->table.symbols[sym_idx].agg_slots)
 		return check_expr(s, child);
 
-	TypeId type = check_var_ref(s, child, 1);
+	TypeId type = check_var_ref(s, child, 1, TYPE_ERROR);
 	n = s->ast->nodes + child;
 	if (type != TYPE_ERROR && n->sym != NO_SYMBOL && child != s->write_root) {
 		Symbol *sym = &s->table.symbols[n->sym];
@@ -69,7 +69,7 @@ static TypeId check_addr_id (Sema *s, uint32_t idx, uint32_t saved_addr, int *fi
 {
 	ASTNode *n = s->ast->nodes + idx;
 	ASTNode *child = s->ast->nodes + n->child;
-	TypeId type = check_var_ref(s, n->child, 0);
+	TypeId type = check_var_ref(s, n->child, 0, TYPE_ERROR);
 
 	n = s->ast->nodes + idx;
 	child = s->ast->nodes + n->child;
@@ -280,7 +280,7 @@ static TypeId check_dot_var (Sema *s, uint32_t idx, Symbol *sym)
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
-	TypeId type = check_var_ref(s, n->child, 1);
+	TypeId type = check_var_ref(s, n->child, 1, TYPE_ERROR);
 
 	n = s->ast->nodes + idx;
 	if (type == TYPE_ERROR) {

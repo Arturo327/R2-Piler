@@ -75,7 +75,7 @@ static TypeId check_fn_value (Sema *s, uint32_t idx, uint32_t sym)
 	return n->data_type;
 }
 
-TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs)
+TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs, TypeId want)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t sym_idx = sema_lookup(s, n->str, n->len);
@@ -86,6 +86,9 @@ TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs)
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
+	if (s->table.symbols[sym_idx].kind == SYMBOL_FN
+			&& sema_fn_name_overloaded(s, idx))
+		return sema_fn_value_expected(s, idx, want) ? n->data_type : TYPE_ERROR;
 	if (s->table.symbols[sym_idx].kind == SYMBOL_FN)
 		return check_fn_value(s, idx, sym_idx);
 	if (s->table.symbols[sym_idx].kind == SYMBOL_ENUM) {
@@ -179,9 +182,9 @@ static int id_by_ref (Sema *s, uint32_t idx)
 	return n->sym != NO_SYMBOL && s->table.symbols[n->sym].by_ref;
 }
 
-TypeId check_id (Sema *s, uint32_t idx)
+TypeId check_id (Sema *s, uint32_t idx, TypeId want)
 {
-	TypeId type = check_var_ref(s, idx, 1);
+	TypeId type = check_var_ref(s, idx, 1, want);
 
 	if (type != TYPE_ERROR && id_by_ref(s, idx))
 		type = sema_ref_value(s, idx);
@@ -232,7 +235,7 @@ static TypeId check_lvalue (Sema *s, uint32_t idx)
 	switch (s->ast->nodes[idx].type)
 	{
 	case NODE_ID: {
-		TypeId type = check_var_ref(s, idx, 1);
+		TypeId type = check_var_ref(s, idx, 1, TYPE_ERROR);
 		ASTNode *n = s->ast->nodes + idx;
 
 		if (type != TYPE_ERROR && n->sym != NO_SYMBOL
@@ -468,7 +471,7 @@ TypeId check_assign (Sema *s, uint32_t idx)
 	if (left_kind == NODE_DOT && s->ast->nodes[left].type != NODE_DOT)
 		return reject_place(s, idx, right, "left side of '='");
 	if (assign_copy_op(s, idx, left, right, l, left_kind)) return s->ast->nodes[idx].data_type;
-	TypeId r = check_expr(s, right);
+	TypeId r = check_expr_expect(s, right, l);
 
 	warn_self_assign(s, left, right);
 	mark_assigned(s, left);

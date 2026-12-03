@@ -2,12 +2,15 @@
 #define COMMON_H
 
 #include "sema/sema.h"
+#include "sema/overload.h"
 #include "parser/operators.h"
 
 ErrorLoc node_loc (ASTNode *n);
 uint32_t sema_lookup (Sema *s, const char *name, uint16_t len);
 TypeId sema_lookup_type (Sema *s, const char *name, uint16_t len, int in_import);
 ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len);
+int imports_qualified_module (Sema *s, const char *name, uint16_t len, uint32_t *mod, uint16_t *sep);
+int imports_bound_item (Sema *s, const char *name, uint16_t len, uint32_t *mod, ImportedDecl **item);
 void imports_check_collisions (Sema *s);
 TypeId resolve_type_node (Sema *s, ASTNode *n);
 TypeId resolve_type_spec (Sema *s, ASTNode *owner, uint8_t *done, int *deferred);
@@ -65,6 +68,7 @@ typedef struct UnifyCtx {
 int unify_operands (UnifyCtx *ctx);
 
 TypeId check_expr (Sema *s, uint32_t idx);
+TypeId check_expr_expect (Sema *s, uint32_t idx, TypeId want);
 int check_cond (Sema *s, uint32_t cond, int alw_err);
 int expr_has_effect (Sema *s, uint32_t idx);
 int is_null_value (Sema *s, uint32_t idx);
@@ -74,6 +78,7 @@ void check_multi_assign (Sema *s, uint32_t idx);
 void sym_set_stack_slice (Sema *s, uint32_t sym, uint32_t rhs);
 void warn_stack_return (Sema *s, uint32_t val, TypeId ret);
 int sema_dims_match (TypeId arg, TypeId param);
+int sema_ref_types_match (TypeId got, TypeId want);
 int sema_array_slice_compat (TypeId arg, TypeId param);
 int sema_const_compat (TypeId from, TypeId to);
 int sema_implicit_cast_ok (TypeId from, TypeId to);
@@ -94,7 +99,8 @@ void check_export_decls (Sema *s);
 
 void decl_class_methods (Sema *s, uint32_t idx);
 void check_class_methods (Sema *s, uint32_t idx);
-uint32_t class_method_node (Sema *s, TypeId cls, const char *name, uint16_t len);
+uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t len, uint32_t after);
+void mark_read (Sema *s, uint32_t idx);
 uint32_t class_op_node (Sema *s, TypeId cls, uint8_t op);
 int method_returns_self (Sema *s);
 uint32_t make_self_id (Sema *s, uint32_t use);

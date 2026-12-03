@@ -556,7 +556,7 @@ static void check_switch (Sema *s, uint32_t idx)
 
 static uint32_t ret_value_type (Sema *s, uint32_t idx, uint32_t val, TypeId ret)
 {
-	TypeId val_type = check_expr(s, val);
+	TypeId val_type = check_expr_expect(s, val, ret);
 
 	if (val_type == TYPE_ERROR || ret == TYPE_ERROR || val_type == ret)
 		return val;

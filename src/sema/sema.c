@@ -64,6 +64,10 @@ static void init_import_state (Sema *s)
 	s->flag_stack = NULL;
 	s->flag_cap = 0;
 	s->flag_top = 0;
+	s->pre_args = NULL;
+	s->pre_count = 0;
+	s->pre_cap = 0;
+	s->fn_expected = TYPE_ERROR;
 }
 
 void sema_init (Sema *s, Arena *arena, AST *ast, ErrorReporter *err)
@@ -132,6 +136,26 @@ static void check_reserved_name (Sema *s, char *name, uint16_t len, uint32_t dec
 			"identifiers starting with '%s' are reserved", prefix);
 }
 
+static int declarations_collide (Sema *s, uint32_t decl, uint32_t old_idx)
+{
+	Symbol *old = s->table.symbols + old_idx;
+
+	if (old->kind != SYMBOL_FN) return 1;
+	if (!fn_overloadable(s, decl)) return 1;
+	if (old->decl == NO_NODE || !fn_overloadable(s, old->decl)) return 1;
+	return fn_signatures_equal(s, decl, old->decl);
+}
+
+static int has_decl_conflict (Sema *s, char *name, uint16_t len, uint32_t decl)
+{
+	uint32_t prev = NO_SYMBOL;
+
+	while ((prev = symtab_find_at(&s->table, name, len, s->depth, prev))
+			!= NO_SYMBOL)
+		if (declarations_collide(s, decl, prev)) return 1;
+	return 0;
+}
+
 uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
 {
 	ASTNode *decl = s->ast->nodes + decl_node;
@@ -139,9 +163,7 @@ uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
 	uint16_t len = decl->len;
 
 	check_reserved_name(s, (char *)name, len, decl_node);
-	uint32_t prev = symtab_find(&s->table, (char *)name, len);
-
-	if (prev != NO_SYMBOL && s->table.symbols[prev].depth == s->depth)
+	if (has_decl_conflict(s, (char *)name, len, decl_node))
 		error_report(s->err, ERR_ERROR, node_loc(decl),
 				"'%.*s' already declared in this scope", (int)len, name);
 

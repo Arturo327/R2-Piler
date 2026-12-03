@@ -430,7 +430,7 @@ static void check_field_value (Sema *s, uint32_t item, const StructField *f)
 				"field '%.*s' of type %s cannot be initialized this way",
 				(int)fi->len, fi->str, types[f->type].name);
 	} else {
-		TypeId type = check_expr(s, val);
+		TypeId type = check_expr_expect(s, val, f->type);
 
 		if (type == TYPE_ERROR) return;
 		if (type != f->type) {

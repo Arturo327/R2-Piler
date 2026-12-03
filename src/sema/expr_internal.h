@@ -19,10 +19,10 @@ static inline int is_pointer_operand (TypeId type)
 }
 
 TypeId check_literal (Sema *s, uint32_t idx);
-TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs);
+TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs, TypeId want);
 void mark_read (Sema *s, uint32_t idx);
 void warn_null_deref (Sema *s, uint32_t idx, uint32_t child);
-TypeId check_id (Sema *s, uint32_t idx);
+TypeId check_id (Sema *s, uint32_t idx, TypeId want);
 TypeId check_assign (Sema *s, uint32_t idx);
 TypeId check_compound_assign (Sema *s, uint32_t idx);
 
@@ -37,7 +37,7 @@ TypeId check_fn_call (Sema *s, uint32_t idx);
 
 TypeId check_unary (Sema *s, uint32_t idx);
 TypeId check_cast (Sema *s, uint32_t idx);
-TypeId check_ternary (Sema *s, uint32_t idx);
+TypeId check_ternary (Sema *s, uint32_t idx, TypeId want);
 TypeId check_binary (Sema *s, uint32_t idx);
 
 #endif

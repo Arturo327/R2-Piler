@@ -21,15 +21,15 @@ pub enum _r2_e_1a_1E : u32 {
 
 pub extern fn abs (x : i64) : i64;
 
-pub fn _r2_pf_1a_5multi (a : i64, b : u32) : i64, u32;
+pub fn _r2_pf_1a_5multi_2i64u32 (a : i64, b : u32) : i64, u32;
 
-pub fn _r2_pf_1a_8variadic (first : i64, _rest : ...i64) : i64;
+pub fn _r2_pf_1a_8variadic_2i64vi64 (first : i64, _rest : ...i64) : i64;
 
-pub fn _r2_pf_1a_4refs (x : &i64, _items : i64[2], _sl : i64[]) : void;
+pub fn _r2_pf_1a_4refs_3ri64a2i64si64 (x : &i64, _items : i64[2], _sl : i64[]) : void;
 
-pub fn _r2_pf_1a_8defaults (_a : i64 = -1, _b : ptr i8 = NULL as ptr i8, _c : ptr i8 = "x" as ptr i8, _d : ptr i64 = $_r2_pv_1a_1g, _e : i64 = 8, _pair : _r2_s_1a_4Pair = {.a = 1, .b = 2} as _r2_s_1a_4Pair, _en : _r2_e_1a_1E = 2) : i64;
+pub fn _r2_pf_1a_8defaults_7i64pi8pi8pi64i64T_r2_s_1a_4PairE_r2_e_1a_1E (_a : i64 = -1, _b : ptr i8 = NULL as ptr i8, _c : ptr i8 = "x" as ptr i8, _d : ptr i64 = $_r2_pv_1a_1g, _e : i64 = 8, _pair : _r2_s_1a_4Pair = {.a = 1, .b = 2} as _r2_s_1a_4Pair, _en : _r2_e_1a_1E = 2) : i64;
 
-pub fn _r2_pf_1a_5fnptr (cb : ptr fn(i64) : i64 = abs) : i64;
+pub fn _r2_pf_1a_5fnptr_1pf1i64R1i64 (cb : ptr fn(i64) : i64 = abs) : i64;
 
-pub fn _r2_pf_1a_4main () : i64;
+pub fn _r2_pf_1a_4main_0 () : i64;
 

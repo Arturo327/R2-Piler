@@ -73,7 +73,7 @@ static uint32_t find_param (Sema *s, const uint32_t *params, uint32_t count,
 	return NO_NODE;
 }
 
-static int ref_types_match (TypeId got, TypeId want)
+int sema_ref_types_match (TypeId got, TypeId want)
 {
 	if (got == want) return 1;
 	if (type_kind(got) != TK_PTR || type_kind(want) != TK_PTR) return 0;
@@ -82,12 +82,83 @@ static int ref_types_match (TypeId got, TypeId want)
 	return gb == wb || (type_is_const(wb) && gb == type_unconst_of(wb));
 }
 
-static uint32_t check_ref_arg (Sema *s, uint32_t arg, uint32_t param)
+static int ref_arg_kind_ok (Sema *s, uint32_t arg, uint32_t param)
 {
 	uint8_t kind = s->ast->nodes[arg].type;
+	ASTNode *p = s->ast->nodes + param;
+
+	if (kind == NODE_ID && s->ast->nodes[arg].sym != NO_SYMBOL
+			&& s->table.symbols[s->ast->nodes[arg].sym].kind == SYMBOL_FN) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
+				"'%.*s' is a function; use it directly as a pointer value",
+				(int)s->ast->nodes[arg].len, s->ast->nodes[arg].str);
+		return 0;
+	}
+	if (kind != NODE_ID && kind != NODE_DEREF && kind != NODE_INDEX
+			&& kind != NODE_DOT) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
+				"argument for reference parameter '%.*s' must be a variable",
+				(int)p->len, p->str);
+		return 0;
+	}
+	return 1;
+}
+
+static void mark_ref_symbol (Sema *s, uint32_t arg)
+{
+	uint32_t sym = s->ast->nodes[arg].sym;
+	Symbol *sy;
+
+	if (sym == NO_SYMBOL) return;
+	sy = s->table.symbols + sym;
+	sy->addressed = 1;
+	sy->assigned = 1;
+	sy->null_known = 0;
+	mark_read(s, arg);
+}
+
+static uint32_t make_ref_arg_checked (Sema *s, uint32_t arg, TypeId arg_type, uint32_t param)
+{
 	TypeId want = s->ast->nodes[param].data_type;
 
+	if (!ref_arg_kind_ok(s, arg, param)) return arg;
+	if (want == TYPE_ERROR || arg_type == TYPE_ERROR) return arg;
+	if (type_kind(arg_type) == TK_ARRAY || type_kind(arg_type) == TK_SLICE) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
+				"cannot take a reference to an array or slice");
+		return arg;
+	}
+	TypeId ptr = type_ptr_to(arg_type);
+	if (ptr == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
+				"too many types");
+		return arg;
+	}
+	uint32_t addr = sema_wrap_addr(s, arg);
+	s->ast->nodes[addr].data_type = ptr;
+	if (s->ast->nodes[arg].type == NODE_ID) mark_ref_symbol(s, arg);
+	agg_untrack_root(s, arg);
+	if (!sema_ref_types_match(ptr, want)) {
+		ASTNode *p = s->ast->nodes + param;
+
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
+				"argument type %s does not match reference parameter '%.*s' (&%s)",
+				type_display_name(types[ptr].base), (int)p->len, p->str,
+				type_display_name(types[want].base));
+	}
+	return addr;
+}
+
+static uint32_t check_ref_arg (Sema *s, uint32_t arg, uint32_t param)
+{
+	TypeId want = s->ast->nodes[param].data_type;
+	TypeId pre;
+
 	if (want == TYPE_ERROR) return arg;
+	if (sema_pre_arg_type(s, arg, &pre))
+		return make_ref_arg_checked(s, arg, pre, param);
+	uint8_t kind = s->ast->nodes[arg].type;
+
 	if (kind != NODE_ID && kind != NODE_DEREF
 			&& kind != NODE_INDEX && kind != NODE_DOT) {
 		ASTNode *p = s->ast->nodes + param;
@@ -104,7 +175,7 @@ static uint32_t check_ref_arg (Sema *s, uint32_t arg, uint32_t param)
 	s->ref_arg = saved;
 
 	if (got == TYPE_ERROR) return node;
-	if (!ref_types_match(got, want)) {
+	if (!sema_ref_types_match(got, want)) {
 		ASTNode *p = s->ast->nodes + param;
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + arg),
 				"argument type %s does not match reference parameter '%.*s' (&%s)",
@@ -116,7 +187,10 @@ static uint32_t check_ref_arg (Sema *s, uint32_t arg, uint32_t param)
 
 static uint32_t check_arg_type (Sema *s, uint32_t arg, TypeId param_type)
 {
-	TypeId arg_type = check_expr(s, arg);
+	TypeId arg_type;
+
+	if (!sema_pre_arg_type(s, arg, &arg_type))
+		arg_type = check_expr_expect(s, arg, param_type);
 	uint32_t out = arg;
 
 	if (param_type != TYPE_VOID && arg_type != TYPE_ERROR
@@ -140,7 +214,10 @@ static uint32_t check_arg_value (Sema *s, uint32_t arg, uint32_t param)
 
 static uint32_t check_vararg_value (Sema *s, uint32_t arg, TypeId elem)
 {
-	TypeId arg_type = check_expr(s, arg);
+	TypeId arg_type;
+
+	if (!sema_pre_arg_type(s, arg, &arg_type))
+		arg_type = check_expr_expect(s, arg, elem);
 	uint32_t out = arg;
 
 	if (arg_type != TYPE_ERROR && elem != TYPE_ERROR && arg_type != elem
@@ -393,8 +470,9 @@ static int check_spread_arg(Sema *s, uint32_t arg, uint32_t next, uint32_t pos, 
 		n->data_type = TYPE_ERROR;
 		return 1;
 	}
-	TypeId got = check_expr(s, child);
+	TypeId got;
 
+	if (!sema_pre_arg_type(s, child, &got)) got = check_expr_expect(s, child, slice);
 	n->data_type = got == TYPE_ERROR ? TYPE_ERROR : slice;
 	if (pos < fixed) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
@@ -624,7 +702,7 @@ static uint32_t class_qualified_sym (Sema *s, ASTNode *n)
 	uint16_t mlen = (uint16_t)(n->len - sep - 2);
 
 	if (type_kind(cls) != TK_CLASS || !mlen) return NO_SYMBOL;
-	uint32_t method = class_method_node(s, cls, n->str + sep + 2, mlen);
+	uint32_t method = class_method_node_at(s, cls, n->str + sep + 2, mlen, NO_NODE);
 
 	return method == NO_NODE ? NO_SYMBOL : s->ast->nodes[method].sym;
 }
@@ -636,7 +714,7 @@ static uint32_t lookup_fn_name (Sema *s, ASTNode *n)
 
 	if (sym == NO_SYMBOL) sym = class_qualified_sym(s, n);
 	if (!local && s->curr_class != TYPE_ERROR) {
-		uint32_t method = class_method_node(s, s->curr_class, n->str, n->len);
+		uint32_t method = class_method_node_at(s, s->curr_class, n->str, n->len, NO_NODE);
 
 		if (method != NO_NODE) sym = s->ast->nodes[method].sym;
 	}
@@ -671,6 +749,8 @@ TypeId check_fn_call (Sema *s, uint32_t idx)
 		return check_indirect_call(s, idx);
 	}
 	if (reject_bad_callee(s, idx, sym_idx)) return TYPE_ERROR;
+	if (sema_resolve_call(s, idx, sym_idx))
+		return s->ast->nodes[idx].data_type;
 	check_method_visibility(s, sym_idx, idx);
 	n->sym = sym_idx;
 	Symbol *fn = &s->table.symbols[sym_idx];

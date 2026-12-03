@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "mangle/mangle.h"
+#include "mangle/signature.h"
 #include "parser/operators.h"
 
 static void h_collect_type (CHeader *h, TypeId type);
@@ -438,24 +439,26 @@ static const char *h_method_link (CHeader *h, ASTNode *fn, TypeId id)
 {
 	Symbol *sym = h->ir->symtab->symbols + fn->sym;
 	Type *cls = types + id;
+	uint32_t idx = (uint32_t)(fn - h->ir->ast->nodes);
 
-	if (sym->link) return sym->link;
-	if (fn->op != OP_NONE)
+	if (fn->op != OP_NONE) {
+		if (sym->link) return sym->link;
 		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
 				cls->len, op_canon(fn->op));
-	if (fn->flags & NODE_FLAG_INIT)
+	}
+	if (fn->flags & NODE_FLAG_INIT) {
+		if (sym->link) return sym->link;
 		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
 				cls->len, "init");
-	if (fn->flags & NODE_FLAG_DESTROY)
+	}
+	if (fn->flags & NODE_FLAG_DESTROY) {
+		if (sym->link) return sym->link;
 		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
 				cls->len, "destroy");
+	}
+	MangleMethod m = { sym->link, idx, id, 1 };
 
-	MangleName name = {
-		.kind = "m", .mod = h->ir->mod, .a = cls->name, .alen = cls->len,
-		.b = fn->str, .blen = fn->len
-	};
-
-	return mangle_symbol(h->ir->arena, &name);
+	return method_symbol_name(h->ir->arena, h->ir->ast, h->ir->mod, &m);
 }
 
 static uint32_t h_self_param (CHeader *h, ASTNode *fn)

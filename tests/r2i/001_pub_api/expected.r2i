@@ -29,7 +29,7 @@ pub var _r2_pv_3api_7counter : i64;
 
 pub arr _r2_pv_3api_5table : i64[2];
 
-pub fn _r2_pf_3api_3add (a : i32, b : i32 = 3) : i32;
+pub fn _r2_pf_3api_3add_2i32i32 (a : i32, b : i32 = 3) : i32;
 
-pub fn _r2_pf_3api_4main () : i64;
+pub fn _r2_pf_3api_4main_0 () : i64;
 

@@ -4,7 +4,7 @@
 
 static uint32_t check_array_scalar (Sema *s, TypeId elem, uint32_t item)
 {
-	TypeId type = check_expr(s, item);
+	TypeId type = check_expr_expect(s, item, elem);
 
 	if (type == TYPE_ERROR || type == elem) return item;
 	int ok;
@@ -552,7 +552,7 @@ void check_global_var_init (Sema *s, uint32_t idx)
 				|| s->ast->nodes[n->child].type == NODE_ARRAY_INIT)) {
 		check_struct_init(s, n->child, n->data_type);
 	} else {
-		TypeId init_type = check_expr(s, n->child);
+		TypeId init_type = check_expr_expect(s, n->child, n->data_type);
 		n = s->ast->nodes + idx;
 
 		if (n->data_type != TYPE_ERROR && type_ptr_repr(n->data_type) != TYPE_ERROR && init_type != TYPE_ERROR

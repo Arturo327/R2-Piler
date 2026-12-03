@@ -17,5 +17,5 @@ pub extern fn puts (s : ptr i8) : i32;
 
 pub extern var errno : i32;
 
-pub fn _r2_pf_1a_4main () : i64;
+pub fn _r2_pf_1a_4main_0 () : i64;
 

@@ -71,12 +71,12 @@ struct C {
 #endif
 
 R2_API void _r2_o_5chain_1C_init (C * self, int64_t x);
-R2_API C * _r2_m_5chain_1C_3set (C * self, int64_t v);
-R2_API int64_t _r2_m_5chain_1C_3get (C * self);
+R2_API C * _r2_m_5chain_1C_3set_2pCCi64 (C * self, int64_t v);
+R2_API int64_t _r2_m_5chain_1C_3get_1pCC (C * self);
 #ifdef __cplusplus
 inline C::C (int64_t x) { _r2_o_5chain_1C_init (const_cast<C *>(this), x); }
-inline C * C::set (int64_t v) const { return _r2_m_5chain_1C_3set (const_cast<C *>(this), v); }
-inline int64_t C::get (void) const { return _r2_m_5chain_1C_3get (const_cast<C *>(this)); }
+inline C * C::set (int64_t v) const { return _r2_m_5chain_1C_3set_2pCCi64 (const_cast<C *>(this), v); }
+inline int64_t C::get (void) const { return _r2_m_5chain_1C_3get_1pCC (const_cast<C *>(this)); }
 #endif
 #if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)
 #if defined(__cplusplus)

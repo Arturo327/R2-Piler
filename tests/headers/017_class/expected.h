@@ -79,9 +79,9 @@ struct Vec {
 #endif
 
 R2_API void _r2_o_3vec_3Vec_init (Vec * self, int64_t x, int64_t y);
-R2_API Vec _r2_m_3vec_3Vec_4suma (Vec * self, Vec o);
-R2_API int64_t _r2_m_3vec_3Vec_3dot (Vec * self, Vec o);
-R2_API Vec _r2_m_3vec_3Vec_6origen (void);
+R2_API Vec _r2_m_3vec_3Vec_4suma_2pCVecCVec (Vec * self, Vec o);
+R2_API int64_t _r2_m_3vec_3Vec_3dot_2pCVecCVec (Vec * self, Vec o);
+R2_API Vec _r2_m_3vec_3Vec_6origen_0 (void);
 R2_API Vec _r2_o_3vec_3Vec_add (Vec * self, Vec o);
 R2_API Vec _r2_o_3vec_3Vec_neg (Vec * self);
 R2_API int64_t _r2_o_3vec_3Vec_eq (Vec * self, Vec o);
@@ -89,9 +89,9 @@ R2_API int64_t * _r2_o_3vec_3Vec_index (Vec * self, int64_t i);
 R2_API void _r2_o_3vec_3Vec_destroy (Vec * self);
 #ifdef __cplusplus
 inline Vec::Vec (int64_t x, int64_t y) { _r2_o_3vec_3Vec_init (const_cast<Vec *>(this), x, y); }
-inline Vec Vec::suma (Vec o) const { return _r2_m_3vec_3Vec_4suma (const_cast<Vec *>(this), o); }
-inline int64_t Vec::dot (Vec o) const { return _r2_m_3vec_3Vec_3dot (const_cast<Vec *>(this), o); }
-inline Vec Vec::origen (void) { return _r2_m_3vec_3Vec_6origen (); }
+inline Vec Vec::suma (Vec o) const { return _r2_m_3vec_3Vec_4suma_2pCVecCVec (const_cast<Vec *>(this), o); }
+inline int64_t Vec::dot (Vec o) const { return _r2_m_3vec_3Vec_3dot_2pCVecCVec (const_cast<Vec *>(this), o); }
+inline Vec Vec::origen (void) { return _r2_m_3vec_3Vec_6origen_0 (); }
 inline Vec Vec::operator+ (Vec o) const { return _r2_o_3vec_3Vec_add (const_cast<Vec *>(this), o); }
 inline Vec Vec::operator- (void) const { return _r2_o_3vec_3Vec_neg (const_cast<Vec *>(this)); }
 inline bool Vec::operator== (Vec o) const { return _r2_o_3vec_3Vec_eq (const_cast<Vec *>(this), o); }

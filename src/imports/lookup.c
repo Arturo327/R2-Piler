@@ -71,6 +71,28 @@ ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len)
 	return idx < 0 ? NULL : s->bindings[idx].item;
 }
 
+int imports_qualified_module (Sema *s, const char *name, uint16_t len, uint32_t *mod, uint16_t *sep)
+{
+	uint16_t at = 0;
+
+	for (uint16_t i = 0; i + 1 < len; i++)
+		if (name[i] == ':' && name[i + 1] == ':') at = i;
+	if (!at || at + 2 >= len) return 0;
+	if (!alias_match(s, name, at, mod)) return 0;
+	*sep = at;
+	return 1;
+}
+
+int imports_bound_item (Sema *s, const char *name, uint16_t len, uint32_t *mod, ImportedDecl **item)
+{
+	int idx = binding_find(s, name, len);
+
+	if (idx < 0) return 0;
+	*mod = s->bindings[idx].module;
+	*item = s->bindings[idx].item;
+	return 1;
+}
+
 uint32_t sema_lookup (Sema *s, const char *name, uint16_t len)
 {
 	uint32_t sym = symtab_find(&s->table, (char *)name, len);

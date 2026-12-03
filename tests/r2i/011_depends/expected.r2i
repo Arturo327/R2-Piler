@@ -7,5 +7,5 @@
 // depends: m, z
 // total_imports: b
 
-pub fn _r2_pf_4depa_4main () : i64;
+pub fn _r2_pf_4depa_4main_0 () : i64;
 

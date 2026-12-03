@@ -23,12 +23,13 @@ uint32_t class_fn_has_self (Sema *s, uint32_t fn_idx)
 	return first != NO_NODE && (s->ast->nodes[first].flags & NODE_FLAG_SELF);
 }
 
-uint32_t class_method_node (Sema *s, TypeId cls, const char *name, uint16_t len)
+uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t len, uint32_t after)
 {
 	uint32_t decl = class_decl_node(s, cls);
 
 	if (decl == NO_NODE) return NO_NODE;
-	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
+	uint32_t m = after == NO_NODE ? s->ast->nodes[decl].child : s->ast->nodes[after].next_bro;
+	for (; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
 		ASTNode *fn = s->ast->nodes + m;
 
 		if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_METHOD)) continue;
@@ -985,7 +986,7 @@ static int find_method_call (Sema *s, uint32_t idx, MethodCall *mc)
 	mc->cls = receiver_class(base_type);
 	if (mc->cls == TYPE_ERROR) return 0;
 
-	mc->method = class_method_node(s, mc->cls, mc->name, mc->len);
+	mc->method = class_method_node_at(s, mc->cls, mc->name, mc->len, NO_NODE);
 	if (mc->method != NO_NODE) return 1;
 	if (find_field(mc->cls, mc->name, mc->len)) return 0;
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + mc->dot),
@@ -1015,6 +1016,7 @@ static TypeId dispatch_method (Sema *s, uint32_t idx, MethodCall *mc)
 			return TYPE_ERROR;
 		}
 		receiver = make_receiver(s, mc->base, ptr);
+		sema_pre_arg_add(s, receiver, ptr);
 	} else if (expr_has_effect(s, mc->base)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + mc->base),
 				"the receiver of an associated function cannot have side effects");
@@ -1091,10 +1093,21 @@ TypeId check_ctor_call (Sema *s, uint32_t idx, TypeId cls)
 TypeId check_method_call (Sema *s, uint32_t idx, int *handled)
 {
 	MethodCall mc;
+	uint32_t chosen = NO_NODE;
 	int found = find_method_call(s, idx, &mc);
 
 	*handled = found != 0;
 	if (found < 0) s->ast->nodes[idx].data_type = TYPE_ERROR;
 	if (found <= 0) return TYPE_ERROR;
+	MethodRef ref = { mc.cls, mc.name, mc.len, 1 };
+	int resolved = sema_resolve_method(s, idx, &ref, &chosen);
+	if (resolved == 2) return s->ast->nodes[idx].data_type;
+	if (resolved == 1) {
+		mc.method = chosen;
+		TypeId type = dispatch_method(s, idx, &mc);
+
+		sema_pre_args_clear(s);
+		return type;
+	}
 	return dispatch_method(s, idx, &mc);
 }
