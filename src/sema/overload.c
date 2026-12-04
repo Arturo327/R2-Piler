@@ -65,6 +65,7 @@ typedef struct CandPick {
 	uint32_t defaults;
 	int pref;
 	int variadic;
+	const ArgMap *map;
 } CandPick;
 
 typedef struct MapCtx {
@@ -521,7 +522,7 @@ static int pick_candidate (Sema *s, const CandList *cands, const CallShape *sh,
 
 		if (!map_candidate(s, &p, sh, map, &res)) continue;
 		CandPick cur = { cands->items[i].sym, cands->items[i].decl,
-				res.cost, res.defaults, 0, res.variadic };
+				res.cost, res.defaults, 0, res.variadic, map };
 
 		if (!found || tuple_better(&cur, best)) {
 			*best = cur;
@@ -640,20 +641,13 @@ static void resolve_deferred (Sema *s, const MapView *view, PreArg *table, uint3
 	}
 }
 
-static void install_pre_args (Sema *s, const CallShape *sh, const CandPick *pick, int implicit_self)
+static void install_pre_args (Sema *s, const CallShape *sh, const CandPick *pick)
 {
 	FnParams p;
 
 	load_fn_params(s, pick->decl, &p);
-	p.implicit_self = implicit_self;
-	ArgMap *map = arena_alloc(s->arena, sizeof(ArgMap) * (sh->count + 2u));
-
-	memset(map, 0, sizeof(ArgMap) * (sh->count + 2u));
-	MapResult res;
-
-	(void)map_candidate(s, &p, sh, map, &res);
 	uint32_t cap;
-	MapView view = { sh, &p, map };
+	MapView view = { sh, &p, pick->map };
 
 	s->pre_args = build_pre_table(s, sh, &s->pre_count, &cap);
 	s->pre_cap = cap;
@@ -683,7 +677,7 @@ static void accept_pick (Sema *s, uint32_t idx, const CandPick *pick, const Call
 	n->sym = pick->sym;
 	if (pick->sym != s->curr_fn) s->table.symbols[pick->sym].read = 1;
 	check_method_visibility(s, pick->sym, idx);
-	install_pre_args(s, sh, pick, 0);
+	install_pre_args(s, sh, pick);
 	check_call_args(s, idx, pick->decl);
 	sema_pre_args_clear(s);
 	s->ast->nodes[idx].data_type = type_unconst_of(s->table.symbols[pick->sym].type);
@@ -709,7 +703,7 @@ static int pick_method_candidate (Sema *s, const CandList *cands,
 
 		if (!map_candidate(s, &p, sh, map, &res)) continue;
 		CandPick cur = { cands->items[i].sym, cands->items[i].decl,
-				res.cost, res.defaults, pref, res.variadic };
+				res.cost, res.defaults, pref, res.variadic, map };
 
 		if (!found || tuple_better(&cur, best)) {
 			*best = cur;
@@ -751,8 +745,7 @@ int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *
 		return 2;
 	}
 	*chosen = pick.decl;
-	install_pre_args(s, &sh, &pick,
-			ref->dot_form && class_fn_has_self(s, pick.decl));
+	install_pre_args(s, &sh, &pick);
 	n->sym = pick.sym;
 	return 1;
 }

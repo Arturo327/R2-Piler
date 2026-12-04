@@ -100,6 +100,8 @@ typedef struct Sema {
 	ImportLink *links;
 	uint32_t link_count;
 	uint32_t link_cap;
+	uint32_t *link_map;
+	uint32_t link_map_size;
 
 	uint8_t *flag_stack;
 	uint32_t flag_cap;

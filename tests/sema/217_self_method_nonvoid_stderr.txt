@@ -1,0 +1,10 @@
+tests/sema/217_self_method_nonvoid_src.r2:3:6: ERROR: function may reach the end without returning
+      3 |   fn m(self) : i64 { }
+        |      ^
+tests/sema/217_self_method_nonvoid_src.r2:3:8: WARNING: unused parameter 'self'
+      3 |   fn m(self) : i64 { }
+        |        ^~~~
+tests/sema/217_self_method_nonvoid_src.r2:1:7: WARNING: unused class 'C'
+      1 | class C {
+        |       ^
+1 error, 2 warnings

@@ -251,7 +251,11 @@ int method_returns_self (Sema *s)
 	Symbol *fn = s->table.symbols + s->curr_fn;
 	if (fn->kind != SYMBOL_FN || fn->decl == NO_NODE) return 0;
 	if (fn->owner != s->curr_class) return 0;
-	return self_return_decl(s, fn->decl, s->curr_class);
+	if (!self_return_decl(s, fn->decl, s->curr_class)) return 0;
+	uint32_t ret = s->ast->nodes[s->ast->nodes[fn->decl].child].next_bro;
+
+	return s->ast->nodes[ret].data_type == type_ptr_to(s->curr_class)
+			&& s->ast->nodes[ret].child == NO_NODE;
 }
 
 uint32_t make_self_id (Sema *s, uint32_t use)
@@ -721,6 +725,12 @@ static TypeId reverse_op_call (Sema *s, uint32_t idx, uint32_t method)
 	}
 	uint32_t left = s->ast->nodes[idx].child;
 	uint32_t right = s->ast->nodes[left].next_bro;
+
+	if (receiver_is_const(s->ast->nodes[right].data_type)) {
+		reject_const_receiver(s, right, s->ast->nodes[right].data_type, "operator");
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	uint32_t arg = left;
 	if (operand != NO_NODE)
 		arg = adapt_checked_arg(s, arg, s->ast->nodes[left].data_type, operand);

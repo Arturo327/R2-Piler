@@ -62,19 +62,42 @@ static IRInstr inl_instr (uint8_t op, uint32_t dst, uint32_t src, TypeId type)
 	return i;
 }
 
+static void push_callees (Inliner *n, uint32_t fn, uint32_t *stack, uint32_t *top)
+{
+	IRFn *f = n->fns + fn;
+
+	for (uint32_t j = 0; j < f->count; j++) {
+		IRInstr *in = n->src + f->start + j;
+
+		if (in->op == IR_CALL && in->target < n->ir->fn_count)
+			stack[(*top)++] = in->target;
+	}
+}
+
+static int reaches_self (Inliner *n, uint32_t from, uint32_t *work, uint8_t *seen)
+{
+	uint32_t top = 0;
+
+	memset(seen, 0, n->ir->fn_count);
+	push_callees(n, from, work, &top);
+	while (top) {
+		uint32_t j = work[--top];
+
+		if (j == from) return 1;
+		if (seen[j]) continue;
+		seen[j] = 1;
+		push_callees(n, j, work, &top);
+	}
+	return 0;
+}
+
 static void mark_recursive (Inliner *n)
 {
-	for (uint32_t i = 0; i < n->ir->fn_count; i++) {
-		IRFn *fn = n->fns + i;
-		uint8_t rec = 0;
+	uint32_t *work = arena_alloc(n->arena, sizeof(uint32_t) * (n->ir->instr_count + 1));
+	uint8_t *seen = arena_alloc(n->arena, n->ir->fn_count ? n->ir->fn_count : 1);
 
-		for (uint32_t j = 0; j < fn->count; j++) {
-			IRInstr *in = n->src + fn->start + j;
-
-			if (in->op == IR_CALL && in->target == i) rec = 1;
-		}
-		n->recursive[i] = rec;
-	}
+	for (uint32_t i = 0; i < n->ir->fn_count; i++)
+		n->recursive[i] = (uint8_t)reaches_self(n, i, work, seen);
 }
 
 static uint32_t live_count (const uint64_t *bits, uint32_t words)
@@ -251,15 +274,17 @@ static uint32_t inl_body (Inliner *n, const Site *s, IRInstr *c, int last)
 static void inl_site (Inliner *n, IRInstr *call, const uint32_t *args, const CallSite *cs)
 {
 	IRFn *callee = n->fns + call->target;
-	Site s = { .base = n->regs, .dst = call->dst, .args = args, .hi = cs->hi,
+	Site s = {
+		.base = n->regs, .dst = call->dst, .args = args, .hi = cs->hi,
 		.fn = call->target, .live = cs->live, .depth = cs->depth,
-		.src_end = n->src + callee->start + callee->count };
+		.src_end = n->src + callee->start + callee->count
+	};
 	IRInstr end = inl_instr(IR_LABEL, NO_REG, NO_REG, TYPE_VOID);
-	uint32_t hi = cs->hi;
+	uint32_t hi_label = cs->hi;
 	uint32_t span = 0;
 
-	label_span(n, callee, &s.llo, &hi);
-	if (s.llo <= hi) span = hi - s.llo + 1;
+	label_span(n, callee, &s.llo, &hi_label);
+	if (s.llo <= hi_label) span = hi_label - s.llo + 1;
 	s.lbase = n->ir->label_count;
 	s.end = s.lbase + span;
 

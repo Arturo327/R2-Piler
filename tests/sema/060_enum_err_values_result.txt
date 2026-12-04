@@ -1,6 +1,5 @@
 enum Dup [1:6] depth=0 type=Dup base=u32
   variant A = 1
-  variant A = 2
 enum Small [6:6] depth=0 type=Small base=i8
   variant A = 0
 enum Tiny [10:6] depth=0 type=Tiny base=u8

@@ -40,10 +40,14 @@ static int eval_alu (IRInstr *in, uint64_t *r)
 	case IR_AND_A: r[in->dst] = r[in->src1] & r[in->src2]; return 1;
 	case IR_OR_A: r[in->dst] = r[in->src1] | r[in->src2]; return 1;
 	case IR_XOR: r[in->dst] = r[in->src1] ^ r[in->src2]; return 1;
-	case IR_LS: r[in->dst] = r[in->src1] << (r[in->src2] & 63); return 1;
+	case IR_LS:
+		if (r[in->src2] >= 64) return 0;
+		r[in->dst] = r[in->src1] << r[in->src2];
+		return 1;
 	case IR_RS: {
-		uint64_t s = r[in->src2] & 63;
+		uint64_t s = r[in->src2];
 
+		if (s >= 64) return 0;
 		r[in->dst] = types[in->data_type].sign
 				? (uint64_t)((int64_t)r[in->src1] >> s) : r[in->src1] >> s;
 		return 1;
@@ -53,7 +57,7 @@ static int eval_alu (IRInstr *in, uint64_t *r)
 		int64_t sa = (int64_t)r[in->src1];
 		int64_t sb = (int64_t)r[in->src2];
 
-		if (!r[in->src2]) return 0;
+		if (!r[in->src2] || (sign && sb == -1)) return 0;
 		if (sign) r[in->dst] = (uint64_t)(in->op == IR_DIV ? sa / sb : sa % sb);
 		else r[in->dst] = in->op == IR_DIV
 				? r[in->src1] / r[in->src2] : r[in->src1] % r[in->src2];

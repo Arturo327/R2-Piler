@@ -174,7 +174,8 @@ static uint32_t gen_call_ind (IR *ir, ASTNode *n, uint32_t dest)
 {
 	const Type *sig = types + types[n->sym].base;
 	uint32_t argc = count_bros(ir, n->child);
-	uint32_t regs[call_param_slots(ir, n) + argc + 2];
+	uint32_t cap = call_param_slots(ir, n) + argc + 2;
+	uint32_t *regs = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
 	uint32_t sret = (uint32_t)call_uses_sret(ir, n);
 	uint32_t arg = n->child;
 	uint32_t k = 0;
@@ -217,7 +218,8 @@ uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 	TypeId rtype = ir->ast->nodes[ret].data_type;
 	int sret = fn_uses_sret(ir, ret);
 	uint32_t argc = count_bros(ir, n->child);
-	uint32_t regs[ir->fns[fn->ir_id].param_count + argc + 1];
+	uint32_t cap = ir->fns[fn->ir_id].param_count + argc + 1;
+	uint32_t *regs = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
 	uint32_t params = ir->ast->nodes[fn->decl].child;
 	uint32_t param = ir->ast->nodes[params].child;
 	uint32_t arg = n->child;
@@ -255,7 +257,8 @@ uint32_t gen_ctor_call (IR *ir, ASTNode *n, uint32_t dst)
 	uint32_t param = ir->ast->nodes[params].child;
 	uint32_t arg = n->child;
 	uint32_t argc = count_bros(ir, arg);
-	uint32_t regs[ir->fns[fn->ir_id].param_count + argc + 2];
+	uint32_t cap = ir->fns[fn->ir_id].param_count + argc + 2;
+	uint32_t *regs = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
 	uint32_t k = 0;
 
 	if (param != NO_NODE && (ir->ast->nodes[param].flags & NODE_FLAG_SELF))

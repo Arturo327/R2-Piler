@@ -146,7 +146,7 @@ static void bind_enum (Sema *s, uint32_t idx)
 		uint64_t value = 0;
 		int ok = 1;
 
-		variant_duplicate(s, vars, count, v);
+		if (variant_duplicate(s, vars, count, v)) continue;
 		if (v->child != NO_NODE)
 			ok = enum_const_value(s, v->child, sym->type, &value);
 		else if (count != 0)

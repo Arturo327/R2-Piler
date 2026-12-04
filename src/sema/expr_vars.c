@@ -21,10 +21,11 @@ TypeId check_literal (Sema *s, uint32_t idx)
 
 static TypeId check_init_ref (Sema *s, uint32_t idx, uint32_t sym_idx)
 {
-	ASTNode *n = &s->ast->nodes[idx];
 	Symbol *sym = &s->table.symbols[sym_idx];
 
 	if (sym->decl == s->init_node) {
+		ASTNode *n = s->ast->nodes + idx;
+
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"'%.*s' cannot be used in its own initializer", (int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
@@ -33,10 +34,15 @@ static TypeId check_init_ref (Sema *s, uint32_t idx, uint32_t sym_idx)
 
 	if (sym->depth != 0) return sym->type;
 
-	if (sym->state == INIT_PENDING)
-		check_global_var_init(s, sym->decl);
+	if (sym->state == INIT_PENDING) {
+		uint32_t decl = sym->decl;
+
+		check_global_var_init(s, decl);
+		sym = s->table.symbols + sym_idx;
+	}
 
 	if (sym->state != INIT_CHECKING) return sym->type;
+	ASTNode *n = s->ast->nodes + idx;
 
 	error_report(s->err, ERR_ERROR, node_loc(n),
 			"'%.*s' cannot be used in a circular initialization", (int)n->len, n->str);

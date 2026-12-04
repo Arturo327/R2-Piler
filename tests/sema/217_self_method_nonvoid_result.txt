@@ -1,0 +1,5 @@
+class C [1:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+fn C::m [3:6] depth=0 type=i64
+fn main [6:8] depth=0 type=i64
+param self [3:8] depth=1 type=ptr C

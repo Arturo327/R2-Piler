@@ -1,0 +1,11 @@
+class C [1:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+fn C::init [3:3] depth=0 type=void
+fn C::op$add [4:6] depth=0 type=C
+fn main [7:8] depth=0 type=i64
+param self [3:9] depth=1 type=ptr C
+param v [3:15] depth=1 type=i64
+param self [4:9] depth=1 type=ptr C
+param k [4:15] depth=1 type=i64
+var c [8:7] depth=1 type=const C
+var r [9:7] depth=1 type=C

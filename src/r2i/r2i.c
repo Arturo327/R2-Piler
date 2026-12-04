@@ -256,8 +256,7 @@ int r2i_write (R2i *r)
 	memcpy(tmp + len, ".tmp", 5);
 	FILE *f = fopen(tmp, "wb");
 	if (!f) {
-		fprintf(stderr, "Error: could not open '%s' for writing: %s\n",
-				r->path, strerror(errno));
+		fprintf(stderr, "Error: could not open '%s' for writing: %s\n", tmp, strerror(errno));
 		free(tmp);
 		return 1;
 	}

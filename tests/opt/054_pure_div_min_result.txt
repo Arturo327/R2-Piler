@@ -1,0 +1,28 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn divmin(2 params, 5 regs) : i64
+    r0 = param.i64 #0
+    r1 = param.i64 #1
+    r4 = div.i64 r0, r1
+    ret.i64 r4
+    ret
+
+fn modmin(2 params, 5 regs) : i64
+    r0 = param.i64 #0
+    r1 = param.i64 #1
+    r4 = mod.i64 r0, r1
+    ret.i64 r4
+    ret
+
+fn main(0 params, 17 regs) : i64
+    r0 = const.i64 -9223372036854775808
+    r1 = const.i64 -1
+    r2 = div.i64 r0, r1
+    r3 = const.i64 -9223372036854775808
+    r4 = const.i64 -1
+    r5 = mod.i64 r3, r4
+    r6 = add.i64 r2, r5
+    ret.i64 r6
+    ret
+

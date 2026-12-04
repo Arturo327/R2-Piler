@@ -1,0 +1,4 @@
+tests/sema/216_const_rev_op_src.r2:9:19: ERROR: cannot call a mutating operator on a const class value
+      9 |   var r : C = 3 + c;
+        |                   ^
+1 error, 0 warnings

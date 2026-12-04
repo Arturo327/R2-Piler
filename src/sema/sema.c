@@ -61,6 +61,8 @@ static void init_import_state (Sema *s)
 	s->links = NULL;
 	s->link_count = 0;
 	s->link_cap = 0;
+	s->link_map = NULL;
+	s->link_map_size = 0;
 	s->flag_stack = NULL;
 	s->flag_cap = 0;
 	s->flag_top = 0;
@@ -97,6 +99,8 @@ void sema_init (Sema *s, Arena *arena, AST *ast, ErrorReporter *err)
 
 void sema_add_import_link (Sema *s, uint32_t node, const char *sym)
 {
+	s->link_map = NULL;
+	s->link_map_size = 0;
 	if (s->link_count == s->link_cap) {
 		uint32_t cap = s->link_cap ? s->link_cap * 2 : 16;
 
@@ -109,10 +113,24 @@ void sema_add_import_link (Sema *s, uint32_t node, const char *sym)
 	s->link_count++;
 }
 
+static void build_import_index (Sema *s)
+{
+	uint32_t size = 0;
+
+	for (uint32_t i = 0; i < s->link_count; i++)
+		if (s->links[i].node + 1 > size) size = s->links[i].node + 1;
+	s->link_map_size = size;
+	s->link_map = arena_alloc(s->arena, sizeof(uint32_t) * (size ? size : 1));
+	memset(s->link_map, 0, sizeof(uint32_t) * size);
+	for (uint32_t i = 0; i < s->link_count; i++)
+		s->link_map[s->links[i].node] = i + 1;
+}
+
 const char *sema_import_link (Sema *s, uint32_t node)
 {
-	for (uint32_t i = 0; i < s->link_count; i++)
-		if (s->links[i].node == node) return s->links[i].sym;
+	if (!s->link_map) build_import_index(s);
+	if (node < s->link_map_size && s->link_map[node])
+		return s->links[s->link_map[node] - 1].sym;
 	return NULL;
 }
 

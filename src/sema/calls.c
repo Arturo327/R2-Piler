@@ -525,6 +525,10 @@ static void typed_vararg_arg (TypedVarargs *v, uint32_t arg, uint32_t next, Type
 static int collect_typed_variadic_args(Sema *s, uint32_t call_idx,
 		const uint32_t *params, uint32_t *arg_at, uint32_t count, uint32_t *extra)
 {
+	if (!count) {
+		*extra = NO_NODE;
+		return 1;
+	}
 	uint32_t fixed = count - 1;
 	TypeId slice = s->ast->nodes[params[fixed]].data_type;
 	TypedVarargs v = { s, params, fixed, types[slice].base, arg_at,
@@ -545,9 +549,9 @@ void check_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx)
 	uint32_t params_node = s->ast->nodes[fn_idx].child;
 	uint32_t flags = s->ast->nodes[params_node].flags;
 	uint32_t count = count_params(s, params_node);
-	uint32_t fixed = (flags & NODE_FLAG_VARARG_TYPED) ? count - 1 : count;
-	uint32_t params[count + 1];
-	uint32_t arg_at[count + 1];
+	uint32_t fixed = ((flags & NODE_FLAG_VARARG_TYPED) && count) ? count - 1 : count;
+	uint32_t *params = arena_alloc(s->arena, sizeof(uint32_t) * (count + 1));
+	uint32_t *arg_at = arena_alloc(s->arena, sizeof(uint32_t) * (count + 1));
 	uint32_t extra = NO_NODE;
 	int variadic = (flags & NODE_FLAG_VARARG) != 0;
 	int typed = (flags & NODE_FLAG_VARARG_TYPED) != 0;

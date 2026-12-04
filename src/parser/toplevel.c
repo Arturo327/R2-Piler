@@ -118,8 +118,11 @@ uint32_t parse_from (Parser *p, int root)
 	advance(p);
 	uint32_t node = new_node(p, NODE_FROM_DEC, kw.line, kw.col);
 
-	p->ast.nodes[node].str = parse_module_name(p,
-			"expected a module name string after 'from'", &p->ast.nodes[node].len);
+	uint16_t name_len = 0;
+	char *name = parse_module_name(p, "expected a module name string after 'from'", &name_len);
+
+	p->ast.nodes[node].str = name;
+	p->ast.nodes[node].len = name_len;
 	consume(p, TOK_IMPORT, "expected 'import' after the module name");
 	uint32_t last = NO_NODE;
 
