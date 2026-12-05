@@ -1,0 +1,61 @@
+global g : f64
+
+fn __r2_init(0 params, 1 regs) : void
+    r0 = const.f64 4609434218613702656
+    str_global.f64 r0 @g
+    ret
+
+fn f(2 params, 36 regs) : f64
+    r0 = param.f32 #0
+    r1 = param.f64 #1
+    r2 = move.f32 r0
+    r3 = cvt.f64 r2
+    r4 = move.f64 r1
+    r5 = add.f64 r3, r4
+    r6 = move.f64 r5
+    r7 = const.f64 4611686018427387904
+    r8 = mul.f64 r6, r7
+    r9 = move.f64 r8
+    r10 = move.f64 r1
+    r11 = div.f64 r9, r10
+    r12 = move.f64 r11
+    r13 = neg.f64 r12
+    r14 = ld_global.f64 @g
+    r15 = move.f64 r8
+    r16 = cvt.i64 r15
+    r17 = move.f64 r13
+    r18 = cvt.f32 r17
+    r19 = move.f64 r5
+    r20 = const.f64 4607182418800017408
+    r21 = gt.f64 r19, r20
+    jz r21 -> L0
+    r22 = move.f32 r18
+    r23 = const.f32 0
+    r24 = ne.f32 r22, r23
+    jz r24 -> L0
+    r25 = move.i64 r16
+    r26 = const.i64 1
+    r27 = add.i64 r25, r26
+    r16 = move.i64 r27
+  L0:
+    r28 = move.f64 r5
+    r29 = move.f64 r13
+    r30 = sub.f64 r28, r29
+    r31 = move.f64 r14
+    r32 = add.f64 r30, r31
+    r33 = move.i64 r16
+    r34 = cvt.f64 r33
+    r35 = add.f64 r32, r34
+    ret.f64 r35
+    ret
+
+fn main(0 params, 4 regs) : i64
+    r0 = const.f32 1069547520
+    r1 = const.f64 4611686018427387904
+    arg r0 #0
+    arg r1 #1
+    r2 = call.f64 f
+    r3 = cvt.i64 r2
+    ret.i64 r3
+    ret
+

@@ -1,0 +1,15 @@
+// r2i v1
+// source: $ROOT/a.r2
+// target: x86-64-sysv
+// module: 4flib
+// has_dynamic_init: 0
+// imports:
+// depends:
+// total_imports:
+
+pub fn _r2_pf_4flib_5scale_1f64 (x : f64) : f64;
+
+pub fn _r2_pf_4flib_4half_1f32 (x : f32 = 0.5) : f32;
+
+pub var _r2_pv_4flib_1g : f64;
+

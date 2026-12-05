@@ -1,0 +1,42 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn add(2 params, 5 regs) : f64
+    r0 = param.f64 #0
+    r1 = param.f64 #1
+    r4 = add.f64 r0, r1
+    ret.f64 r4
+    ret
+
+fn keep(2 params, 29 regs) : f64
+    r0 = param.f64 #0
+    r1 = param.f32 #1
+    r4 = sub.f64 r0, r0
+    r6 = const.f64 4607182418800017408
+    r7 = mul.f64 r0, r6
+    r9 = const.f64 4607182418800017408
+    r10 = div.f64 r0, r9
+    r12 = const.f64 4611686018427387904
+    r13 = mul.f64 r0, r12
+    r15 = const.f64 0
+    r16 = add.f64 r0, r15
+    r19 = add.f64 r4, r7
+    r21 = add.f64 r19, r10
+    r23 = add.f64 r21, r13
+    r25 = add.f64 r23, r16
+    r27 = cvt.f64 r1
+    r28 = add.f64 r25, r27
+    ret.f64 r28
+    ret
+
+fn main(0 params, 44 regs) : i64
+    r2 = const.f64 4615626668101337088
+    r4 = const.f32 1036831949
+    r40 = const.f64 4625970873495453696
+    r42 = cvt.f64 r4
+    r5 = add.f64 r40, r42
+    r8 = add.f64 r2, r5
+    r9 = cvt.i64 r8
+    ret.i64 r9
+    ret
+

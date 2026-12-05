@@ -11,7 +11,7 @@ assembly. The result links with `gcc`; there is no runtime library to ship.
 ## Status
 
 R2-Piler is a work in progress, but the implemented subset is usable and well
-tested: `make test` passes 650 fixtures and `make bench` passes 209 executable
+tested: `make test` passes 695 fixtures and `make bench` passes 220 executable
 assembly fixtures at `-O0` through `-O3`.
 
 The only working backend is **x86-64** (System V AMD64 ABI); ARM, RISC-V and
@@ -20,16 +20,16 @@ the interpreter are not implemented.
 See **Features** below for a language overview, and [LANGUAGE.md](LANGUAGE.md)
 for the full specification.
 
-Not implemented yet: floating point, `defer` and automatic destruction at
-scope exit.
+Not implemented yet: `defer` and automatic destruction at scope exit.
 
 ---
 
 ## Features
 
 - A small, statically and strongly typed imperative language: eight integer
-  types (`i8` to `u64`, with `char` as an alias of `i8`), explicit casts with
-  `as`, and implicit widening only when no value can be lost.
+  types (`i8` to `u64`, with `char` as an alias of `i8`), the IEEE 754 floats
+  `f32`/`f64` (with literals such as `1.5`), explicit casts with `as`, and
+  implicit widening only when no value can be lost.
 - Full statement set: `var` declarations, blocks, `if`/`elif`/`else`, `while`,
   `for`, `switch` and `return`, plus top-level functions with parameters by
   value, recursion and forward references. `static var`/`static arr` locals

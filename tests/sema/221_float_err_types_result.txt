@@ -1,0 +1,5 @@
+enum E [1:6] depth=0 type=error
+newtype N [2:9] depth=0 type=error
+struct S [3:8] depth=0 size=0 align=1
+fn main [5:8] depth=0 type=i64
+var x [6:6] depth=1 type=f64

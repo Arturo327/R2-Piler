@@ -1,0 +1,9 @@
+tests/lexer/060_float_invalid_src.r2:1:1: ERROR: invalid digit in numeric literal
+      1 | 1.5u
+        | ^~~~
+tests/lexer/060_float_invalid_src.r2:2:3: ERROR: exponent has no digits
+      2 | 1e
+        |   ^
+tests/lexer/060_float_invalid_src.r2:3:1: ERROR: invalid digit in numeric literal
+      3 | .5f
+        | ^~~

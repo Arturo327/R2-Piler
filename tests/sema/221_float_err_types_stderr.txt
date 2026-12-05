@@ -1,0 +1,22 @@
+tests/sema/221_float_err_types_src.r2:1:6: ERROR: enum underlying type must be an integer type
+      1 | enum E : f64 { A = 1 }
+        |      ^
+tests/sema/221_float_err_types_src.r2:2:9: ERROR: newtype underlying type must be an integer, enum or pointer type
+      2 | newtype N = f64;
+        |         ^
+tests/sema/221_float_err_types_src.r2:3:12: ERROR: bitfield type must be an integer type
+      3 | struct S { f : f64 : 3; }
+        |            ^
+tests/sema/221_float_err_types_src.r2:7:10: ERROR: expression of type f64 cannot be switched on
+      7 |         switch (x) {
+        |                 ^
+tests/sema/221_float_err_types_src.r2:8:8: ERROR: case value must be a constant expression
+      8 |         case (1.0) { }
+        |               ^~~
+tests/sema/221_float_err_types_src.r2:2:9: WARNING: unused newtype 'N'
+      2 | newtype N = f64;
+        |         ^
+tests/sema/221_float_err_types_src.r2:3:8: WARNING: unused struct 'S'
+      3 | struct S { f : f64 : 3; }
+        |        ^
+5 errors, 2 warnings

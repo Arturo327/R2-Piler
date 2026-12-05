@@ -1,0 +1,13 @@
+var a [1:5] depth=0 type=f32
+var b [2:5] depth=0 type=f64
+fn f [4:4] depth=0 type=f64
+fn main [13:8] depth=0 type=i64
+param x [4:6] depth=1 type=f32
+param y [4:15] depth=1 type=f64
+param p [4:24] depth=1 type=ptr f32
+var c [5:6] depth=1 type=f64
+var d [6:6] depth=1 type=f32
+var e [7:6] depth=1 type=u64
+var g [8:6] depth=1 type=f32
+var h [9:6] depth=1 type=any
+var w [13:27] depth=1 type=f64

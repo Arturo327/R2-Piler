@@ -1,0 +1,13 @@
+tests/sema/220_float_err_ops_src.r2:4:18: ERROR: operator cannot be applied to a value of type f64
+      4 |         var m : f64 = x % y;
+        |                         ^
+tests/sema/220_float_err_ops_src.r2:5:18: ERROR: operator cannot be applied to a value of type f64
+      5 |         var b : i64 = x & 3;
+        |                         ^
+tests/sema/220_float_err_ops_src.r2:6:18: ERROR: operator cannot be applied to a value of type f64
+      6 |         var s : i64 = x << 2;
+        |                         ^~
+tests/sema/220_float_err_ops_src.r2:7:16: ERROR: operator cannot be applied to a value of type f64
+      7 |         var r : i64 = ~x;
+        |                       ^
+4 errors, 0 warnings

@@ -1,0 +1,81 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn cvt(2 params, 7 regs) : f64
+    r0 = param.u64 #0
+    r1 = param.i8 #1
+    r2 = move.u64 r0
+    r3 = cvt.f64 r2
+    r4 = move.i8 r1
+    r5 = cvt.f64 r4
+    r6 = add.f64 r3, r5
+    ret.f64 r6
+    ret
+
+fn pick(3 params, 9 regs) : f32
+    r0 = param.i64 #0
+    r1 = param.f32 #1
+    r2 = param.f32 #2
+    r4 = move.i64 r0
+    r5 = const.i64 0
+    r6 = ne.i64 r4, r5
+    jz r6 -> L0
+    r7 = move.f32 r1
+    r3 = move.f32 r7
+    jmp -> L1
+  L0:
+    r8 = move.f32 r2
+    r3 = move.f32 r8
+  L1:
+    ret.f32 r3
+    ret
+
+fn main(0 params, 35 regs) : i64
+    r1 = addr_local.any r0
+    r2 = const.f64 4609434218613702656
+    r4 = addr_local.any r3
+    r5 = str_lit.ptr i8 .LC0
+    str_ptr.ptr i8 r4, r5
+    r6 = const.i64 8
+    r7 = add.i64 r4, r6
+    str_ptr.f64 r7, r2
+    r8 = ld_ptr.ptr i8 r4
+    str_ptr.ptr i8 r1, r8
+    r9 = const.i64 8
+    r10 = add.i64 r4, r9
+    r11 = ld_ptr.i64 r10
+    r12 = const.i64 8
+    r13 = add.i64 r1, r12
+    str_ptr.i64 r13, r11
+    r14 = addr_local.any r0
+    r15 = const.i64 8
+    r16 = add.i64 r14, r15
+    r17 = ld_ptr.f64 r16
+    r18 = const.f32 2147483648
+    r19 = const.i64 1
+    r20 = move.f32 r18
+    r21 = const.f32 1075838976
+    arg r19 #0
+    arg r20 #1
+    arg r21 #2
+    r22 = call.f32 pick
+    r23 = const.u64 18446744073709551615
+    r24 = const.i8 -1
+    arg r23 #0
+    arg r24 #1
+    r25 = call.f64 cvt
+    r26 = move.f64 r17
+    r27 = const.f64 0
+    r28 = ne.f64 r26, r27
+    jz r28 -> L2
+    r29 = const.i64 1
+    ret.i64 r29
+  L2:
+    r30 = move.f32 r22
+    r31 = cvt.i64 r30
+    r32 = move.f64 r25
+    r33 = cvt.i64 r32
+    r34 = add.i64 r31, r33
+    ret.i64 r34
+    ret
+
