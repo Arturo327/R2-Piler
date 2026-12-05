@@ -81,11 +81,15 @@ static int is_unsupported_kind (CXType t)
 		return 0;
 	case CXType_Elaborated:
 		return is_unsupported_kind(clang_Type_getNamedType(t));
-	default:
-		return builtin_type(t) < 0 && t.kind != CXType_Pointer
+	default: {
+		int builtin = builtin_type(t);
+
+		if (builtin == CIMP_FLOAT || builtin == CIMP_DOUBLE) return 0;
+		return builtin < 0 && t.kind != CXType_Pointer
 				&& t.kind != CXType_ConstantArray
 				&& t.kind != CXType_IncompleteArray
 				&& t.kind != CXType_FunctionProto;
+	}
 	}
 }
 
@@ -236,8 +240,8 @@ TypeId cimp_type (CImpRun *r, CXType t, uint32_t owner, uint16_t *out)
 
 	if (builtin == TYPE_VOID || (builtin > 0 && builtin < TYPE_COUNT))
 		return (TypeId)builtin;
-	if (builtin == CIMP_FLOAT) return r->float_bits ? TYPE_u32 : TYPE_ERROR;
-	if (builtin == CIMP_DOUBLE) return r->float_bits ? TYPE_u64 : TYPE_ERROR;
+	if (builtin == CIMP_FLOAT) return TYPE_f32;
+	if (builtin == CIMP_DOUBLE) return TYPE_f64;
 	switch (t.kind)
 	{
 	case CXType_Pointer: return type_ptr(r, t, owner, out);

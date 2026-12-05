@@ -8,7 +8,7 @@ static int is_static_const (Sema *s, uint32_t idx)
 
 	switch (n->type)
 	{
-	case NODE_LIT_NULL: case NODE_LIT_STR:
+	case NODE_LIT_NULL: case NODE_LIT_STR: case NODE_LIT_FLOAT:
 		return 1;
 	case NODE_ID:
 		return n->sym != NO_SYMBOL && s->table.symbols[n->sym].kind == SYMBOL_FN;

@@ -12,8 +12,10 @@ static int make_data_instr (X86Fn *f, IRInstr *i, int *n)
 		return 1;
 	case IR_PARAM: return x86_make_param(f, i);
 	case IR_LD_GLOBAL:
-		*n = x86_make_rmw(f, i);
-		if (*n) return *n;
+		if (!type_is_float(i->data_type)) {
+			*n = x86_make_rmw(f, i);
+			if (*n) return *n;
+		}
 		x86_make_ld_global(f, i);
 		return 1;
 	case IR_STR_GLOBAL: x86_make_str_global(f, i); return 1;
@@ -26,11 +28,14 @@ static int make_data_instr (X86Fn *f, IRInstr *i, int *n)
 	case IR_STR_LIT: x86_make_str_lit(f, i); return 1;
 	case IR_FN_ADDR: x86_make_fn_addr(f, i); return 1;
 	case IR_MOVE:
-		*n = x86_make_rmw(f, i);
-		if (*n) return *n;
+		if (!type_is_float(i->data_type)) {
+			*n = x86_make_rmw(f, i);
+			if (*n) return *n;
+		}
 		x86_make_move(f, i);
 		return 1;
 	case IR_EXTEND: x86_make_move(f, i); return 1;
+	case IR_CVT: x86_make_cvt(f, i); return 1;
 	default: return 0;
 	}
 }
@@ -40,19 +45,26 @@ static int make_alu_instr (X86Fn *f, IRInstr *i, int *n)
 	switch (i->op)
 	{
 	case IR_ADD: case IR_SUB: case IR_AND_A: case IR_OR_A: case IR_MUL: case IR_XOR:
+		if (type_is_float(i->data_type)) { x86_make_farith(f, i); return 1; }
 		return x86_make_arith(f, i);
-	case IR_DIV: case IR_MOD: x86_make_divmod(f, i); return 1;
+	case IR_DIV:
+		if (type_is_float(i->data_type)) { x86_make_farith(f, i); return 1; }
+		x86_make_divmod(f, i); return 1;
+	case IR_MOD: x86_make_divmod(f, i); return 1;
 	case IR_RS: x86_make_shift(f, i); return 1;
 	case IR_LS:
 		*n = x86_try_mul_add(f, i);
 		if (*n) return *n;
 		x86_make_shift(f, i);
 		return 1;
-	case IR_NEG: x86_make_unary(f, i, "neg"); return 1;
+	case IR_NEG:
+		if (type_is_float(i->data_type)) { x86_make_fneg(f, i); return 1; }
+		x86_make_unary(f, i, "neg"); return 1;
 	case IR_NOT_A: x86_make_unary(f, i, "not"); return 1;
 	case IR_NOT_L: x86_make_not_l(f, i); return 1;
 	case IR_SELECT: x86_make_select(f, i); return 1;
 	case IR_EQ: case IR_NE: case IR_GT: case IR_GE: case IR_LT: case IR_LE:
+		if (type_is_float(i->data_type)) { x86_make_fcmp(f, i); return 1; }
 		return x86_make_cmp_instr(f, i);
 	default: return 0;
 	}
@@ -99,6 +111,14 @@ static int ends_with_ret (IR *ir, IRFn *fn, uint32_t i)
 	if (in->op == IR_RET && i + 1 == fn->count) return 1;
 	return in->op == IR_CALL && i + 2 == fn->count
 		&& ir->instrs[fn->start + i + 1].op == IR_RET;
+}
+
+static int guard_label (X86Fn *f, IRInstr *instr, uint32_t i, int guard)
+{
+	IR *ir = f->cg->ir;
+
+	if (!guard || !ends_with_ret(ir, f->fn, i)) return 0;
+	return instr->op != IR_CALL || cg_is_tail_call(ir, f->fn, f->regs, &f->ctx, instr);
 }
 
 static void make_dw_markers (X86Fn *f, uint32_t i, uint32_t idx, uint32_t *block)
@@ -152,7 +172,7 @@ static void make_body (X86Fn *f)
 			i++;
 			continue;
 		}
-		if (guard && ends_with_ret(ir, fn, i))
+		if (guard_label(f, instr, i, guard))
 			cg_printf(f->cg, ".LIG%u:\n", idx);
 		if (f->ctx.save_in[i]) x86_move_saved(f, f->ctx.save_in[i], 0);
 		if (!i) cg_printf(f->cg, ".LS%u:\n", idx);

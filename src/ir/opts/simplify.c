@@ -73,6 +73,7 @@ static const uint8_t swap_op[IR_COUNT] = {
 int simplify_instr (Optimizer *opt, OptFn *f, IRInstr *in)
 {
 	if (in->dst == NO_REG || in->src1 == NO_REG || in->src2 == NO_REG) return 0;
+	if (type_is_float(in->data_type)) return 0;
 	if (in->src1 == in->src2) return simplify_same(f, in);
 
 	int64_t a = 0;

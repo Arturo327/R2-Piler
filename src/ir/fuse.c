@@ -30,6 +30,7 @@ int const_tree (IR *ir, uint32_t idx)
 	switch (n->type)
 	{
 	case NODE_LIT_i64: case NODE_LIT_u64: case NODE_LIT_CHAR: case NODE_LIT_STR:
+	case NODE_LIT_FLOAT:
 		return 1;
 	case NODE_CAST:
 		return ir->ast->nodes[n->child].type == NODE_LIT_NULL;
@@ -50,6 +51,17 @@ static uint64_t fuse_bits (ASTNode *n)
 {
 	if (n->type == NODE_LIT_CHAR) return (uint64_t)(int64_t)n->chr;
 	if (n->type == NODE_LIT_i64 || n->type == NODE_LIT_u64) return n->u64;
+	if (n->type == NODE_LIT_FLOAT) {
+		double value;
+		uint32_t bits;
+
+		memcpy(&value, &n->u64, sizeof(value));
+		if (types[n->data_type].size != 4) return n->u64;
+		float f = (float)value;
+
+		memcpy(&bits, &f, sizeof(bits));
+		return bits;
+	}
 	return 0;
 }
 

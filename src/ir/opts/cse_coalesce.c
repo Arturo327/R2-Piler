@@ -8,7 +8,7 @@ int opt_coalesce (Optimizer *opt, OptFn *f)
 	for (uint32_t i = 0; i < f->fn->count; i++) {
 		IRInstr *a = code + i;
 		IRInstr *m;
-		int can = (is_deletable[a->op] && a->op != IR_MOVE)
+		int can = (is_deletable[a->op] && a->op != IR_MOVE && a->op != IR_CVT)
 				|| a->op == IR_CALL || a->op == IR_CALL_IND
 				|| a->op == IR_DIV || a->op == IR_MOD;
 

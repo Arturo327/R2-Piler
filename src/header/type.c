@@ -24,6 +24,8 @@ static void h_print_builtin (CHeader *h, TypeId type, int pointee)
 	case TYPE_u32: h_printf(h, "uint32_t"); return;
 	case TYPE_i64: h_printf(h, "int64_t"); return;
 	case TYPE_u64: h_printf(h, "uint64_t"); return;
+	case TYPE_f32: h_printf(h, "float"); return;
+	case TYPE_f64: h_printf(h, "double"); return;
 	case TYPE_UNTYPED_INT: case TYPE_UNTYPED_CHAR:
 		h_printf(h, "int64_t"); return;
 	case TYPE_UNTYPED_UINT: h_printf(h, "uint64_t"); return;

@@ -8,6 +8,7 @@
 
 static const uint8_t pure_node[NODE_COUNT] = {
 	[NODE_LIT_CHAR] = 1, [NODE_LIT_i64] = 1, [NODE_LIT_u64] = 1,
+	[NODE_LIT_FLOAT] = 1,
 	[NODE_ID] = 1, [NODE_CAST] = 1,
 	[NODE_ADD] = 1, [NODE_SUB] = 1, [NODE_MUL] = 1,
 	[NODE_AND_A] = 1, [NODE_OR_A] = 1, [NODE_XOR] = 1,
@@ -43,11 +44,46 @@ static uint32_t load_var (IR *ir, Symbol *s)
 	return tmp;
 }
 
+static int64_t float_const_bits (double value, TypeId t)
+{
+	if (types[type_unconst_of(t)].size == 4) {
+		float f = (float)value;
+		uint32_t bits;
+
+		memcpy(&bits, &f, sizeof(bits));
+		return (int64_t)bits;
+	}
+	uint64_t bits;
+
+	memcpy(&bits, &value, sizeof(bits));
+	return (int64_t)bits;
+}
+
+static int64_t float_lit_bits (ASTNode *n)
+{
+	double value;
+
+	memcpy(&value, &n->u64, sizeof(value));
+	return float_const_bits(value, n->data_type);
+}
+
+static uint32_t gen_truth (IR *ir, ASTNode *n)
+{
+	TypeId t = type_unconst_of(n->data_type);
+	uint32_t reg = gen_expr(ir, n);
+
+	if (!type_is_float(t)) return reg;
+	return make_op(ir, IR_NE, reg, make_const(ir, 0, t), t);
+}
+
 static uint32_t gen_unary (IR *ir, ASTNode *n)
 {
 	ASTNode *operand = ir->ast->nodes + n->child;
+	TypeId t = type_unconst_of(operand->data_type);
 	uint32_t a = gen_expr(ir, operand);
 
+	if (n->type == NODE_NOT_L && type_is_float(t))
+		return make_op(ir, IR_NE, a, make_const(ir, 0, t), t);
 	return make_op(ir, node_to_ir[n->type], a, NO_REG, operand->data_type);
 }
 
@@ -121,7 +157,8 @@ void gen_jump_if (IR *ir, ASTNode *n, uint32_t label, int when)
 	} else if (n->type == NODE_AND_L || n->type == NODE_OR_L) {
 		gen_jump_logic(ir, n, label, when);
 	} else {
-		uint32_t reg = gen_expr(ir, n);
+		uint32_t reg = gen_truth(ir, n);
+
 		make_jump(ir, when ? IR_JNZ : IR_JZ, reg, label);
 	}
 }
@@ -193,13 +230,14 @@ int gen_select (IR *ir, ASTNode *n)
 
 	if (!select_arms(ir, n, &a, &b)) return 0;
 	Symbol *s = ir->symtab->symbols + nodes[a->child].sym;
+	if (type_is_float(s->type)) return 0;
 	int late = is_pure(ir, n->child, &budget);
 
 	uint32_t vc = NO_REG;
-	if (!late) vc = gen_expr(ir, nodes + n->child);
+	if (!late) vc = gen_truth(ir, nodes + n->child);
 	uint32_t va = gen_expr(ir, nodes + nodes[a->child].next_bro);
 	uint32_t vb = b ? gen_expr(ir, nodes + nodes[b->child].next_bro) : s->ir_id;
-	if (late) vc = gen_expr(ir, nodes + n->child);
+	if (late) vc = gen_truth(ir, nodes + n->child);
 
 	IRInstr sel = {0};
 
@@ -233,7 +271,7 @@ static uint32_t gen_ternary_agg (IR *ir, ASTNode *n)
 static uint32_t gen_ternary_select (IR *ir, ASTNode *n, uint32_t then_idx, uint32_t else_idx)
 {
 	ASTNode *nodes = ir->ast->nodes;
-	if (!ir->use_select) return NO_REG;
+	if (!ir->use_select || type_is_float(n->data_type)) return NO_REG;
 	int cbudget = LOGIC_BUDGET;
 	int abudget = LOGIC_BUDGET;
 	int bbudget = LOGIC_BUDGET;
@@ -242,7 +280,7 @@ static uint32_t gen_ternary_select (IR *ir, ASTNode *n, uint32_t then_idx, uint3
 
 	uint32_t va = gen_expr(ir, nodes + then_idx);
 	uint32_t vb = gen_expr(ir, nodes + else_idx);
-	uint32_t vc = gen_expr(ir, nodes + n->child);
+	uint32_t vc = gen_truth(ir, nodes + n->child);
 	uint32_t res = new_reg(ir, n->data_type);
 	IRInstr sel = {0};
 
@@ -338,8 +376,9 @@ static uint32_t gen_any_pack (IR *ir, uint32_t src, TypeId from)
 
 static uint32_t gen_any_unbox (IR *ir, uint32_t addr, TypeId to)
 {
+	if (type_is_float(to))
+		return make_ld_ptr(ir, add_offset(ir, addr, 8), to);
 	uint32_t value = make_ld_ptr(ir, add_offset(ir, addr, 8), TYPE_i64);
-
 	if (types[to].size == 8) {
 		ir->reg_types[value] = to;
 		return value;
@@ -364,6 +403,11 @@ static uint32_t gen_cast (IR *ir, ASTNode *n)
 			|| type_kind(operand->data_type) == TK_SLICE
 			|| type_is_struct_like(operand->data_type))
 		return src;
+	if (type_is_float(n->data_type) || type_is_float(operand->data_type)) {
+		if (type_unconst_of(n->data_type) == type_unconst_of(operand->data_type))
+			return src;
+		return make_op(ir, IR_CVT, src, NO_REG, n->data_type);
+	}
 	if (types[n->data_type].size == 8 && types[operand->data_type].size == 8) {
 		ir->reg_types[src] = n->data_type;
 		return src;
@@ -417,13 +461,15 @@ void gen_inc_dec (IR *ir, ASTNode *n)
 		gen_bitfield_store(ir, addr, f, make_op(ir, n->type == NODE_INC ? IR_ADD : IR_SUB, a, one, f->type));
 		return;
 	}
-	uint32_t step = 1;
+	int64_t step = 1;
 	uint32_t a = addr != NO_REG ? make_ld_ptr(ir, addr, type)
 			: load_var(ir, ir->symtab->symbols + target->sym);
 
 	TypeId repr = type_ptr_repr(type);
 	if (repr != TYPE_ERROR)
 		step = types[types[repr].base].size;
+	else if (type_is_float(type))
+		step = float_const_bits(1.0, type);
 
 	uint32_t val = make_op(ir, n->type == NODE_INC ? IR_ADD : IR_SUB, a,
 			make_const(ir, step, type), type);
@@ -484,6 +530,7 @@ uint32_t gen_expr (IR *ir, ASTNode *n)
 	case NODE_LIT_i64: return make_const(ir, n->i64, n->data_type);
 	case NODE_LIT_u64: return make_const(ir, (int64_t)n->u64, n->data_type);
 	case NODE_LIT_CHAR: return make_const(ir, (int8_t)n->chr, n->data_type);
+	case NODE_LIT_FLOAT: return make_const(ir, float_lit_bits(n), n->data_type);
 	case NODE_ID: return gen_id(ir, n);
 	case NODE_DOT: return gen_dot(ir, n);
 	case NODE_DEREF: return gen_deref(ir, n);

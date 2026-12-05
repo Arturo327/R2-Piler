@@ -36,6 +36,8 @@ static const Type builtin_types[TYPE_COUNT] = {
 	[TYPE_u32] = { .name = "u32", .size = 4, .sign = 0 },
 	[TYPE_i64] = { .name = "i64", .size = 8, .sign = 1 },
 	[TYPE_u64] = { .name = "u64", .size = 8, .sign = 0 },
+	[TYPE_f32] = { .name = "f32", .size = 4, .sign = 0 },
+	[TYPE_f64] = { .name = "f64", .size = 8, .sign = 0 },
 	[TYPE_UNTYPED_INT] = { .name = "untyped int", .size = 8, .sign = 1 },
 	[TYPE_UNTYPED_UINT] = { .name = "untyped uint", .size = 8, .sign = 0 },
 	[TYPE_UNTYPED_CHAR] = { .name = "untyped char", .size = 1, .sign = 1 },
@@ -51,6 +53,7 @@ static const uint8_t builtin_kind[TYPE_COUNT] = {
 	[TYPE_i16] = TK_INT, [TYPE_u16] = TK_INT,
 	[TYPE_i32] = TK_INT, [TYPE_u32] = TK_INT,
 	[TYPE_i64] = TK_INT, [TYPE_u64] = TK_INT,
+	[TYPE_f32] = TK_FLOAT, [TYPE_f64] = TK_FLOAT,
 	[TYPE_UNTYPED_INT] = TK_UNTYPED_INT,
 	[TYPE_UNTYPED_UINT] = TK_UNTYPED_INT,
 	[TYPE_UNTYPED_CHAR] = TK_UNTYPED_INT,
@@ -802,6 +805,11 @@ int type_is_struct_like (TypeId id)
 	TypeKind kind = type_kind(id);
 
 	return kind == TK_STRUCT || kind == TK_CLASS;
+}
+
+int type_is_float (TypeId id)
+{
+	return type_kind(type_repr(id)) == TK_FLOAT;
 }
 
 void types_freeze (void)

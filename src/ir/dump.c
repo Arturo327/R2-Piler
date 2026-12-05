@@ -8,7 +8,7 @@ static const char *const op_names[IR_COUNT] = {
 	[IR_ADDR_LOCAL] = "addr_local", [IR_ADDR_GLOBAL] = "addr_global",
 	[IR_LD_PTR] = "ld_ptr", [IR_STR_PTR] = "str_ptr", [IR_STR_LIT] = "str_lit",
 	[IR_LD_LOCAL] = "ld_local", [IR_STR_LOCAL] = "str_local",
-	[IR_MOVE] = "move", [IR_EXTEND] = "extend", [IR_SELECT] = "select",
+	[IR_MOVE] = "move", [IR_EXTEND] = "extend", [IR_CVT] = "cvt", [IR_SELECT] = "select",
 	[IR_ADD] = "add", [IR_SUB] = "sub", [IR_MUL] = "mul",
 	[IR_DIV] = "div", [IR_MOD] = "mod", [IR_JMP_TBL] = "jmp_tbl",
 	[IR_AND_A] = "and", [IR_OR_A] = "or", [IR_XOR] = "xor",

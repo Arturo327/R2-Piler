@@ -79,7 +79,6 @@ typedef struct CImpRun {
 	CStrMap types;
 
 	uint32_t root_last;
-	uint8_t float_bits;
 	uint8_t failed;
 } CImpRun;
 

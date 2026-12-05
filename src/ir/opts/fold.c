@@ -1,5 +1,7 @@
 #include "ir/opts/common.h"
 
+#include <string.h>
+
 int reg_const (Optimizer *opt, OptFn *f, uint32_t reg, int64_t *val)
 {
 	IRInstr *def;
@@ -74,6 +76,90 @@ static int eval_binary (uint8_t op, TypeId type, int64_t a, int64_t b, int64_t *
 	}
 }
 
+static double as_double (int64_t bits)
+{
+	double value;
+
+	memcpy(&value, &bits, sizeof(value));
+	return value;
+}
+
+static int64_t from_double (double value, TypeId t)
+{
+	if (types[t].size == 4) {
+		float f = (float)value;
+		uint32_t bits;
+
+		memcpy(&bits, &f, sizeof(bits));
+		return (int64_t)bits;
+	}
+	uint64_t bits;
+
+	memcpy(&bits, &value, sizeof(bits));
+	return (int64_t)bits;
+}
+
+static int eval_float_arith (uint8_t op, TypeId t, double x, double y, double *z)
+{
+	if (types[t].size == 4) {
+		float a = (float)x, b = (float)y;
+
+		switch (op)
+		{
+		case IR_ADD: *z = (double)(a + b); return 1;
+		case IR_SUB: *z = (double)(a - b); return 1;
+		case IR_MUL: *z = (double)(a * b); return 1;
+		case IR_DIV: *z = (double)(a / b); return 1;
+		default: return 0;
+		}
+	}
+	switch (op)
+	{
+	case IR_ADD: *z = x + y; return 1;
+	case IR_SUB: *z = x - y; return 1;
+	case IR_MUL: *z = x * y; return 1;
+	case IR_DIV: *z = x / y; return 1;
+	default: return 0;
+	}
+}
+
+static double as_float_value (int64_t bits, TypeId t)
+{
+	if (types[t].size == 4) {
+		uint32_t raw = (uint32_t)bits;
+		float f;
+
+		memcpy(&f, &raw, sizeof(f));
+		return (double)f;
+	}
+	return as_double(bits);
+}
+
+static int eval_float_instr (IRInstr *in, int64_t a, int64_t b, int has_b, int64_t *r)
+{
+	TypeId t = in->data_type;
+	double x = as_float_value(a, t), y = has_b ? as_float_value(b, t) : 0.0;
+
+	if (in->op == IR_MOVE) { *r = a; return 1; }
+	if (in->op == IR_NEG) { *r = from_double(-x, t); return 1; }
+	if (!has_b) return 0;
+	switch (in->op)
+	{
+	case IR_EQ: *r = x == y; return 1;
+	case IR_NE: *r = x != y; return 1;
+	case IR_GT: *r = x > y; return 1;
+	case IR_GE: *r = x >= y; return 1;
+	case IR_LT: *r = x < y; return 1;
+	case IR_LE: *r = x <= y; return 1;
+	default: break;
+	}
+	double z;
+
+	if (!eval_float_arith(in->op, t, x, y, &z)) return 0;
+	*r = from_double(z, t);
+	return 1;
+}
+
 static int eval_unary (uint8_t op, int64_t a, int64_t *r)
 {
 	switch (op)
@@ -103,9 +189,12 @@ static int fold_instr (Optimizer *opt, OptFn *f, IRInstr *in)
 	if (in->dst == NO_REG || in->src1 == NO_REG) return 0;
 	if (!reg_const(opt, f, in->src1, &a)) return 0;
 
-	if (in->src2 == NO_REG) ok = eval_unary(in->op, a, &r);
-	else if (reg_const(opt, f, in->src2, &b))
-		ok = eval_binary(in->op, in->data_type, a, b, &r);
+	int has_b = 0;
+	if (in->src2 != NO_REG && reg_const(opt, f, in->src2, &b)) has_b = 1;
+	if (type_is_float(f->fn->reg_types[in->src1]))
+		ok = eval_float_instr(in, a, b, has_b, &r);
+	else if (in->src2 == NO_REG) ok = eval_unary(in->op, a, &r);
+	else if (has_b) ok = eval_binary(in->op, in->data_type, a, b, &r);
 	if (!ok) return 0;
 
 	to_const(f, in, r);

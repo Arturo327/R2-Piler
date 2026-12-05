@@ -167,6 +167,17 @@ void cg_printf (CodeGen *c, const char *fmt, ...)
 }
 
 
+static int call_has_float_args (IR *ir, IRFn *fn, IRInstr *call)
+{
+	IRInstr *first = call;
+
+	while (first > ir->instrs + fn->start && (first - 1)->op == IR_ARG)
+		first--;
+	for (IRInstr *a = first; a < call; a++)
+		if (type_is_float(fn->reg_types[a->src1])) return 1;
+	return 0;
+}
+
 int cg_is_tail_call (IR *ir, IRFn *fn, Reg *regs, RegCtx *ctx, IRInstr *call)
 {
 	if (fn->no_tail || call->op != IR_CALL) return 0;
@@ -182,6 +193,8 @@ int cg_is_tail_call (IR *ir, IRFn *fn, Reg *regs, RegCtx *ctx, IRInstr *call)
 
 	while (ret < end && ret->op == IR_LABEL) ret++;
 	if (ret >= end || ret->op != IR_RET || extra > avail) return 0;
+	if (type_is_float(from) || type_is_float(to)) return 0;
+	if (call_has_float_args(ir, fn, call)) return 0;
 	if (ret->src1 != call->dst) return 0;
 	if (call->dst != NO_REG && regs[call->dst].uses != 1) return 0;
 	if (ctx->edges[at].fall) return 0;

@@ -24,8 +24,7 @@ static uint32_t scan_outg (X86Fn *f)
 			continue;
 		f->leaf = 0;
 
-		if (instr->argc <= 6) continue;
-		uint32_t n = (instr->argc - 6) << 3;
+		uint32_t n = x86_call_stack_bytes(f, instr);
 		if (n > out) out = n;
 	}
 	return out;
@@ -52,7 +51,13 @@ static uint32_t x86_scratch_need (void *user, IRInstr *in, const int8_t *h)
 	switch (in->op)
 	{
 	case IR_CONST: return x86_const_scratch(f, in, h);
-	case IR_PARAM: return in->target >= X86_ARG_REG_MAX && h[SC_DST] == VR_SPILL;
+	case IR_PARAM: {
+		uint32_t reg, off;
+
+		if (type_is_float(in->data_type)) return 0;
+		if (x86_abi_kind(f, in, &reg, &off) != XA_STACK) return 0;
+		return h[SC_DST] == VR_SPILL;
+	}
 	case IR_LD_GLOBAL: return h[SC_DST] == VR_SPILL;
 	case IR_STR_GLOBAL: return x86_str_global_scratch(f, in, h);
 	case IR_ADDR_LOCAL: case IR_ADDR_GLOBAL: case IR_STR_LIT:
@@ -62,13 +67,25 @@ static uint32_t x86_scratch_need (void *user, IRInstr *in, const int8_t *h)
 	case IR_LD_LOCAL: return h[SC_DST] == VR_SPILL;
 	case IR_STR_LOCAL: return h[SC_SRC2] < 0;
 	case IR_MOVE: case IR_EXTEND: return x86_move_scratch(f, in, h);
+	case IR_CVT: return x86_fcvt_scratch(f->fn, in, h);
 	case IR_SELECT: return x86_select_scratch(f, in, h);
 	case IR_ADD: case IR_SUB: case IR_MUL: case IR_AND_A: case IR_OR_A: case IR_XOR:
+		if (type_is_float(in->data_type)) return 0;
 		return x86_arith_scratch(f, in, h);
-	case IR_DIV: case IR_MOD: return x86_divmod_scratch(f, in, h);
+	case IR_DIV: case IR_MOD:
+		if (type_is_float(in->data_type)) return 0;
+		return x86_divmod_scratch(f, in, h);
 	case IR_RS: case IR_LS: case IR_NEG: case IR_NOT_A: case IR_NOT_L:
+		if (type_is_float(in->data_type)) return 0;
 		return x86_unary_scratch(f, in, h);
 	case IR_EQ: case IR_NE: case IR_GT: case IR_GE: case IR_LT: case IR_LE:
+		if (type_is_float(in->data_type)) {
+			uint32_t need = h[SC_DST] < 0 ? 1 : 0;
+
+			if (in->op == IR_EQ || in->op == IR_NE
+					|| in->op == IR_LT || in->op == IR_LE) need++;
+			return need;
+		}
 		return x86_cmp_scratch(f, in, h);
 	case IR_ARG: return x86_arg_scratch(f, in, h);
 	case IR_JMP_TBL: return 2;

@@ -269,9 +269,7 @@ static int make_record_fields (CImpRun *r, uint32_t node, CXCursor cur)
 {
 	FieldEmit e = { r, node, NO_NODE, 0 };
 
-	r->float_bits = 1;
 	clang_visitChildren(cur, visit_field_decl, &e);
-	r->float_bits = 0;
 	return e.failed;
 }
 

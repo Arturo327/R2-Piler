@@ -26,7 +26,7 @@ static TypeId check_expr_node (Sema *s, uint32_t idx, TypeId want)
 	switch (n->type)
 	{
 	case NODE_LIT_i64: case NODE_LIT_u64:
-	case NODE_LIT_CHAR: case NODE_LIT_STR:
+	case NODE_LIT_CHAR: case NODE_LIT_STR: case NODE_LIT_FLOAT:
 		return check_literal(s, idx);
 	case NODE_ID: return check_id(s, idx, want);
 	case NODE_LIT_NULL: n->data_type = TYPE_NULL; return TYPE_NULL;
@@ -104,7 +104,8 @@ int expr_has_effect (Sema *s, uint32_t idx)
 	case NODE_ASSIGN: case NODE_NEW: case NODE_NEW_CTOR:
 	case NODE_CTOR_CALL: return 1;
 	case NODE_LIT_i64: case NODE_LIT_u64: case NODE_LIT_CHAR:
-	case NODE_LIT_STR: case NODE_LIT_NULL: case NODE_EMPTY: return 0;
+	case NODE_LIT_FLOAT: case NODE_LIT_STR: case NODE_LIT_NULL:
+	case NODE_EMPTY: return 0;
 	case NODE_ID: case NODE_DEREF: case NODE_ADDR: case NODE_NEG:
 	case NODE_NOT_L: case NODE_NOT_A: case NODE_SIZEOF: case NODE_CAST:
 		return expr_has_effect(s, child);

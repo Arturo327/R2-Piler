@@ -202,7 +202,7 @@ static void dw_base_type (CodeGen *c, Type *ty)
 	dw_uleb(c, DW_A_BASE);
 	dw_string_n(c, ty->name ? ty->name : "", ty->name ? ty->len : 0);
 	cg_printf(c, "\t.byte %u\n", (unsigned)ty->size);
-	cg_printf(c, "\t.byte %u\n", (unsigned)(ty->sign ? 0x05 : 0x07));
+	cg_printf(c, "\t.byte %u\n", (unsigned)(ty->kind == TK_FLOAT ? 0x04 : ty->sign ? 0x05 : 0x07));
 }
 
 static void dw_member (CodeGen *c, StructField *f)

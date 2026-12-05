@@ -270,6 +270,7 @@ static int lit_fits_param (Sema *s, uint32_t node, TypeId target)
 	unsigned width = t->size * 8u;
 	uint64_t bits;
 
+	if (t->kind == TK_FLOAT) return 1;
 	if (!width || width > 64) return 0;
 	if (!lit_node_bits(s, s->ast->nodes + node, &bits)) return 0;
 	TypeId src = s->ast->nodes[node].data_type;
@@ -298,7 +299,15 @@ static int arg_score (Sema *s, uint32_t node, TypeId arg, TypeId param)
 		TypeId pt = type_canon(type_unconst_of(param));
 
 		if (pt == def) return 0;
-		if (untyped_target_ok(pt) && lit_fits_param(s, node, pt)) return 1;
+		if (untyped_target_ok(pt) && lit_fits_param(s, node, pt))
+			return type_is_float(pt) ? 2 : 1;
+		return -1;
+	}
+	if (s->ast->nodes[node].type == NODE_LIT_FLOAT) {
+		TypeId pt = type_canon(type_unconst_of(param));
+
+		if (type_is_float(pt))
+			return type_unconst_of(arg) == pt ? 0 : 1;
 		return -1;
 	}
 	if (type_unconst_of(arg) == type_unconst_of(param)) return 0;

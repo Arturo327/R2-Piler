@@ -10,6 +10,7 @@ TypeId check_literal (Sema *s, uint32_t idx)
 		n->data_type = n->u64 > INT64_MAX ? TYPE_UNTYPED_UINT : TYPE_UNTYPED_INT;
 		break;
 	case NODE_LIT_u64: n->data_type = TYPE_UNTYPED_UINT; break;
+	case NODE_LIT_FLOAT: n->data_type = TYPE_f64; break;
 	case NODE_LIT_CHAR: n->data_type = TYPE_UNTYPED_CHAR; break;
 	case NODE_LIT_STR: n->data_type = TYPE_STR; break;
 	default:
@@ -530,7 +531,7 @@ static TypeId adapt_compound_rhs(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 	}
 
 	uint64_t bits;
-	if ((op == NODE_DIV || op == NODE_MOD)
+	if ((op == NODE_DIV || op == NODE_MOD) && !type_is_float(l)
 			&& lit_node_bits(s, s->ast->nodes + right, &bits) && bits == 0) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + right),
 				"division by zero");
@@ -772,6 +773,13 @@ TypeId check_compound_assign (Sema *s, uint32_t idx)
 	TypeId r = check_expr(s, right);
 
 	if (!check_compound_type_valid(s, idx, l, r)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	if (type_is_float(l) && !float_binary_ok(op)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"operator cannot be applied to a value of type %s",
+				types[l].name);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}

@@ -1,11 +1,37 @@
 #include "sema/common.h"
 
+#include <string.h>
+
+static double float_bits (uint64_t bits)
+{
+	double value;
+
+	memcpy(&value, &bits, sizeof(value));
+	return value;
+}
+
+static int is_inf_double (double value)
+{
+	uint64_t bits;
+
+	memcpy(&bits, &value, sizeof(bits));
+	return (bits & 0x7fffffffffffffffull) == 0x7ff0000000000000ull;
+}
+
+static void make_float_lit (ASTNode *n, double value, TypeId t)
+{
+	n->type = NODE_LIT_FLOAT;
+	memcpy(&n->u64, &value, sizeof(value));
+	n->data_type = t;
+	n->child = NO_NODE;
+}
+
 int sema_any_packable (TypeId type)
 {
 	TypeKind kind = type_kind(type);
 
 	if (kind == TK_NULL || kind == TK_STR || kind == TK_PTR) return 1;
-	if (kind == TK_UNTYPED_INT) return 1;
+	if (kind == TK_UNTYPED_INT || kind == TK_FLOAT) return 1;
 	if (kind != TK_INT && kind != TK_ENUM && kind != TK_NEWTYPE) return 0;
 	uint32_t size = types[type].size;
 
@@ -51,6 +77,10 @@ int sema_implicit_cast_ok (TypeId from, TypeId to)
 	TypeKind from_kind = type_kind(from);
 	TypeKind to_kind = type_kind(to);
 
+	if (type_is_float(from) || type_is_float(to)) {
+		if (!type_is_float(from) || !type_is_float(to)) return 0;
+		return types[type_repr(to)].size >= types[type_repr(from)].size;
+	}
 	if (from == TYPE_NULL) return type_ptr_repr(to) != TYPE_ERROR;
 	if (to == TYPE_NULL) return 0;
 	if (from == TYPE_STR)
@@ -241,6 +271,72 @@ static int fold_compare (uint8_t op, uint64_t a, uint64_t b, TypeId t, uint64_t 
 	return 1;
 }
 
+static int fold_float_arith (uint8_t op, double da, double db, int narrow, double *out)
+{
+	if (narrow) {
+		float a = (float)da, b = (float)db, z = 0;
+
+		switch (op)
+		{
+		case NODE_ADD: z = a + b; break;
+		case NODE_SUB: z = a - b; break;
+		case NODE_MUL: z = a * b; break;
+		case NODE_DIV: z = a / b; break;
+		default: return 0;
+		}
+		*out = (double)z;
+		return 1;
+	}
+	switch (op)
+	{
+	case NODE_ADD: *out = da + db; return 1;
+	case NODE_SUB: *out = da - db; return 1;
+	case NODE_MUL: *out = da * db; return 1;
+	case NODE_DIV: *out = da / db; return 1;
+	default: return 0;
+	}
+}
+
+static int fold_float_compare (uint8_t op, double a, double b, uint64_t *out)
+{
+	switch (op)
+	{
+	case NODE_EQ: *out = a == b; return 1;
+	case NODE_NE: *out = a != b; return 1;
+	case NODE_GT: *out = a > b; return 1;
+	case NODE_GE: *out = a >= b; return 1;
+	case NODE_LT: *out = a < b; return 1;
+	case NODE_LE: *out = a <= b; return 1;
+	default: return 0;
+	}
+}
+
+static void fold_float_binary (ASTNode *n, ASTNode *l, ASTNode *r)
+{
+	if (l->type != NODE_LIT_FLOAT || r->type != NODE_LIT_FLOAT) return;
+	double a = float_bits(l->u64);
+	double b = float_bits(r->u64);
+
+	if (n->type == NODE_AND_L || n->type == NODE_OR_L) {
+		int av = a != 0.0, bv = b != 0.0;
+
+		make_fold_lit(n, n->type == NODE_AND_L ? (av && bv) : (av || bv),
+				TYPE_UNTYPED_INT);
+		return;
+	}
+	uint64_t res;
+
+	if (fold_float_compare(n->type, a, b, &res)) {
+		make_fold_lit(n, res, TYPE_UNTYPED_INT);
+		return;
+	}
+	TypeId t = type_unconst_of(l->data_type);
+	double z;
+
+	if (!fold_float_arith(n->type, a, b, types[t].size == 4, &z)) return;
+	make_float_lit(n, z, t);
+}
+
 static TypeId neg_result_type (ASTNode *c)
 {
 	if (c->type == NODE_LIT_u64 && c->data_type == TYPE_UNTYPED_UINT) return TYPE_UNTYPED_UINT;
@@ -255,9 +351,25 @@ TypeId try_fold_unary (Sema *s, uint32_t idx)
 	if (n->child == NO_NODE) return n->data_type;
 	ASTNode *c = s->ast->nodes + n->child;
 
+	if (c->data_type == TYPE_ERROR) return n->data_type;
+	if (c->type == NODE_LIT_FLOAT) {
+		double a = float_bits(c->u64);
+
+		if (n->type == NODE_NOT_L) {
+			make_fold_lit(n, a == 0.0, TYPE_UNTYPED_INT);
+			return TYPE_UNTYPED_INT;
+		}
+		if (n->type == NODE_NEG) {
+			TypeId t = type_unconst_of(c->data_type);
+
+			make_float_lit(n, -a, t);
+			return t;
+		}
+		return n->data_type;
+	}
+
 	uint64_t a;
 	if (!lit_node_bits(s, c, &a)) return n->data_type;
-	if (c->data_type == TYPE_ERROR) return n->data_type;
 
 	if (n->type == NODE_NOT_L) {
 		make_fold_lit(n, a == 0, TYPE_UNTYPED_INT);
@@ -287,6 +399,11 @@ void try_fold_binary (Sema *s, uint32_t idx)
 	ASTNode *r = &s->ast->nodes[l->next_bro];
 
 	if (l->data_type == TYPE_ERROR || r->data_type == TYPE_ERROR) return;
+
+	if (type_is_float(l->data_type) && type_is_float(r->data_type)) {
+		fold_float_binary(n, l, r);
+		return;
+	}
 
 	uint64_t a;
 	int l_lit = lit_node_bits(s, l, &a);
@@ -476,16 +593,42 @@ int enum_const_value (Sema *s, uint32_t idx, TypeId enum_id, uint64_t *out)
 	return 1;
 }
 
-static int retag_literal (Sema *s, uint32_t idx, TypeId to)
+static int sema_retag_float (Sema *s, uint32_t idx, TypeId to)
 {
 	ASTNode *n = &s->ast->nodes[idx];
-	LitVal v;
-	uint64_t raw;
+	double value;
 
+	if (n->data_type == TYPE_ERROR) return 1;
+	if (n->type == NODE_LIT_FLOAT) {
+		value = float_bits(n->u64);
+	} else {
+		LitVal v;
+
+		if (!flex_literal(s, idx, &v)) return 0;
+		value = v.neg ? -(double)v.mag : (double)v.mag;
+	}
+	if (types[to].size == 4) {
+		float f = (float)value;
+
+		if (!is_inf_double(value) && is_inf_double((double)f))
+			error_report(s->err, ERR_WARNING, node_loc(n),
+					"literal does not fit in type f32; it is rounded to infinity");
+		value = (double)f;
+	}
+	make_float_lit(n, value, to);
+	return 1;
+}
+
+static int retag_literal (Sema *s, uint32_t idx, TypeId to)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	LitVal v;
+
+	if (type_is_float(to)) return sema_retag_float(s, idx, to);
 	if (n->data_type == TYPE_ERROR) return 1;
 	if (!flex_literal(s, idx, &v)) return 0;
 
-	raw = lit_bits(v, to);
+	uint64_t raw = lit_bits(v, to);
 	if (!lit_fits(v, to)) {
 		err_lit_out_of_range(s, n, v, to);
 		n->u64 = raw;
@@ -574,6 +717,10 @@ uint32_t force_cast (Sema *s, uint32_t child, TypeId child_type, TypeId target, 
 	*ok = 1;
 	if (child_type == target || child_type == TYPE_ERROR || target == TYPE_ERROR)
 		return child;
+	if (type_is_float(target) && s->ast->nodes[child].type == NODE_LIT_FLOAT) {
+		sema_retag_float(s, child, target);
+		return child;
+	}
 	if (target == TYPE_ANY && type_kind(child_type) == TK_UNTYPED_INT) {
 		finalize_type(s, child, child_type);
 		return sema_wrap_cast(s, child, target);
@@ -619,6 +766,8 @@ static void convert_operand (Sema *s, uint32_t *idx, TypeId *type, TypeId to)
 {
 	if (type_kind(*type) == TK_UNTYPED_INT) {
 		retag_expr(s, *idx, to);
+	} else if (type_is_float(to) && s->ast->nodes[*idx].type == NODE_LIT_FLOAT) {
+		sema_retag_float(s, *idx, to);
 	} else {
 		*idx = sema_wrap_cast(s, *idx, to);
 	}
@@ -629,6 +778,13 @@ int unify_operands (UnifyCtx *c)
 {
 	TypeId to = common_type(*c->l, *c->r);
 
+	if (to != TYPE_ERROR && type_is_float(*c->l) && type_is_float(*c->r)) {
+		int l_lit = c->s->ast->nodes[*c->left].type == NODE_LIT_FLOAT;
+		int r_lit = c->s->ast->nodes[*c->right].type == NODE_LIT_FLOAT;
+
+		if (l_lit != r_lit)
+			to = type_unconst_of(l_lit ? *c->r : *c->l);
+	}
 	if (to == TYPE_ERROR) {
 		error_report(c->s->err, ERR_ERROR, node_loc(c->s->ast->nodes + c->idx),
 				"type mismatch: %s vs %s (use 'as' to convert explicitly)",

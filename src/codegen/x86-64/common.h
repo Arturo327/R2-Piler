@@ -14,7 +14,14 @@
 #define X86_CALLER_MASK 0x1FFull
 #define ARG_REGS_MASK 0x7Eull
 #define X86_ARG_REG_MAX 6
+#define X86_SSE_ARG_MAX 8
 #define X86_SCRATCH_MAX 2
+
+enum {
+	XA_GP = 0,
+	XA_SSE,
+	XA_STACK
+};
 
 enum {
 	RAX = 0,
@@ -158,6 +165,21 @@ uint32_t x86_unary_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
 uint32_t x86_divmod_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
 uint32_t x86_cmp_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
 uint32_t x86_select_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
+
+int x86_abi_slot (IRFn *fn, IRInstr *first, uint32_t k, uint32_t *reg, uint32_t *off);
+int x86_abi_kind (X86Fn *f, IRInstr *in, uint32_t *reg, uint32_t *off);
+uint32_t x86_call_stack_bytes (X86Fn *f, IRInstr *call);
+uint32_t x86_call_sse_count (X86Fn *f, IRInstr *call);
+
+void x86_make_farith (X86Fn *f, IRInstr *i);
+void x86_make_fneg (X86Fn *f, IRInstr *i);
+void x86_make_fcmp (X86Fn *f, IRInstr *i);
+void x86_make_cvt (X86Fn *f, IRInstr *i);
+uint32_t x86_fcvt_scratch (IRFn *fn, IRInstr *i, const int8_t *h);
+void x86_make_farg (X86Fn *f, IRInstr *arg, uint32_t reg);
+void x86_make_fstack_arg (X86Fn *f, IRInstr *arg, uint32_t off, int tail);
+void x86_make_fparam (X86Fn *f, IRInstr *p, uint32_t reg);
+void x86_make_fstack_param (X86Fn *f, IRInstr *p, uint32_t off);
 uint32_t x86_arg_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
 
 #endif

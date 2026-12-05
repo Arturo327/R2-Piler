@@ -31,10 +31,9 @@ static void copy_ind_callee (X86Fn *f, IRInstr *call)
 	x86_load_reg64(f, f->ind_callee, call->src1);
 }
 
-static void make_stack_arg (X86Fn *f, IRInstr *a, int tail)
+static void make_stack_arg (X86Fn *f, IRInstr *a, uint32_t off, int tail)
 {
-	uint32_t off = tail ? (f->frame ? f->frame + 8 : 8) + ((a->target - 6) << 3)
-			: (a->target - 6) << 3;
+	uint32_t at = (tail ? (f->frame ? f->frame + 8 : 8) : 0) + off;
 	const char *base = tail ? f->base : "%rsp";
 	int is_const = f->regs[a->src1].cstate == VR_CONST;
 	int64_t v = is_const ? x86_const_ext(f, a->src1) : 0;
@@ -42,13 +41,13 @@ static void make_stack_arg (X86Fn *f, IRInstr *a, int tail)
 	uint64_t keep = f->pool;
 
 	if (is_const && v == (int32_t)v) {
-		cg_printf(f->cg, "\tmovq $%lld, %u(%s)\n", (long long)v, off, base);
+		cg_printf(f->cg, "\tmovq $%lld, %u(%s)\n", (long long)v, at, base);
 		return;
 	}
 
 	uint8_t w = p >= 0 ? (uint8_t)p : x86_grab(f);
 	if (p < 0) x86_load_reg(f, w, a->src1);
-	cg_printf(f->cg, "\tmovq %s, %u(%s)\n", reg_name(w, 8), off, base);
+	cg_printf(f->cg, "\tmovq %s, %u(%s)\n", reg_name(w, 8), at, base);
 	f->pool = keep;
 }
 
@@ -56,16 +55,17 @@ static uint32_t build_arg_moves (X86Fn *f, IRInstr *first, uint32_t n)
 {
 	uint32_t count = 0;
 
-	for (uint32_t k = 0; k < n && k < 6; k++) {
+	for (uint32_t k = 0; k < n; k++) {
 		IRInstr *a = first + k;
-		uint32_t src = a->src1;
-		int p = x86_phys_reg(f, src);
+		uint32_t src = a->src1, reg = 0, off = 0;
 
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_GP) continue;
+		int p = x86_phys_reg(f, src);
 		if (f->regs[src].cstate == VR_CONST || f->regs[src].cstate == VR_GLOBAL)
 			continue;
 
 		f->moves[count].from = p >= 0 ? (int8_t)p : PM_SLOT;
-		f->moves[count].to = (int8_t)x86_arg_regs[k];
+		f->moves[count].to = (int8_t)x86_arg_regs[reg];
 		f->moves[count].slot = f->regs[src].slot;
 		f->moves[count].size = types[f->fn->reg_types[src]].size;
 		f->moves[count].sign = types[f->fn->reg_types[src]].sign;
@@ -76,12 +76,14 @@ static uint32_t build_arg_moves (X86Fn *f, IRInstr *first, uint32_t n)
 
 static void remat_args (X86Fn *f, IRInstr *first, uint32_t n)
 {
-	for (uint32_t k = 0; k < n && k < 6; k++) {
+	for (uint32_t k = 0; k < n; k++) {
 		IRInstr *a = first + k;
-
+		uint32_t reg = 0, off = 0;
 		uint8_t c = f->regs[a->src1].cstate;
+
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_GP) continue;
 		if (c != VR_CONST && c != VR_GLOBAL) continue;
-		x86_load_reg(f, x86_arg_regs[k], a->src1);
+		x86_load_reg(f, x86_arg_regs[reg], a->src1);
 	}
 }
 
@@ -100,8 +102,16 @@ int x86_make_arg (X86Fn *f, IRInstr *i)
 
 	protect_args(f, i, n);
 	if (call->op == IR_CALL_IND) copy_ind_callee(f, call);
-	for (uint32_t k = 6; k < n; k++)
-		make_stack_arg(f, i + k, tail);
+	for (uint32_t k = 0; k < n; k++) {
+		uint32_t reg = 0, off = 0;
+		int kind = x86_abi_slot(f->fn, i, k, &reg, &off);
+
+		if (kind == XA_SSE) x86_make_farg(f, i + k, reg);
+		else if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].src1]))
+			x86_make_fstack_arg(f, i + k, off, tail);
+		else if (kind == XA_STACK)
+			make_stack_arg(f, i + k, off, tail);
+	}
 
 	uint32_t count = build_arg_moves(f, i, n);
 	x86_parallel_move(f, f->moves, count);
@@ -141,13 +151,24 @@ int x86_make_call (X86Fn *f, IRInstr *i)
 	f->clobbers |= x86_call_clobbers(f, i);
 	if (i->argc == 0) move_call_live(f, i, 0);
 	if (ind && i->argc == 0) copy_ind_callee(f, i);
-	if (ind || c->ir->fns[i->target].is_extern)
-		cg_printf(c, "\txorl %%eax, %%eax\n");
+	if (ind || c->ir->fns[i->target].is_extern) {
+		uint32_t sse = x86_call_sse_count(f, i);
+
+		if (sse) cg_printf(c, "\tmovl $%u, %%eax\n", sse);
+		else cg_printf(c, "\txorl %%eax, %%eax\n");
+	}
 	if (ind) cg_printf(c, "\tcall *%s\n", reg_name(f->ind_callee, 8));
 	else cg_printf(c, "\tcall %s\n", c->ir->fns[i->target].sym);
 
 	if (pair) store_call_pair(f, i, hi);
-	else if (i->dst != NO_REG)
+	else if (i->dst != NO_REG && type_is_float(f->fn->reg_types[i->dst])) {
+		TypeId t = f->fn->reg_types[i->dst];
+
+		if (f->regs[i->dst].uses)
+			cg_printf(c, "\tmov%s %%xmm0, %d(%s)\n",
+					types[type_unconst_of(t)].size == 4 ? "ss" : "sd",
+					x86_slot_off(f, f->regs[i->dst].slot), f->base);
+	} else if (i->dst != NO_REG)
 		x86_store_reg(f, RAX, i->dst);
 	move_call_live(f, i, 1);
 	return pair ? (int)(hi - i) + 1 : 1;
@@ -176,7 +197,13 @@ static void load_ret_pair (X86Fn *f, IRInstr *i)
 void x86_make_ret (X86Fn *f, IRInstr *i)
 {
 	if (i->src2 != NO_REG) load_ret_pair(f, i);
-	else if (i->src1 != NO_REG) {
+	else if (i->src1 != NO_REG && type_is_float(f->fn->reg_types[i->src1])) {
+		TypeId t = f->fn->reg_types[i->src1];
+
+		cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n",
+				types[type_unconst_of(t)].size == 4 ? "ss" : "sd",
+				x86_slot_off(f, f->regs[i->src1].slot), f->base);
+	} else if (i->src1 != NO_REG) {
 		x86_take_fixed(f, RAX, i->src1);
 		x86_load_reg(f, RAX, i->src1);
 	}
@@ -230,17 +257,20 @@ int x86_make_tail_call (X86Fn *f, IRInstr *i)
 
 uint32_t x86_arg_scratch (X86Fn *f, IRInstr *i, const int8_t *h)
 {
-	uint32_t need = 0;
+	uint32_t need = 0, reg = 0, off = 0;
+	uint8_t c = f->regs[i->src1].cstate;
 
 	if (i->target == 0) {
 		IRInstr *end = f->cg->ir->instrs + f->fn->start + f->fn->count;
 
 		if (group_call(i, end)->op == IR_CALL_IND) need = 1;
 	}
-	if (i->target < X86_ARG_REG_MAX) return need;
-	if (f->regs[i->src1].cstate != VR_CONST)
-		return need + (h[SC_SRC1] == VR_SPILL
-				|| f->regs[i->src1].cstate == VR_GLOBAL);
-	int64_t v = x86_const_ext(f, i->src1);
-	return need + (v != (int32_t)v);
+	if (x86_abi_kind(f, i, &reg, &off) != XA_STACK) return need;
+	if (type_is_float(f->fn->reg_types[i->src1])) return need;
+	if (c == VR_CONST) {
+		int64_t v = x86_const_ext(f, i->src1);
+
+		return need + (v != (int32_t)v);
+	}
+	return need + (h[SC_SRC1] == VR_SPILL || c == VR_GLOBAL);
 }

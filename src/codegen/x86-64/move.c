@@ -55,10 +55,12 @@ static uint32_t build_param_moves (X86Fn *f, IRInstr *first, uint32_t n)
 	for (uint32_t k = 0; k < n; k++) {
 		IRInstr *p = first + k;
 		Reg *r = f->regs + p->dst;
+		uint32_t reg = 0, off = 0;
 		int h = r->home[f->blk];
 
-		if (p->target >= 6 || !r->uses || h == VR_NO_HOME) continue;
-		f->moves[count].from = (int8_t)x86_arg_regs[p->target];
+		if (!r->uses || h == VR_NO_HOME) continue;
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_GP) continue;
+		f->moves[count].from = (int8_t)x86_arg_regs[reg];
 		f->moves[count].to = h >= 0 ? (int8_t)h : PM_SLOT;
 		f->moves[count].slot = r->slot;
 		f->moves[count].size = types[f->fn->reg_types[p->dst]].size;
@@ -68,14 +70,13 @@ static uint32_t build_param_moves (X86Fn *f, IRInstr *first, uint32_t n)
 	return count;
 }
 
-static void make_stack_param (X86Fn *f, IRInstr *p)
+static void make_stack_param (X86Fn *f, IRInstr *p, uint32_t off)
 {
 	uint64_t keep = f->pool;
 	uint8_t w = x86_work_reg(f, p->dst, 0);
 
 	cg_printf(f->cg, "\tmovq %u(%s), %s\n",
-			(f->frame ? f->frame + 8 : 8) + ((p->target - 6) << 3),
-			f->base, reg_name(w, 8));
+			(f->frame ? f->frame + 8 : 8) + off, f->base, reg_name(w, 8));
 	x86_store_reg(f, w, p->dst);
 	f->pool = keep;
 }
@@ -88,9 +89,16 @@ int x86_make_param (X86Fn *f, IRInstr *i)
 	for (uint32_t k = 0; k < n; k++)
 		f->busy |= x86_home_bit(f, i[k].dst);
 	x86_parallel_move(f, f->moves, count);
-	for (uint32_t k = 0; k < n; k++)
-		if (i[k].target >= 6 && f->regs[i[k].dst].uses)
-			make_stack_param(f, i + k);
+	for (uint32_t k = 0; k < n; k++) {
+		uint32_t reg = 0, off = 0;
+		int kind = x86_abi_slot(f->fn, i, k, &reg, &off);
+
+		if (kind == XA_SSE) x86_make_fparam(f, i + k, reg);
+		else if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].dst]))
+			x86_make_fstack_param(f, i + k, off);
+		else if (kind == XA_STACK && f->regs[i[k].dst].uses)
+			make_stack_param(f, i + k, off);
+	}
 	return (int)n;
 }
 

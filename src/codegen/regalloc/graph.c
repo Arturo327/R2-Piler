@@ -136,7 +136,8 @@ static uint32_t graph_node_cap (ColorRegs *cr)
 		uint32_t r = cr->regs[v].cstate == VR_ALIAS ? cr->regs[v].slot : v;
 		Reg *reg = cr->regs + r;
 
-		if (reg->cstate == VR_MEM && reg->uses && !reg_addressed(cr->fn, r)) n++;
+		if (reg->cstate == VR_MEM && reg->uses && !reg_addressed(cr->fn, r)
+				&& !type_is_float(cr->fn->reg_types[r])) n++;
 	}
 	return n ? (n < GRAPH_MAX_NODES ? n : GRAPH_MAX_NODES) : 1;
 }
@@ -167,6 +168,7 @@ static uint32_t add_node (Graph *g, uint32_t v)
 	if (g->id[r] != GRAPH_NO_NODE) return g->id[r];
 	if (reg->cstate != VR_MEM || !reg->uses) return GRAPH_NO_NODE;
 	if (reg_addressed(g->cr->fn, r)) return GRAPH_NO_NODE;
+	if (type_is_float(g->cr->fn->reg_types[r])) return GRAPH_NO_NODE;
 	if (g->node_num >= g->node_cap) return GRAPH_NO_NODE;
 
 	CRNode *n = g->nodes + g->node_num;

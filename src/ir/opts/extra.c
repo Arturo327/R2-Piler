@@ -6,6 +6,7 @@ static int strength_instr (Optimizer *opt, OptFn *f, IRInstr *in)
 {
 	if (in->dst == NO_REG || in->src2 == NO_REG) return 0;
 	if (in->op != IR_MUL && in->op != IR_DIV && in->op != IR_MOD) return 0;
+	if (type_is_float(in->data_type)) return 0;
 	if (reg_addressed(f->fn, in->src2)) return 0;
 	if (f->defs[in->src2] != 1 || f->uses[in->src2] != 1) return 0;
 	if (f->def_at[in->src2] - f->fn->start >= f->entry_end) return 0;

@@ -26,7 +26,8 @@ typedef enum {
 	TK_ARRAY,
 	TK_SLICE,
 	TK_NULL,
-	TK_STR
+	TK_STR,
+	TK_FLOAT
 } TypeKind;
 
 typedef enum {
@@ -39,6 +40,8 @@ typedef enum {
 	TYPE_u32,
 	TYPE_i64,
 	TYPE_u64,
+	TYPE_f32,
+	TYPE_f64,
 	TYPE_UNTYPED_INT,
 	TYPE_UNTYPED_UINT,
 	TYPE_UNTYPED_CHAR,
@@ -143,6 +146,7 @@ EnumVariant *find_variant (TypeId id, const char *name, uint16_t len);
 TypeKind type_kind (TypeId id);
 int type_is_nominal (TypeId id);
 int type_is_struct_like (TypeId id);
+int type_is_float (TypeId id);
 TypeId type_canon (TypeId id);
 TypeId type_repr (TypeId id);
 TypeId type_ptr_repr (TypeId id);

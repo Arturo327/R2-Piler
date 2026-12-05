@@ -85,6 +85,7 @@ static inline uint8_t min_bits (uint8_t a, uint8_t b)
 
 static uint8_t instr_bits (Optimizer *opt, OptFn *f, IRInstr *in, uint8_t *bits)
 {
+	if (in->data_type != TYPE_VOID && type_is_float(in->data_type)) return 0;
 	switch (in->op)
 	{
 	case IR_CONST:

@@ -17,7 +17,7 @@ typedef enum {
 	IR_LD_GLOBAL, IR_STR_GLOBAL,
 	IR_ADDR_LOCAL, IR_ADDR_GLOBAL, IR_LD_PTR, IR_STR_PTR, IR_STR_LIT,
 	IR_LD_LOCAL, IR_STR_LOCAL, IR_FN_ADDR,
-	IR_MOVE, IR_EXTEND, IR_SELECT,
+	IR_MOVE, IR_EXTEND, IR_CVT, IR_SELECT,
 	IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD,
 	IR_AND_A, IR_OR_A, IR_XOR, IR_RS, IR_LS,
 	IR_NEG, IR_NOT_A, IR_NOT_L,
@@ -297,7 +297,10 @@ static inline int same_rep (IRFn *fn, uint32_t a, uint32_t b)
 {
 	const Type *ta = types + fn->reg_types[a];
 	const Type *tb = types + fn->reg_types[b];
+	int fa = type_is_float(fn->reg_types[a]);
+	int fb = type_is_float(fn->reg_types[b]);
 
+	if (fa || fb) return fa && fb && ta->size == tb->size;
 	return ta->size == tb->size && (ta->size == 8 || ta->sign == tb->sign);
 }
 

@@ -15,6 +15,7 @@ static int tail_self (ColorRegs *cr, uint32_t i)
 	TypeId from = ir->fns[in->target].ret_type;
 	TypeId to = fn->ret_type;
 
+	if (type_is_float(from) || type_is_float(to)) return 0;
 	while (n < end && n->op == IR_LABEL) n++;
 	if (n >= end || n->op != IR_RET) return 0;
 	if (n->src1 != in->dst || in->argc > 6) return 0;

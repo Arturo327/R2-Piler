@@ -1,5 +1,8 @@
 #include "r2i/internal.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "sema/common.h"
 
 static void r2i_print_escaped (R2i *r, unsigned char c, char quote)
@@ -61,6 +64,25 @@ static int r2i_print_literal (R2i *r, ASTNode *n)
 		else r2i_printf(r, "%llu", (unsigned long long)n->u64);
 		return 1;
 	case NODE_LIT_CHAR: r2i_print_char(r, n->chr); return 1;
+	case NODE_LIT_FLOAT: {
+		double value;
+		uint64_t bits;
+
+		memcpy(&value, &n->u64, sizeof(value));
+		memcpy(&bits, &n->u64, sizeof(bits));
+		if ((bits & 0x7fffffffffffffffull) == 0x7ff0000000000000ull)
+			r2i_printf(r, bits >> 63 ? "(-1.0 / 0.0)" : "(1.0 / 0.0)");
+		else if ((bits & 0x7ff0000000000000ull) == 0x7ff0000000000000ull)
+			r2i_printf(r, "(0.0 / 0.0)");
+		else {
+			char buf[64];
+
+			snprintf(buf, sizeof(buf), "%.17g", value);
+			if (!strpbrk(buf, ".eEn")) r2i_printf(r, "%s.0", buf);
+			else r2i_printf(r, "%s", buf);
+		}
+		return 1;
+	}
 	case NODE_LIT_STR: r2i_print_string(r, n->str, n->len); return 1;
 	case NODE_LIT_NULL: r2i_printf(r, "NULL"); return 1;
 	default: return 0;

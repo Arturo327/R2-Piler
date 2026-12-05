@@ -41,11 +41,25 @@ static int const_operand (Sema *s, uint32_t idx)
 {
 	ASTNode *n = &s->ast->nodes[idx];
 
-	if (n->type == NODE_LIT_i64 || n->type == NODE_LIT_u64 || n->type == NODE_LIT_CHAR)
+	if (n->type == NODE_LIT_i64 || n->type == NODE_LIT_u64 || n->type == NODE_LIT_CHAR
+			|| n->type == NODE_LIT_FLOAT)
 		return 1;
 	if (n->type == NODE_CAST)
 		return const_operand(s, n->child);
 	return 0;
+}
+
+int float_binary_ok (uint8_t node_type)
+{
+	switch (node_type)
+	{
+	case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV:
+	case NODE_EQ: case NODE_NE: case NODE_GT: case NODE_GE:
+	case NODE_LT: case NODE_LE: case NODE_AND_L: case NODE_OR_L:
+		return 1;
+	default:
+		return 0;
+	}
 }
 
 static int unary_operand_ok (Sema *s, ASTNode *n, uint8_t op, TypeId type)
@@ -85,11 +99,19 @@ TypeId check_unary (Sema *s, uint32_t idx)
 	TypeId op_result = sema_class_operator(s, idx, NO_NODE, unary_op_id(op), &handled);
 	if (handled) return op_result;
 	if (!unary_operand_ok(s, n, op, operand_type)) return TYPE_ERROR;
+	if (op == NODE_NOT_A && type_is_float(operand_type)) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"operator cannot be applied to a value of type %s",
+				types[operand_type].name);
+		n->data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	n->data_type = (n->type == NODE_NOT_L) ? TYPE_UNTYPED_INT : type_unconst_of(operand_type);
 	int is_lit = const_operand(s, n->child);
 	TypeId result_type = type_unconst_of(try_fold_unary(s, idx));
 
-	if (op == NODE_NEG && !types[result_type].sign && !is_lit)
+	if (op == NODE_NEG && !types[result_type].sign && !is_lit
+			&& !type_is_float(result_type))
 		error_report(s->err, ERR_WARNING, node_loc(n), "negating an unsigned value; the result wraps");
 	n->data_type = result_type;
 	return result_type;
@@ -133,6 +155,13 @@ static void warn_const_operand (Sema *s, uint32_t idx, const char *op)
 	case NODE_LIT_i64: tru = n->i64 != 0; break;
 	case NODE_LIT_u64: tru = n->u64 != 0; break;
 	case NODE_LIT_CHAR: tru = n->chr != 0; break;
+	case NODE_LIT_FLOAT: {
+		double v;
+
+		memcpy(&v, &n->u64, sizeof(v));
+		tru = v != 0.0;
+		break;
+	}
 	case NODE_LIT_NULL: tru = 0; break;
 	default: return;
 	}
@@ -410,6 +439,7 @@ static void warn_self_compare (Sema *s, uint32_t idx, uint32_t left, uint32_t ri
 {
 	const char *result;
 
+	if (type_is_float(s->ast->nodes[left].data_type)) return;
 	switch (s->ast->nodes[idx].type)
 	{
 	case NODE_EQ: case NODE_GE: case NODE_LE: result = "true"; break;
@@ -587,6 +617,15 @@ TypeId check_binary (Sema *s, uint32_t idx)
 		decay_operand(s, &right, &r);
 	}
 	if (binary_operands_bad(s, idx, l, r)) return TYPE_ERROR;
+	if ((type_is_float(l) || type_is_float(r)) && !float_binary_ok(op_type)) {
+		TypeId bad = type_is_float(l) ? l : r;
+
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"operator cannot be applied to a value of type %s",
+				types[bad].name);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 
 	if (op_type != NODE_AND_L && op_type != NODE_OR_L
 			&& check_pointer_binary(s, idx, &left, &right, &l, &r))

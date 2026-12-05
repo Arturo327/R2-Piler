@@ -112,7 +112,7 @@ static int sig_scalar (SigBuf *b, AST *ast, const char *mod, TypeId t)
 {
 	switch (type_kind(t))
 	{
-	case TK_INT:
+	case TK_INT: case TK_FLOAT:
 		sig_put(b, types[t].name, types[t].len);
 		return 1;
 	case TK_UNTYPED_INT: {

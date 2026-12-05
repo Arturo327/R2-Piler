@@ -83,6 +83,7 @@ int sema_array_slice_compat (TypeId arg, TypeId param);
 int sema_const_compat (TypeId from, TypeId to);
 int sema_implicit_cast_ok (TypeId from, TypeId to);
 int sema_any_packable (TypeId type);
+int float_binary_ok (uint8_t node_type);
 void check_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx);
 void check_fn_dec (Sema *s, uint32_t idx);
 void check_extern_fn (Sema *s, uint32_t idx);

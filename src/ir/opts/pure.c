@@ -219,9 +219,11 @@ static int fn_candidate (IR *ir, uint32_t idx)
 
 	if (fn->is_extern || idx == ir->init_fn) return 0;
 	if (types[fn->ret_type].size != 8) return 0;
+	if (type_is_float(fn->ret_type)) return 0;
 	if (fn->param_count > PURE_MAX_ARGS) return 0;
 	for (uint32_t r = 0; r < fn->reg_count; r++)
-		if (types[fn->reg_types[r]].size != 8) return 0;
+		if (types[fn->reg_types[r]].size != 8
+				|| type_is_float(fn->reg_types[r])) return 0;
 	return 1;
 }
 

@@ -223,6 +223,12 @@ static int const_cond_value (Sema *s, uint32_t idx)
 	case NODE_LIT_i64: return n->i64 != 0 ? 1 : 0;
 	case NODE_LIT_u64: return n->u64 != 0 ? 1 : 0;
 	case NODE_LIT_CHAR: return n->chr != 0 ? 1 : 0;
+	case NODE_LIT_FLOAT: {
+		double v;
+
+		memcpy(&v, &n->u64, sizeof(v));
+		return v != 0.0 ? 1 : 0;
+	}
 	case NODE_LIT_NULL: return 0;
 	default: return -1;
 	}

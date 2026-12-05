@@ -178,6 +178,81 @@ static int check_invalid_trailing (Lexer *l, char *start, int start_line, int st
 	return 1;
 }
 
+static int scan_frac_digits (Lexer *l)
+{
+	int consumed = 0;
+
+	while (1) {
+		if (*l->cursor == '_' && consumed) {
+			int next = digit_value(*(l->cursor + 1));
+			if (next < 0 || next >= 10) break;
+			l->cursor++;
+			continue;
+		}
+
+		int digit = digit_value(*l->cursor);
+		if (digit < 0 || digit >= 10) break;
+
+		l->cursor++;
+		consumed = 1;
+	}
+
+	return consumed;
+}
+
+static int scan_exponent (Lexer *l)
+{
+	if (*l->cursor != 'e' && *l->cursor != 'E') return 0;
+
+	l->cursor++;
+	if (*l->cursor == '+' || *l->cursor == '-') l->cursor++;
+	if (scan_frac_digits(l)) return 0;
+
+	error_report(l->err, ERR_ERROR, loc_here(l), "exponent has no digits");
+	return 1;
+}
+
+static Token make_float_token (Lexer *l, char *start, int line, int col)
+{
+	size_t n = (size_t)(l->cursor - start);
+	char *text = arena_alloc(l->arena, n + 1);
+	size_t at = 0;
+	uint64_t bits;
+
+	for (size_t i = 0; i < n; i++)
+		if (start[i] != '_') text[at++] = start[i];
+	text[at] = '\0';
+	double value = strtod(text, NULL);
+	memcpy(&bits, &value, sizeof(bits));
+	if ((bits & 0x7ff0000000000000ull) == 0x7ff0000000000000ull)
+		error_report(l->err, ERR_WARNING, loc_at(line, col, (int)n),
+				"float literal is too large; rounded to infinity");
+
+	Token token = {
+		.type = TOK_LIT_FLOAT,
+		.line = (uint16_t)line,
+		.u64 = bits,
+		.len = (uint16_t)n,
+		.col = (uint16_t)col,
+	};
+	return token;
+}
+
+static Token handle_leading_dot_float (Lexer *l)
+{
+	char *start = l->cursor;
+	int line = l->line;
+	int col = (int)(start - l->line_start) + 1;
+
+	l->cursor++;
+	scan_frac_digits(l);
+	if (scan_exponent(l))
+		return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start), line, col);
+	if (check_invalid_trailing(l, start, line, col))
+		return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start), line, col);
+	return make_float_token(l, start, line, col);
+}
+
 static Token handle_num_literal (Lexer *l)
 {
 	char *start = l->cursor;
@@ -193,6 +268,28 @@ static Token handle_num_literal (Lexer *l)
 		error_report(l->err, ERR_ERROR, loc_at(start_line, start_col,
 				(int)(l->cursor - start)), "expected digits after numeric literal prefix");
 		return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start), start_line, start_col);
+	}
+
+	if (base == 10) {
+		int frac = 0;
+
+		if (*l->cursor == '.' && isdigit((unsigned char)l->cursor[1])) {
+			l->cursor++;
+			scan_frac_digits(l);
+			frac = 1;
+		}
+		if (*l->cursor == 'e' || *l->cursor == 'E') {
+			if (scan_exponent(l))
+				return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start),
+						start_line, start_col);
+			frac = 1;
+		}
+		if (frac) {
+			if (check_invalid_trailing(l, start, start_line, start_col))
+				return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start),
+						start_line, start_col);
+			return make_float_token(l, start, start_line, start_col);
+		}
 	}
 
 	uint8_t is_unsigned = consume_unsigned_suffix(l);
@@ -439,6 +536,8 @@ static const Keyword keywords[] = {
 	KW("u8", TOK_u8),
 	KW("any", TOK_ANY),
 	KW("arr", TOK_ARR),
+	KW("f32", TOK_f32),
+	KW("f64", TOK_f64),
 	KW("for", TOK_FOR),
 	KW("i16", TOK_i16),
 	KW("i32", TOK_i32),
@@ -603,6 +702,7 @@ Token get_token (Lexer *l)
 		return make_token(TOK_EOF, l->cursor, 0, l->line, (uint16_t)(l->cursor - l->line_start) + 1);
 
 	if (isdigit((unsigned char)c)) return handle_num_literal(l);
+	if (c == '.' && isdigit((unsigned char)l->cursor[1])) return handle_leading_dot_float(l);
 	if (c == '\'') return handle_char_literal(l);
 	if (c == '"') return handle_string_literal(l);
 
@@ -637,9 +737,9 @@ static const char *const token_names[TOK_COUNT] = {
 	TN(TOK_DOT), TN(TOK_QUESTION), TN(TOK_ELLIPSIS), TN(TOK_LPAREN), TN(TOK_RPAREN),
 	TN(TOK_LKEY), TN(TOK_RKEY), TN(TOK_STATIC),
 	TN(TOK_LBRACE), TN(TOK_RBRACE), TN(TOK_STRUCT), TN(TOK_UNION),
-	TN(TOK_LIT_i64), TN(TOK_LIT_u64), TN(TOK_LIT_CHAR), TN(TOK_LIT_STR),
+	TN(TOK_LIT_i64), TN(TOK_LIT_u64), TN(TOK_LIT_CHAR), TN(TOK_LIT_STR), TN(TOK_LIT_FLOAT),
 	TN(TOK_i8), TN(TOK_u8), TN(TOK_i16), TN(TOK_u16), TN(TOK_i32), TN(TOK_u32),
-	TN(TOK_i64), TN(TOK_u64), TN(TOK_CHAR), TN(TOK_VOID), TN(TOK_IF),
+	TN(TOK_i64), TN(TOK_u64), TN(TOK_f32), TN(TOK_f64), TN(TOK_CHAR), TN(TOK_VOID), TN(TOK_IF),
 	TN(TOK_ELSE), TN(TOK_ELIF), TN(TOK_WHILE), TN(TOK_FOR), TN(TOK_RET), TN(TOK_AS),
 	TN(TOK_BREAK), TN(TOK_CONTINUE), TN(TOK_SWITCH), TN(TOK_CASE), TN(TOK_DEFAULT),
 	TN(TOK_ADD), TN(TOK_SUB), TN(TOK_STAR), TN(TOK_SLASH), TN(TOK_PERCENT),
@@ -706,6 +806,11 @@ int dump_tokens (Lexer *l)
 			printf("\n");
 		} else if (t.type == TOK_LIT_i64 || t.type == TOK_LIT_u64) {
 			printf("%s %llu\n", str_type, (unsigned long long)t.u64);
+		} else if (t.type == TOK_LIT_FLOAT) {
+			double value;
+
+			memcpy(&value, &t.u64, sizeof(value));
+			printf("%s %.17g\n", str_type, value);
 		} else printf("%s\n", str_type);
 	} while (t.type != TOK_EOF);
 

@@ -251,6 +251,7 @@ static uint8_t literal_node (uint16_t tok)
 {
 	if (tok == TOK_LIT_i64) return NODE_LIT_i64;
 	if (tok == TOK_LIT_u64) return NODE_LIT_u64;
+	if (tok == TOK_LIT_FLOAT) return NODE_LIT_FLOAT;
 	if (tok == TOK_LIT_CHAR) return NODE_LIT_CHAR;
 	if (tok == TOK_LIT_STR) return NODE_LIT_STR;
 	return NODE_LIT_NULL;
@@ -298,7 +299,7 @@ static uint32_t parse_primary_inner (Parser *p)
 		return parse_brace_init(p);
 	case TOK_LPAREN: return parse_paren(p);
 	case TOK_LIT_i64: case TOK_LIT_u64: case TOK_LIT_CHAR:
-	case TOK_LIT_STR: case TOK_NULL: {
+	case TOK_LIT_FLOAT: case TOK_LIT_STR: case TOK_NULL: {
 		uint16_t tok = p->curr.type;
 		uint32_t node = new_node(p, literal_node(tok), line, col);
 		p->ast.nodes[node].len = p->curr.len;

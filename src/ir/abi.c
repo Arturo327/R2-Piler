@@ -117,6 +117,7 @@ void pack_struct (IR *ir, uint32_t addr, TypeId type, uint32_t *out)
 		uint32_t bit = (leaves[i].off & 7) * 8;
 		uint32_t v = load_leaf(ir, addr, leaves + i);
 
+		if (type_is_float(leaves[i].type)) ir->reg_types[v] = TYPE_u64;
 		if (bit) v = make_op(ir, IR_LS, v, make_const(ir, bit, TYPE_u64), TYPE_u64);
 		out[w] = out[w] == NO_REG ? v : make_op(ir, IR_OR_A, out[w], v, TYPE_u64);
 	}

@@ -409,6 +409,9 @@ static int collect_variadic_args(Sema *s, uint32_t call_idx, const uint32_t *par
 		uint32_t val = check_arg_value(s, expr, param);
 		arg = next;
 		if (param != NO_NODE) { arg_at[pos++] = val; continue; }
+		if (type_is_float(s->ast->nodes[val].data_type)
+				&& types[type_unconst_of(s->ast->nodes[val].data_type)].size == 4)
+			val = sema_wrap_cast(s, val, TYPE_f64);
 		s->ast->nodes[val].next_bro = NO_NODE;
 		if (last == NO_NODE) *extra = val;
 		else s->ast->nodes[last].next_bro = val;

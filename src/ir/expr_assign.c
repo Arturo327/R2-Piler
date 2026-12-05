@@ -115,6 +115,8 @@ static uint32_t gen_target_addr (IR *ir, ASTNode *t)
 static uint32_t convert_value (IR *ir, uint32_t val, TypeId from, TypeId to)
 {
 	if (from == to) return val;
+	if (type_is_float(from) || type_is_float(to))
+		return make_op(ir, IR_CVT, val, NO_REG, to);
 	if (types[from].size == 8 && types[to].size == 8) {
 		ir->reg_types[val] = to;
 		return val;

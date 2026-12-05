@@ -2,6 +2,7 @@
 #include "parser/operators.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static const char *node_names[NODE_COUNT] = {
 	[NODE_ERROR] = "NODE_ERROR",
@@ -33,6 +34,7 @@ static const char *node_names[NODE_COUNT] = {
 	[NODE_LIT_STR] = "NODE_LIT_STR",
 	[NODE_LIT_i64] = "NODE_LIT_i64",
 	[NODE_LIT_u64] = "NODE_LIT_u64",
+	[NODE_LIT_FLOAT] = "NODE_LIT_FLOAT",
 	[NODE_ADD] = "NODE_ADD",
 	[NODE_SUB] = "NODE_SUB",
 	[NODE_MUL] = "NODE_MUL",
@@ -142,6 +144,13 @@ static void dump_literal_value (ASTNode *n)
 	{
 	case NODE_LIT_i64: printf(" i64=%llu", (unsigned long long)n->u64); break;
 	case NODE_LIT_u64: printf(" u64=%llu", (unsigned long long)n->u64); break;
+	case NODE_LIT_FLOAT: {
+		double value;
+
+		memcpy(&value, &n->u64, sizeof(value));
+		printf(" f64=%.17g", value);
+		break;
+	}
 	case NODE_LIT_CHAR:
 		printf(" char='");
 		print_escaped(&n->chr, 1, '\'');
@@ -192,7 +201,7 @@ static void dump_node_value (ASTNode *n)
 {
 	switch (n->type)
 	{
-	case NODE_LIT_i64: case NODE_LIT_u64: case NODE_LIT_CHAR:
+	case NODE_LIT_i64: case NODE_LIT_u64: case NODE_LIT_CHAR: case NODE_LIT_FLOAT:
 	case NODE_LIT_STR: case NODE_ID: case NODE_BREAK: case NODE_CONTINUE:
 		dump_literal_value(n);
 		break;

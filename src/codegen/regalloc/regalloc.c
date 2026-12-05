@@ -103,7 +103,8 @@ static void clasf_regs (RegAlloc *ra, int spill_all, uint32_t entry)
 		if (reg_addressed(fn, in->dst)) continue;
 		if (regs[in->dst].defs != 1) continue;
 
-		if (in->op == IR_CONST && (i < entry || ok[in->dst])) {
+		if (in->op == IR_CONST && !type_is_float(fn->reg_types[in->dst])
+				&& (i < entry || ok[in->dst])) {
 			regs[in->dst].cstate = VR_CONST;
 			regs[in->dst].cval = in->imm64;
 			continue;
@@ -133,11 +134,12 @@ static void set_home (Reg *reg, uint32_t block_count, int h)
 static void default_homes (IRFn *fn, Reg *regs, uint32_t block_count)
 {
 	for (uint32_t r = 0; r < fn->reg_count; r++) {
-		if (reg_addressed(fn, r)) {
+		if (regs[r].cstate == VR_ALIAS) {
+			set_home(regs + r, block_count, VR_NO_HOME);
+		} else if (reg_addressed(fn, r) || type_is_float(fn->reg_types[r])) {
 			set_home(regs + r, block_count, VR_SPILL);
 			regs[r].spill = 1;
-		} else if (regs[r].cstate == VR_CONST || regs[r].cstate == VR_ALIAS
-				|| regs[r].cstate == VR_GLOBAL)
+		} else if (regs[r].cstate == VR_CONST || regs[r].cstate == VR_GLOBAL)
 			set_home(regs + r, block_count, VR_NO_HOME);
 		else if (!regs[r].uses)
 			set_home(regs + r, block_count, VR_NO_HOME);
@@ -165,6 +167,7 @@ static void mark_remat (RegAlloc *ra)
 		IRInstr *in = ir->instrs + fn->start + i;
 		if (in->op != IR_LD_GLOBAL || ir->globals[in->target].written) continue;
 		if (reg_addressed(fn, in->dst)) continue;
+		if (type_is_float(fn->reg_types[in->dst])) continue;
 		Reg *r = ra->regs + in->dst;
 		if (r->cstate != VR_MEM || r->defs != 1 || r->uses < 2) continue;
 

@@ -142,6 +142,7 @@ int x86_make_rmw (X86Fn *f, IRInstr *a)
 	const char *op = NULL;
 	int64_t v = 0;
 
+	if (type_is_float(a->data_type)) return 0;
 	if (!c || !rmw_shape_ok(f, a, b)) return 0;
 	uint8_t s = rmw_width(f, a);
 
@@ -169,6 +170,7 @@ int x86_make_rmw (X86Fn *f, IRInstr *a)
 
 int x86_try_rmw_inplace (X86Fn *f, IRInstr *i)
 {
+	if (type_is_float(i->data_type)) return 0;
 	if (!rmw_kind[i->op] || i->dst != i->src1) return 0;
 
 	uint32_t x = i->dst;
@@ -198,6 +200,7 @@ int x86_try_rmw_inplace (X86Fn *f, IRInstr *i)
 
 int x86_rmw_fits (X86Fn *f, IRInstr *i, int8_t src2_home)
 {
+	if (type_is_float(i->data_type)) return 0;
 	if (!rmw_kind[i->op] || i->dst != i->src1) return 0;
 
 	int8_t s = (int8_t)types[f->fn->reg_types[i->dst]].size;
