@@ -8,7 +8,7 @@
 
 int fn_overloadable (Sema *s, uint32_t decl);
 int fn_signatures_equal (Sema *s, uint32_t a, uint32_t b);
-int sema_resolve_call (Sema *s, uint32_t idx, uint32_t sym);
+int sema_resolve_call (Sema *s, uint32_t idx);
 int sema_fn_value_expected (Sema *s, uint32_t idx, TypeId want);
 int sema_fn_name_overloaded (Sema *s, uint32_t idx);
 int sema_pre_arg_type (Sema *s, uint32_t node, TypeId *out);

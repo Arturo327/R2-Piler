@@ -7,8 +7,68 @@
 
 #include "cimport/internal.h"
 #include "cimport/plugin.h"
+#include "mangle/mangle.h"
 #include "parser/common.h"
 #include "sema/common.h"
+
+
+
+char *cimp_ns_name (CImpRun *r, const char *name, uint16_t len, uint16_t *out_len)
+{
+	MangleName m = { .kind = "c", .mod = r->ns, .a = name, .alen = len };
+	char *out = mangle_symbol(r->a, &m);
+
+	*out_len = (uint16_t)strlen(out);
+	return out;
+}
+
+void cimp_ns_item (CImpRun *r, uint32_t node, const char *name, uint16_t len)
+{
+	CImportNamespace *ns = r->c->cimport.namespaces + r->ns_index;
+
+	if (ns->item_count >= ns->item_cap) {
+		uint32_t old = ns->item_cap;
+
+		ns->item_cap = old ? old << 1 : 16;
+		ns->items = arena_realloc(r->a, ns->items,
+				sizeof(CImportItem) * old, sizeof(CImportItem) * ns->item_cap);
+	}
+	ns->items[ns->item_count++] = (CImportItem){
+		node, cimp_copy(r->a, name, len), len };
+}
+
+void cimp_ns_defines (CImpRun *r, const CompilerOpts *opts)
+{
+	CImportNamespace *ns = r->c->cimport.namespaces + r->ns_index;
+
+	for (int i = 0; i < opts->c_define_count; i++) {
+		if (ns->define_count >= ns->define_cap) {
+			uint16_t old = ns->define_cap;
+
+			ns->define_cap = (uint16_t)(old ? old << 1 : 8);
+			ns->defines = arena_realloc(r->a, ns->defines,
+					sizeof(char *) * old, sizeof(char *) * ns->define_cap);
+		}
+		const char *d = opts->c_defines[i];
+
+		ns->defines[ns->define_count++] = cimp_copy(r->a, d, (uint16_t)strlen(d));
+	}
+}
+
+void cimp_ns_spell (CImpRun *r, uint32_t node, const char *spell, uint16_t len)
+{
+	CImportNamespace *ns = r->c->cimport.namespaces + r->ns_index;
+
+	if (ns->name_count >= ns->name_cap) {
+		uint32_t old = ns->name_cap;
+
+		ns->name_cap = old ? old << 1 : 16;
+		ns->names = arena_realloc(r->a, ns->names,
+				sizeof(CImportName) * old, sizeof(CImportName) * ns->name_cap);
+	}
+	ns->names[ns->name_count++] = (CImportName){
+		node, cimp_copy(r->a, spell, len), len };
+}
 
 static char *format_msg (CImpRun *r, const char *fmt, va_list ap)
 {
@@ -28,6 +88,7 @@ void cimp_warn (CImpRun *r, const char *fmt, ...)
 {
 	va_list ap;
 
+	if (r->quiet) return;
 	va_start(ap, fmt);
 	char *msg = format_msg(r, fmt, ap);
 
@@ -181,133 +242,199 @@ static uint32_t *directives (Compiler *c, uint32_t *count)
 	return out;
 }
 
-int cimp_plugin_run (Compiler *c, const CompilerOpts *opts)
+static int ns_ident_ok (const char *s, uint16_t len)
 {
-	uint32_t count = 0;
-	uint32_t *nodes = directives(c, &count);
+	if (!len || lexer_is_keyword(s, len)) return 0;
+	for (uint16_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		int alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 
-	if (!count) return 0;
+		if (i == 0) {
+			if (!alpha && c != '_') return 0;
+		} else if (!alpha && c != '_' && !(c >= '0' && c <= '9')) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static char *header_stem (Arena *a, const char *path, uint16_t len, uint16_t *out_len)
+{
+	const char *base = path;
+	const char *dot = NULL;
+
+	for (uint16_t i = 0; i < len; i++)
+		if (path[i] == '/') base = path + i + 1;
+	uint16_t blen = (uint16_t)(len - (uint16_t)(base - path));
+	for (uint16_t i = 0; i < blen; i++)
+		if (base[i] == '.') dot = base + i;
+	uint16_t stem = dot && dot != base ? (uint16_t)(dot - base) : blen;
+	char *out = arena_alloc(a, (size_t)stem + 1);
+
+	memcpy(out, base, stem);
+	out[stem] = '\0';
+	*out_len = stem;
+	return out;
+}
+
+static char *directive_ns (CImpRun *r, uint32_t node, uint16_t *len)
+{
+	ASTNode *n = r->ast->nodes + node;
+
+	if (n->child != NO_NODE) {
+		ASTNode *alias = r->ast->nodes + n->child;
+
+		*len = alias->len;
+		return cimp_copy(r->a, alias->str, alias->len);
+	}
+	char *stem = header_stem(r->a, n->str, n->len, len);
+
+	if (ns_ident_ok(stem, *len)) return stem;
+	cimp_error(r, "C header '%.*s' cannot be used as a namespace; add 'as <name>'",
+			(int)n->len, n->str);
+	return NULL;
+}
+
+static void set_ns_header (CImpRun *r, CImportNamespace *space, ASTNode *n)
+{
+	space->header = cimp_copy(r->a, n->str, n->len);
+	space->header_len = n->len;
+	const char *path = find_header(r, n->str, n->len);
+
+	space->system = path == NULL;
+	if (path) {
+		char resolved[PATH_MAX];
+		const char *key = realpath(path, resolved) ? resolved : path;
+
+		space->path = cimp_copy(r->a, key, (uint16_t)strlen(key));
+	}
+}
+
+static int same_defines (CImportNamespace *ns, const CompilerOpts *opts)
+{
+	if (ns->define_count != opts->c_define_count) return 0;
+	for (uint16_t i = 0; i < ns->define_count; i++)
+		if (strcmp(ns->defines[i], opts->c_defines[i]) != 0) return 0;
+	return 1;
+}
+
+static int same_header (CImpRun *r, CImportNamespace *old, const char *name, uint16_t len)
+{
+	const char *path = find_header(r, name, len);
+	char resolved[PATH_MAX];
+
+	if (old->system != (path == NULL)) return 0;
+	if (!old->path || !path)
+		return old->header && old->header_len == len
+				&& memcmp(old->header, name, len) == 0;
+	const char *key = realpath(path, resolved) ? resolved : path;
+
+	return strcmp(old->path, key) == 0;
+}
+
+static int namespace_state (CImpRun *r, const CompilerOpts *opts, uint32_t node, const char *ns)
+{
+	CImport *ci = &r->c->cimport;
+	uint32_t existing = cimp_ns_find(ci, ns, r->ns_len);
+
+	if (existing == CIMP_NO_NS) return 0;
+	CImportNamespace *old = ci->namespaces + existing;
+	ASTNode *dir = r->ast->nodes + node;
+
+	if (old->loaded && same_defines(old, opts)
+			&& same_header(r, old, dir->str, dir->len))
+		return 1;
+	if (dir->child != NO_NODE)
+		cimp_error(r, "C namespace '%.*s' is already declared differently"
+				" by an imported module", (int)r->ns_len, ns);
+	else
+		cimp_error(r, "C namespace '%.*s' is already in use; add 'as <name>'",
+				(int)r->ns_len, ns);
+	return 2;
+}
+
+static int make_directive (CImpRun *r, uint32_t node)
+{
+	cimp_map_init(&r->usrs, r->a);
+	cimp_map_init(&r->ordinary, r->a);
+	cimp_map_init(&r->types, r->a);
+	process_header(r, node);
+	if (!r->failed) {
+		cimp_assign_names(r);
+		cimp_make_all(r);
+	}
+	for (uint32_t i = 0; i < r->tu_count; i++)
+		clang_disposeTranslationUnit(r->tus[i]);
+	if (!r->failed) {
+		CImportNamespace *space = r->c->cimport.namespaces + r->ns_index;
+
+		space->module = imports_add_c_namespace(&r->c->sema, r->a,
+				space->name, space->name_len, space);
+		if (space->module == CIMP_NO_NS)
+			cimp_error(r, "C namespace '%.*s' conflicts with a module qualifier",
+					(int)space->name_len, space->name);
+	}
+	return r->failed;
+}
+
+static int run_directive (Compiler *c, const CompilerOpts *opts, CXIndex index, uint32_t node)
+{
 	CImpRun r = {0};
 
 	r.c = c;
 	r.opts = opts;
 	r.a = &c->arena;
 	r.ast = &c->parser.ast;
+	r.quiet = (uint8_t)opts->c_quiet;
 	r.root_last = root_last_child(r.ast);
-	cimp_map_init(&r.usrs, r.a);
-	cimp_map_init(&r.ordinary, r.a);
-	cimp_map_init(&r.types, r.a);
-	r.index = clang_createIndex(0, 0);
-	if (!r.index) {
-		cimp_error(&r, "cannot initialize libclang");
+	r.loc = (ErrorLoc){ r.ast->nodes[node].line, r.ast->nodes[node].col,
+			r.ast->nodes[node].len };
+	r.index = index;
+	char *ns = directive_ns(&r, node, &r.ns_len);
+
+	if (!ns) return 1;
+	int state = namespace_state(&r, opts, node, ns);
+
+	if (state) return state == 2;
+	CImport *ci = &c->cimport;
+
+	r.ns_index = cimp_ns_new(ci, r.a, ns, r.ns_len);
+	r.ns = ci->namespaces[r.ns_index].name;
+	set_ns_header(&r, ci->namespaces + r.ns_index, r.ast->nodes + node);
+	cimp_ns_defines(&r, opts);
+	return make_directive(&r, node);
+}
+
+int cimp_plugin_run (Compiler *c, const CompilerOpts *opts)
+{
+	uint32_t count = 0;
+	uint32_t *nodes = directives(c, &count);
+
+	if (!count) return 0;
+	CImpRun probe = {0};
+
+	probe.c = c;
+	probe.a = &c->arena;
+	probe.opts = opts;
+	CXIndex index = clang_createIndex(0, 0);
+
+	if (!index) {
+		cimp_error(&probe, "cannot initialize libclang");
 		return 1;
 	}
-	for (uint32_t i = 0; i < count; i++) process_header(&r, nodes[i]);
-	if (!r.failed) {
-		cimp_assign_names(&r);
-		cimp_make_all(&r);
-	}
-	for (uint32_t i = 0; i < r.tu_count; i++)
-		clang_disposeTranslationUnit(r.tus[i]);
-	clang_disposeIndex(r.index);
+	int failed = 0;
+
+	for (uint32_t i = 0; i < count; i++)
+		if (run_directive(c, opts, index, nodes[i])) failed = 1;
+	clang_disposeIndex(index);
 	c->sema.c_headers = c->cimport.headers;
 	c->sema.c_header_count = c->cimport.header_count;
-	return r.failed;
-}
-
-static int is_c_node (CImport *ci, uint32_t node)
-{
-	for (uint32_t i = 0; i < ci->node_count; i++)
-		if (ci->nodes[i] == node) return 1;
-	return 0;
-}
-
-static int type_has_c (CImport *ci, TypeId id)
-{
-	if (id == TYPE_ERROR || id < TYPE_COUNT) return 0;
-	if (is_c_node(ci, types[id].decl)) return 1;
-	switch (type_kind(id))
-	{
-	case TK_PTR: case TK_ARRAY: case TK_SLICE:
-	case TK_ALIAS: case TK_NEWTYPE:
-		return type_has_c(ci, types[id].base);
-	case TK_FN:
-		for (uint16_t i = 0; i < types[id].param_count; i++)
-			if (type_has_c(ci, types[id].params[i])) return 1;
-		for (uint16_t i = 0; i < types[id].ret_count; i++)
-			if (type_has_c(ci, types[id].rets[i])) return 1;
-		return 0;
-	default:
-		return 0;
-	}
-}
-
-static int fields_expose_c (CImport *ci, Sema *s, uint32_t first)
-{
-	for (uint32_t m = first; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
-		ASTNode *n = s->ast->nodes + m;
-
-		if (n->type == NODE_FIELD_DEC && type_has_c(ci, n->data_type)) return 1;
-		if ((n->type == NODE_STRUCT_DEC || n->type == NODE_CLASS_DEC)
-				&& fields_expose_c(ci, s, n->child)) return 1;
-	}
-	return 0;
-}
-
-static int sig_exposes_c (CImport *ci, Sema *s, uint32_t fn)
-{
-	ASTNode *n = s->ast->nodes + fn;
-	uint32_t args = n->child;
-	uint32_t ret = s->ast->nodes[args].next_bro;
-
-	for (uint32_t p = s->ast->nodes[args].child; p != NO_NODE;
-			p = s->ast->nodes[p].next_bro)
-		if (type_has_c(ci, s->ast->nodes[p].data_type)) return 1;
-	if (type_has_c(ci, s->ast->nodes[ret].data_type)) return 1;
-	for (uint32_t item = s->ast->nodes[ret].child; item != NO_NODE;
-			item = s->ast->nodes[item].next_bro)
-		if (type_has_c(ci, s->ast->nodes[item].data_type)) return 1;
-	return 0;
-}
-
-static int decl_exposes_c (CImport *ci, Sema *s, uint32_t idx)
-{
-	ASTNode *n = s->ast->nodes + idx;
-
-	switch (n->type)
-	{
-	case NODE_VAR_DEC: case NODE_ARR_DEC: case NODE_EXTERN_VAR_DEC:
-	case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:
-		return type_has_c(ci, n->data_type);
-	case NODE_FN_DEC: case NODE_EXTERN_FN_DEC:
-		return sig_exposes_c(ci, s, idx);
-	case NODE_STRUCT_DEC: case NODE_CLASS_DEC:
-		return fields_expose_c(ci, s, n->child);
-	default:
-		return 0;
-	}
+	c->sema.cimport = &c->cimport;
+	return failed;
 }
 
 void cimp_plugin_post_sema (Compiler *c)
 {
-	CImport *ci = &c->cimport;
-	AST *ast = &c->parser.ast;
-
-	if (!ci->node_count) return;
-	cimp_verify_layouts(ci, &c->sema, &c->err);
-	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
-			idx = ast->nodes[idx].next_bro) {
-		ASTNode *n = ast->nodes + idx;
-
-		if (!(n->flags & (NODE_FLAG_PUB | NODE_FLAG_EXPORT))) continue;
-		if (is_c_node(ci, idx) || !decl_exposes_c(ci, &c->sema, idx)) continue;
-		if (n->str)
-			error_report(&c->err, ERR_ERROR, node_loc(n),
-					"declaration '%.*s' is public but exposes a C-imported type;"
-					" this module cannot be imported", (int)n->len, n->str);
-		else
-			error_report(&c->err, ERR_ERROR, node_loc(n),
-					"public declaration exposes a C-imported type;"
-					" this module cannot be imported");
-	}
+	if (!c->cimport.node_count) return;
+	cimp_verify_layouts(&c->cimport, &c->sema, &c->err);
 }

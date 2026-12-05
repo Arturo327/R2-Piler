@@ -64,18 +64,17 @@ static int module_file_name (Sema *sema, const char *source, const char **name, 
 	*name = base;
 	*len = base_len - 3;
 	if (!r2i_valid_name(*name, *len)) {
-		fprintf(stderr, "Error: source name '%s' may only contain letters, digits, '_' and '-' before '.r2'\n",
-				base);
+		fprintf(stderr, "Error: source file name '%.*s' is not a valid module id;"
+				" add module \"foo\"; to the source file\n", (int)*len, *name);
 		return 1;
 	}
 	return 0;
 }
 
-int r2i_canon_path (Sema *sema, const char *source, char **canon)
+int r2i_canon_path (const char *source, char **canon)
 {
 	char resolved[R2I_PATH_MAX];
 
-	(void)sema;
 	if (!realpath(source, resolved)) {
 		fprintf(stderr, "Error: cannot resolve the path of '%s'\n", source);
 		return 1;
@@ -286,11 +285,82 @@ int r2i_has_init (IR *ir)
 
 static void r2i_make_c_imports (R2i *r, Sema *sema)
 {
-	if (!sema->c_header_count) return;
+	CImport *ci = sema->cimport;
+	int first = 1;
+
+	if (!ci || !ci->ns_count) return;
 	r2i_printf(r, "// c-imports:");
-	for (uint16_t i = 0; i < sema->c_header_count; i++)
-		r2i_printf(r, "%s%s", i ? ", " : " ", sema->c_headers[i]);
+	for (uint32_t i = 0; i < ci->ns_count; i++) {
+		CImportNamespace *ns = ci->namespaces + i;
+
+		if (!ns->header) continue;
+		r2i_printf(r, "%s%.*s", first ? " " : ", ",
+				(int)ns->header_len, ns->header);
+		first = 0;
+	}
 	r2i_printf(r, "\n");
+}
+
+static void r2i_make_c_names (R2i *r, CImportNamespace *ns)
+{
+	for (uint32_t i = 0; i < ns->name_count; i++) {
+		CImportName *name = ns->names + i;
+		ASTNode *node = r->ir->ast->nodes + name->node;
+
+		r2i_printf(r, "// c-name: %.*s = %.*s\n", (int)node->len, node->str,
+				(int)name->len, name->spell);
+	}
+}
+
+static void r2i_make_c_block (R2i *r, CImportNamespace *ns)
+{
+	if (ns->block) {
+		r2i_printf(r, "%s", ns->block);
+		if (ns->block_len && ns->block[ns->block_len - 1] != '\n') r2i_printf(r, "\n");
+		return;
+	}
+	r2i_printf(r, "// c-namespace: %.*s\n", (int)ns->name_len, ns->name);
+	if (ns->header) {
+		if (ns->system) r2i_printf(r, "// c-include: <%.*s>\n", (int)ns->header_len, ns->header);
+		else r2i_printf(r, "// c-include: \"%.*s\"\n", (int)ns->header_len, ns->header);
+	}
+	if (ns->path) r2i_printf(r, "// c-path: %s\n", ns->path);
+	for (uint16_t i = 0; i < ns->define_count; i++)
+		r2i_printf(r, "// c-define: %s\n", ns->defines[i]);
+	r2i_make_c_names(r, ns);
+	for (uint32_t i = 0; i < ns->node_count; i++)
+		r2i_make_decl(r, r->ir->ast->nodes + ns->nodes[i]);
+	r2i_printf(r, "// c-end\n");
+}
+
+void r2i_make_c_namespaces (R2i *r)
+{
+	CImport *ci = r->sema->cimport;
+
+	if (!ci || !ci->ns_count) return;
+	for (uint32_t i = 0; i < ci->ns_count; i++)
+		r2i_make_c_block(r, ci->namespaces + i);
+	r2i_printf(r, "\n");
+}
+
+static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
+{
+	int version = sema->cimport && sema->cimport->ns_count ? 2 : 1;
+
+	r2i_printf(r, "// r2i v%d\n// source: %s\n// target: %s\n// module: %s\n"
+			"// has_dynamic_init: %d\n// imports:",
+			version, r->canon, ir->target, ir->mod, r2i_has_init(ir));
+	int first = 1;
+
+	for (uint32_t i = 0; i < sema->module_count; i++) {
+		ImportModule *m = sema->modules + i;
+
+		if (!r->import_used || !r->import_used[i] || m->c_namespace) continue;
+		r2i_printf(r, "%s%.*s", first ? " " : ", ", (int)m->name_len, m->name);
+		first = 0;
+	}
+	r2i_printf(r, "\n");
+	r2i_make_c_imports(r, sema);
 }
 
 int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *dir)
@@ -304,7 +374,8 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 	r->source = source;
 	r->dir = dir;
 
-	if (r2i_canon_path(sema, source, &r->canon) || r2i_output_path(sema, source, dir, ".r2i", &r->path)) return 1;
+	if (r2i_canon_path(source, &r->canon) || r2i_output_path(sema, source, dir, ".r2i", &r->path))
+		return 1;
 	r2i_build_types(r);
 	r2i_collect_imports(r);
 	r->cap = 1024;
@@ -313,21 +384,10 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 		fprintf(stderr, "Not enough memory\n");
 		exit(1);
 	}
-	r2i_printf(r, "// r2i v1\n// source: %s\n// target: %s\n// module: %s\n"
-			"// has_dynamic_init: %d\n// imports:",
-			r->canon, ir->target, ir->mod, r2i_has_init(ir));
-	int first = 1;
-	for (uint32_t i = 0; i < sema->module_count; i++) {
-		ImportModule *m = sema->modules + i;
-
-		if (!r->import_used || !r->import_used[i]) continue;
-		r2i_printf(r, "%s%.*s", first ? " " : ", ", (int)m->name_len, m->name);
-		first = 0;
-	}
-	r2i_printf(r, "\n");
-	r2i_make_c_imports(r, sema);
+	r2i_make_header(r, ir, sema);
 	if (r->dwarf) r2i_make_decl_positions(r);
 	sb_print_meta(&r->code, &r->len, &r->cap, r->sema, 1);
+	r2i_make_c_namespaces(r);
 	r2i_make_decls(r);
 	r2i_make_init(r);
 	r->ready = 1;

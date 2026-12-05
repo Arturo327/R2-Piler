@@ -466,7 +466,7 @@ static unsigned dw_dwarf_reg (unsigned r)
 	return reg;
 }
 
-static void dw_expr (CodeGen *c, int8_t home, uint32_t slot, uint32_t frame)
+static void dw_expr (CodeGen *c, int8_t home, uint32_t slot)
 {
 	if (home >= 0) {
 		cg_printf(c, "\t.byte %u\n", (unsigned)(0x50u + dw_dwarf_reg((unsigned)home)));
@@ -476,7 +476,6 @@ static void dw_expr (CodeGen *c, int8_t home, uint32_t slot, uint32_t frame)
 		cg_printf(c, "\t.byte %u\n", (unsigned)(0x91));
 		dw_sleb(c, -(int32_t)slot - 8);
 	}
-	(void)frame;
 }
 
 static void dw_loc_term (CodeGen *c)
@@ -555,7 +554,7 @@ static void dw_loclist (CodeGen *c, const IRDVar *v, uint32_t idx)
 		dw_range_label(c, v->fn, j);
 		cg_printf(c, "\t.short .Ldw_le%u_%u_e - .Ldw_le%u_%u_s\n", idx, i, idx, i);
 		cg_printf(c, ".Ldw_le%u_%u_s:\n", idx, i);
-		dw_expr(c, home, slot, f->frame);
+		dw_expr(c, home, slot);
 		cg_printf(c, ".Ldw_le%u_%u_e:\n", idx, i);
 		i = j;
 	}
@@ -597,7 +596,7 @@ static void dw_fixed_expr (CodeGen *c, int8_t home, uint32_t slot, uint32_t idx)
 {
 	cg_printf(c, "\t.byte .Ldw_xe%u_e - .Ldw_xe%u_s\n", idx, idx);
 	cg_printf(c, ".Ldw_xe%u_s:\n", idx);
-	dw_expr(c, home, slot, 0);
+	dw_expr(c, home, slot);
 	cg_printf(c, ".Ldw_xe%u_e:\n", idx);
 }
 

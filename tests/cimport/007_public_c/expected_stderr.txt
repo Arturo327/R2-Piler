@@ -1,4 +1,0 @@
-app.r2:3:8: ERROR: declaration 'make' is public but exposes a C-imported type; this module cannot be imported
-      3 | pub fn make () : ptr Thing { return NULL; }
-        |        ^~~~
-1 error, 0 warnings

@@ -119,7 +119,9 @@ int cimp_signature_ok (CXType fn)
 
 static TypeId type_named (CImpRun *r, CDecl *d, uint32_t owner, uint16_t *out)
 {
-	uint32_t node = cimp_node(r, NODE_ID, d->name, d->name_len);
+	uint16_t len;
+	char *name = cimp_ns_name(r, d->name, d->name_len, &len);
+	uint32_t node = cimp_node(r, NODE_ID, name, len);
 
 	*out = (uint16_t)(node - owner);
 	return TYPE_ERROR;
@@ -161,8 +163,9 @@ static TypeId type_array (CImpRun *r, CXType t, uint32_t owner, uint16_t *out)
 	if (count <= 0 || (uint64_t)count > UINT32_MAX) return TYPE_ERROR;
 	uint32_t node = cimp_node(r, NODE_TYPE_ARRAY, NULL, 0);
 	uint16_t base_node;
+	uint32_t dim = cimp_literal(r, (uint64_t)count, 0);
 
-	r->ast->nodes[node].child = cimp_literal(r, (uint64_t)count, 0);
+	r->ast->nodes[node].child = dim;
 	TypeId id = cimp_type(r, elem, node, &base_node);
 	if (id == TYPE_ERROR && base_node == NO_TYPE_NODE) return TYPE_ERROR;
 	r->ast->nodes[node].data_type = id;

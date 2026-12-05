@@ -205,7 +205,7 @@ static void h_collect_sig (CHeader *h, ASTNode *n)
 		h_collect_type(h, ast->nodes[item].data_type);
 }
 
-static void h_collect_decl (CHeader *h, ASTNode *n, uint32_t idx)
+static void h_collect_decl (CHeader *h, ASTNode *n)
 {
 	switch (n->type)
 	{
@@ -233,9 +233,7 @@ static void h_collect_decl (CHeader *h, ASTNode *n, uint32_t idx)
 	case NODE_ENUM_DEC: case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:
 		h_collect_type(h, n->data_type);
 		return;
-	default:
-		(void)idx;
-		return;
+	default: return;
 	}
 }
 
@@ -265,14 +263,15 @@ static void h_register_imported (CHeader *h)
 		ASTNode *n = ast->nodes + idx;
 		TypeId id;
 
-		if (!(n->flags & NODE_FLAG_IMPORTED) || n->sym == NO_SYMBOL) continue;
+		if (!(n->flags & NODE_FLAG_IMPORTED) || n->sym == NO_SYMBOL
+				|| (n->flags & NODE_FLAG_C_IMPORT)) continue;
 		id = h->ir->symtab->symbols[n->sym].type;
 		if (id == TYPE_ERROR || id >= type_count || !h->type_used[id]) continue;
 		if (h->decl_nodes[id] != 0xFFFF) continue;
 		h->type_names[id] = types[id].name;
 		h->decl_nodes[id] = (uint16_t)idx;
 		h_collect_type(h, id);
-		if (n->type == NODE_CLASS_DEC) h_collect_decl(h, n, idx);
+		if (n->type == NODE_CLASS_DEC) h_collect_decl(h, n);
 	}
 }
 
@@ -293,10 +292,10 @@ void h_collect_all (CHeader *h)
 			break;
 		case NODE_CLASS_DEC:
 			h_register_type(h, n, idx);
-			h_collect_decl(h, n, idx);
+			h_collect_decl(h, n);
 			break;
 		default:
-			h_collect_decl(h, n, idx);
+			h_collect_decl(h, n);
 			break;
 		}
 	}

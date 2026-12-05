@@ -56,6 +56,11 @@ typedef struct CImpRun {
 	AST *ast;
 	ErrorLoc loc;
 
+	const char *ns;
+	uint16_t ns_len;
+	uint32_t ns_index;
+	uint8_t quiet;
+
 	CXIndex index;
 	CXTranslationUnit *tus;
 	uint32_t tu_count;
@@ -86,6 +91,13 @@ uint32_t cimp_hash (const char *s, uint16_t len);
 void cimp_map_init (CStrMap *m, Arena *a);
 int cimp_map_get (const CStrMap *m, const char *key, uint16_t len, uint32_t *value);
 void cimp_map_put (CStrMap *m, Arena *a, const char *key, uint16_t len, uint32_t value);
+
+char *cimp_ns_name (CImpRun *r, const char *name, uint16_t len, uint16_t *out_len);
+void cimp_ns_item (CImpRun *r, uint32_t node, const char *name, uint16_t len);
+void cimp_ns_spell (CImpRun *r, uint32_t node, const char *spell, uint16_t len);
+void cimp_ns_defines (CImpRun *r, const CompilerOpts *opts);
+uint32_t cimp_ns_find (CImport *ci, const char *name, uint16_t len);
+uint32_t cimp_ns_new (CImport *ci, Arena *a, const char *name, uint16_t len);
 
 char *cimp_cxstr (Arena *a, CXString s, uint16_t *len);
 char *cimp_copy (Arena *a, const char *s, uint16_t len);

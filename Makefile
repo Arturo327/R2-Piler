@@ -18,8 +18,8 @@ TARGET ?= $(BUILD_DIR)/r2p
 
 SRC := $(shell find src -name '*.c')
 MAIN_SRC := $(filter-out src/cimport/%,$(SRC))
-OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(MAIN_SRC)) $(BUILD_DIR)/cimport/loader.o
-PLUGIN_SRC := $(filter-out src/cimport/loader.c,$(filter src/cimport/%,$(SRC)))
+OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(MAIN_SRC)) $(BUILD_DIR)/cimport/loader.o $(BUILD_DIR)/cimport/ns.o
+PLUGIN_SRC := $(filter-out src/cimport/loader.c src/cimport/ns.c,$(filter src/cimport/%,$(SRC)))
 PLUGIN_OBJ := $(patsubst src/%.c,$(BUILD_DIR)/plugin/%.o,$(PLUGIN_SRC))
 PLUGIN_LIB := $(BUILD_DIR)/libcimport.so
 DEP := $(OBJ:.o=.d) $(PLUGIN_OBJ:.o=.d)

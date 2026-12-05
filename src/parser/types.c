@@ -157,7 +157,7 @@ static void parse_fn_ret (Parser *p, FnSig *sig)
 	consume(p, TOK_RPAREN, "expected ')' after the return types");
 }
 
-static FnSig *parse_fn_sig (Parser *p, Token fn)
+static FnSig *parse_fn_sig (Parser *p)
 {
 	FnSig *sig = arena_alloc(p->arena, sizeof(FnSig));
 
@@ -183,7 +183,6 @@ static FnSig *parse_fn_sig (Parser *p, Token fn)
 	}
 	consume(p, TOK_RPAREN, "expected ')' after function parameters");
 	parse_fn_ret(p, sig);
-	(void)fn;
 	return sig;
 }
 
@@ -240,7 +239,7 @@ static TypeSpec *parse_fn_type (Parser *p, Token t, int bare_fn)
 	advance(p);
 	TypeSpec *ts = new_spec(p, TS_FN, t);
 
-	ts->sig = parse_fn_sig(p, t);
+	ts->sig = parse_fn_sig(p);
 	if (!bare_fn) {
 		TypeSpec *ptr = new_spec(p, TS_PTR, t);
 

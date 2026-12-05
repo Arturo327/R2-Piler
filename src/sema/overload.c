@@ -750,12 +750,11 @@ int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *
 	return 1;
 }
 
-int sema_resolve_call (Sema *s, uint32_t idx, uint32_t sym)
+int sema_resolve_call (Sema *s, uint32_t idx)
 {
 	CandList cands = {0};
 	ASTNode *n = s->ast->nodes + idx;
 
-	(void)sym;
 	collect_fn_cands(s, n, &cands);
 	if (cands.count <= 1) return 0;
 	CallShape sh;

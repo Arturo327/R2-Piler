@@ -104,7 +104,7 @@ void r2i_make_method (R2i *r, ASTNode *n)
 	r2i_printf(r, ";\n");
 }
 
-static void r2i_make_decl (R2i *r, ASTNode *n)
+void r2i_make_decl (R2i *r, ASTNode *n)
 {
 	switch (n->type)
 	{

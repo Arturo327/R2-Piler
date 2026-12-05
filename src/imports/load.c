@@ -519,10 +519,8 @@ static int check_module (ImportLoader *l, const R2iHeader *h, uint32_t use)
 	return 0;
 }
 
-static uint32_t module_new (ImportLoader *l, const char *name, uint16_t len)
+static uint32_t module_new (Sema *s, const char *name, uint16_t len)
 {
-	Sema *s = &l->c->sema;
-
 	if (s->module_count >= s->module_cap) {
 		uint32_t old = s->module_cap;
 		s->module_cap = old ? old << 1 : 8;
@@ -536,6 +534,74 @@ static uint32_t module_new (ImportLoader *l, const char *name, uint16_t len)
 	m->name = name;
 	m->name_len = len;
 	m->init_node = NO_NODE;
+	return idx;
+}
+
+static int alias_taken (Sema *s, const char *name, uint16_t len)
+{
+	if (!s->alias_index.cap) return 0;
+	uint32_t hash = import_root_hash(name, len, '/');
+	uint32_t at = import_index_start(&s->alias_index, hash);
+
+	while (import_index_live(&s->alias_index, at)) {
+		ImportAlias *a = &s->aliases[import_index_entry(&s->alias_index, at)];
+
+		if (a->len == len && memcmp(a->name, name, len) == 0) return 1;
+		at = import_index_next(&s->alias_index, at);
+	}
+	return 0;
+}
+
+static void add_alias_raw (Sema *s, uint32_t module, const char *name, uint16_t len)
+{
+	uint32_t hash = import_root_hash(name, len, '/');
+
+	if (s->alias_count >= s->alias_cap) {
+		uint32_t old = s->alias_cap;
+		s->alias_cap = old ? old << 1 : 8;
+		s->aliases = arena_realloc(s->arena, s->aliases,
+				sizeof(ImportAlias) * old, sizeof(ImportAlias) * s->alias_cap);
+	}
+	s->aliases[s->alias_count] = (ImportAlias){ name, len, module };
+	import_index_add(&s->alias_index, s->arena, hash, s->alias_count);
+	s->alias_count++;
+}
+
+uint32_t imports_new_c_module (Sema *s, Arena *a, const char *name, uint16_t len)
+{
+	char *copy = arena_alloc(a, (size_t)len + 1);
+
+	memcpy(copy, name, len);
+	copy[len] = '\0';
+	uint32_t idx = module_new(s, copy, len);
+	ImportModule *m = s->modules + idx;
+
+	m->mod = copy;
+	m->mod_len = len;
+	m->direct = 1;
+	m->c_namespace = 1;
+	return idx;
+}
+
+int imports_add_c_alias (Sema *s, uint32_t module, const char *name, uint16_t len)
+{
+	if (alias_taken(s, name, len)) return 1;
+	add_alias_raw(s, module, name, len);
+	return 0;
+}
+
+uint32_t imports_add_c_namespace (Sema *s, Arena *a, const char *name, uint16_t len, CImportNamespace *ns)
+{
+	if (alias_taken(s, name, len)) return NO_MODULE;
+	uint32_t idx = imports_new_c_module(s, a, name, len);
+	ImportModule *m = s->modules + idx;
+
+	for (uint32_t i = 0; i < ns->item_count; i++) {
+		ImportedDecl item = { ns->items[i].name, ns->items[i].len, ns->items[i].node, 0, 0 };
+
+		imports_add_item(a, m, item);
+	}
+	add_alias_raw(s, idx, m->name, len);
 	return idx;
 }
 
@@ -832,6 +898,20 @@ static uint32_t reuse_module (ImportLoader *l, uint32_t idx, const ImportRequest
 	return idx;
 }
 
+static void module_set (ImportLoader *l, uint32_t idx, const ImportRequest *req, const char *path, R2iHeader *h)
+{
+	ImportModule *m = l->c->sema.modules + idx;
+
+	l->header = h;
+	m->path = (char *)path;
+	m->mod = copy_name(l, h->mod, (uint16_t)h->mod_len);
+	m->mod_len = (uint16_t)h->mod_len;
+	if (l->c->codegen.dwarf && h->source)
+		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
+	m->has_init = (uint8_t)h->has_init;
+	m->direct = (uint8_t)req->direct;
+}
+
 static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **src, R2iHeader *h)
 {
 	Sema *s = &l->c->sema;
@@ -850,21 +930,14 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 		l->failed = 1;
 		return NO_MODULE;
 	}
+	if (imports_load_c_blocks(l, *src, path, req->use)) return NO_MODULE;
 	if (parse_header(l, path, *src, h) || check_module(l, h, req->use)) {
 		l->failed = 1;
 		return NO_MODULE;
 	}
-	uint32_t idx = module_new(l, req->name, req->len);
-	ImportModule *m = l->c->sema.modules + idx;
+	uint32_t idx = module_new(s, req->name, req->len);
 
-	l->header = h;
-	m->path = (char *)path;
-	m->mod = copy_name(l, h->mod, (uint16_t)h->mod_len);
-	m->mod_len = (uint16_t)h->mod_len;
-	if (l->c->codegen.dwarf && h->source)
-		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
-	m->has_init = (uint8_t)h->has_init;
-	m->direct = (uint8_t)req->direct;
+	module_set(l, idx, req, path, h);
 	if (req->alias && add_alias(l, idx, req->alias, req->alias_len, req->use)) {
 		l->c->sema.module_count--;
 		l->failed = 1;

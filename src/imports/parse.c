@@ -134,11 +134,10 @@ static void record_class_links (ImportLoader *l, ImportModule *m,
 	}
 }
 
-static void add_item (ImportLoader *l, ImportModule *m, ImportedDecl item)
+void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item)
 {
 	if (m->item_count >= UINT16_MAX) {
 		fprintf(stderr, "Error: too many declarations in an imported module\n");
-		l->failed = 1;
 		return;
 	}
 	if (m->item_count >= m->item_cap) {
@@ -147,11 +146,11 @@ static void add_item (ImportLoader *l, ImportModule *m, ImportedDecl item)
 
 		if (next > UINT16_MAX) next = UINT16_MAX;
 		m->item_cap = (uint16_t)next;
-		m->items = arena_realloc(&l->c->arena, m->items,
+		m->items = arena_realloc(a, m->items,
 				sizeof(ImportedDecl) * old, sizeof(ImportedDecl) * m->item_cap);
 	}
 	m->items[m->item_count] = item;
-	import_index_add(&m->item_index, &l->c->arena,
+	import_index_add(&m->item_index, a,
 			import_name_hash(item.name, item.len), m->item_count);
 	m->item_count++;
 }
@@ -185,7 +184,7 @@ static void add_decl (ImportLoader *l, ImportModule *m, uint32_t node)
 	ImportedDecl item = { .name = name, .len = len, .node = node };
 
 	decl_position(l, name, len, &item.line, &item.col);
-	add_item(l, m, item);
+	imports_add_item(&l->c->arena, m, item);
 	if (n->type == NODE_CLASS_DEC) record_class_links(l, m, node, name, len);
 }
 
@@ -206,6 +205,67 @@ static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
 		return 1;
 	}
 	return 0;
+}
+
+static int collect_c_block (ImportLoader *l, ImportModule *m, uint32_t first)
+{
+	Compiler *c = l->c;
+	AST *ast = &c->parser.ast;
+
+	for (uint32_t node = first; node != NO_NODE; node = ast->nodes[node].next_bro) {
+		ASTNode *n = ast->nodes + node;
+		const char *name;
+		uint16_t len;
+
+		ast->nodes[node].flags |= NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT;
+		if (!n->str || !decode_symbol(m, n->str, n->len, "c", &name, &len)) {
+			fprintf(stderr, "Error: invalid .r2i C declaration '%.*s'\n",
+					(int)n->len, n->str ? n->str : "");
+			l->failed = 1;
+			return 1;
+		}
+		if (n->type == NODE_EXTERN_FN_DEC || n->type == NODE_EXTERN_VAR_DEC) {
+			char *link = arena_alloc(&c->arena, (size_t)len + 1);
+
+			memcpy(link, name, len);
+			link[len] = '\0';
+			sema_add_import_link(&c->sema, node, link);
+		}
+		ImportedDecl item = { name, len, node, 0, 0 };
+
+		imports_add_item(&c->arena, m, item);
+	}
+	return 0;
+}
+
+int import_parse_c_block (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use)
+{
+	Compiler *c = l->c;
+	AST *ast = &c->parser.ast;
+	ImportModule *m = c->sema.modules + module_idx;
+	ErrorReporter er;
+	Lexer lex;
+	Parser p;
+
+	error_init(&er, path, src, &c->arena);
+	init_lexer(&lex, src, &c->arena, &er);
+	lex.r2i_mode = 1;
+	uint32_t start = ast->count;
+	uint32_t last = root_last_child(ast);
+
+	init_parser_shared(&p, &lex, c->parser.arena, &er, ast);
+	parse(&p);
+	c->parser.ast = p.ast;
+	ast = &c->parser.ast;
+	if (er.err_count) {
+		l->failed = 1;
+		return 1;
+	}
+	rewrite_positions(ast, start, use);
+	uint32_t first = last == NO_NODE ? ast->nodes[0].child
+			: ast->nodes[last].next_bro;
+
+	return collect_c_block(l, m, first);
 }
 
 int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,

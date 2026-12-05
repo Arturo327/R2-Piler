@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cimport/cimport.h"
 #include "ir/ir.h"
 #include "sema/sema.h"
 
@@ -23,6 +24,7 @@ typedef struct CHeader {
 	uint16_t *decl_nodes;
 	uint8_t *type_used;
 	uint8_t *type_done;
+	uint8_t *ns_used;
 
 	TypeId *fn_types;
 	uint16_t *fn_index;

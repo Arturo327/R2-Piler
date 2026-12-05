@@ -753,7 +753,7 @@ TypeId check_fn_call (Sema *s, uint32_t idx)
 		return check_indirect_call(s, idx);
 	}
 	if (reject_bad_callee(s, idx, sym_idx)) return TYPE_ERROR;
-	if (sema_resolve_call(s, idx, sym_idx))
+	if (sema_resolve_call(s, idx))
 		return s->ast->nodes[idx].data_type;
 	check_method_visibility(s, sym_idx, idx);
 	n->sym = sym_idx;

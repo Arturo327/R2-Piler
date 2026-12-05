@@ -96,10 +96,16 @@ static void parse_language_import (Parser *p, uint32_t node)
 	p->ast.nodes[node].line = p->curr.line;
 	p->ast.nodes[node].col = p->curr.col;
 	advance(p);
-	if (p->curr.type == TOK_AS && !p->panic_mode) {
-		error_report(p->err, ERR_ERROR, token_loc(p->curr),
-				"'as' cannot be used with import C");
-		p->panic_mode = 1;
+	if (p->curr.type == TOK_AS) {
+		advance(p);
+		Token alias_tok = p->curr;
+		uint32_t alias = new_node(p, NODE_ID, alias_tok.line, alias_tok.col);
+
+		if (consume(p, TOK_ID, "expected a namespace after 'as'")) {
+			p->ast.nodes[alias].str = p->prev.str;
+			p->ast.nodes[alias].len = p->prev.len;
+		}
+		p->ast.nodes[node].child = alias;
 	}
 }
 

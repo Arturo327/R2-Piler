@@ -1,0 +1,4 @@
+a.r2:2:1: ERROR: C namespace 'same' is declared differently by another imported module
+      2 | import "c";
+        | ^
+1 error, 0 warnings

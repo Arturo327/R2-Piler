@@ -27,6 +27,7 @@ static void print_help (const char *build)
 	printf("    -p|--path DIR           Extra directory to search for imported .r2i files (repeatable)\n");
 	printf("    -I|--c-include DIR      Extra directory to search for C headers (repeatable)\n");
 	printf("    -D|--c-define NAME[=V]  Define a macro while parsing C headers (repeatable)\n");
+	printf("    -q|--c-quiet            Suppress warnings produced while reading C headers\n");
 	printf("    -n|--no-r2i             Do not generate the .r2i interface file\n");
 	printf("    -g|--dwarf              Emit source-line debug information (.file/.loc)\n");
 	printf("    -H|--header[=DIR]       Generate a C/C++ header in DIR (default: include)\n");
@@ -72,6 +73,7 @@ static const struct option long_options[] = {
 	{"dump-ir", no_argument, 0, 'R'},
 	{"dump-opt", no_argument, 0, 'P'},
 	{"opt", optional_argument, 0, 'O'},
+	{"c-quiet", no_argument, 0, 'q'},
 	{0, 0, 0, 0}
 };
 
@@ -246,6 +248,7 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 	case 'S': c->args->dump_symbols = 1; break;
 	case 'R': c->args->dump_ir = 1; break;
 	case 'P': c->args->dump_opt = 1; break;
+	case 'q': c->args->c_quiet = 1; break;
 	case ':':
 		fprintf(stderr, "Option '-%c' requires an argument.\n", optopt);
 		exit(1);
@@ -258,7 +261,7 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 
 static void parse_opts (OptCtx *ctx, int argc, char *argv[])
 {
-	const char *short_opts = ":TRASPO::o:m:p:na:ehvH::VFgI:D:";
+	const char *short_opts = ":TRASPO::o:m:p:na:ehvH::VFgI:D:q";
 	int opt;
 
 	opterr = 0;

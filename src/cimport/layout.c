@@ -237,8 +237,9 @@ static uint32_t array_field (CImpRun *r, const char *name, uint16_t len, TypeId 
 {
 	uint32_t node = cimp_node(r, NODE_FIELD_DEC, cimp_copy(r->a, name, len), len);
 	uint32_t arr = cimp_node(r, NODE_TYPE_ARRAY, NULL, 0);
+	uint32_t dim = cimp_literal(r, count, 0);
 
-	r->ast->nodes[arr].child = cimp_literal(r, count, 0);
+	r->ast->nodes[arr].child = dim;
 	r->ast->nodes[arr].data_type = elem;
 	r->ast->nodes[arr].type_node = NO_TYPE_NODE;
 	r->ast->nodes[node].type_node = (uint16_t)(arr - node);

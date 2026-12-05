@@ -1,6 +1,7 @@
 #ifndef R2I_INTERNAL_H
 #define R2I_INTERNAL_H
 
+#include "cimport/cimport.h"
 #include "r2i/r2i.h"
 
 void r2i_printf (R2i *r, const char *fmt, ...);
@@ -11,6 +12,8 @@ void r2i_collect_imports (R2i *r);
 void r2i_print_type (R2i *r, TypeId type);
 
 void r2i_make_decls (R2i *r);
+void r2i_make_decl (R2i *r, ASTNode *n);
+void r2i_make_c_namespaces (R2i *r);
 void r2i_make_decl_positions (R2i *r);
 void r2i_make_init (R2i *r);
 void r2i_make_struct (R2i *r, ASTNode *n);

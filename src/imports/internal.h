@@ -50,7 +50,11 @@ typedef struct ImportLoader {
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);
 ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len);
-int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
-		const char *path, uint32_t use);
+void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item);
+uint32_t imports_new_c_module (Sema *s, Arena *a, const char *name, uint16_t len);
+int imports_add_c_alias (Sema *s, uint32_t module, const char *name, uint16_t len);
+int imports_load_c_blocks (ImportLoader *l, char *src, const char *path, uint32_t use);
+int import_parse_c_block (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use);
+int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use);
 
 #endif

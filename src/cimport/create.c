@@ -33,12 +33,54 @@ static void record_node (CImport *ci, Arena *a, uint32_t node)
 	ci->nodes[ci->node_count++] = node;
 }
 
+static void record_space (CImportNamespace *ns, Arena *a, uint32_t node)
+{
+	if (ns->node_count >= ns->node_cap) {
+		uint32_t old = ns->node_cap;
+
+		ns->node_cap = old ? old << 1 : 32;
+		ns->nodes = arena_realloc(a, ns->nodes,
+				sizeof(uint32_t) * old, sizeof(uint32_t) * ns->node_cap);
+	}
+	ns->nodes[ns->node_count++] = node;
+}
+
+static char *cursor_spell (CImpRun *r, CXCursor cur, const char *fallback, uint16_t fb_len, uint16_t *len)
+{
+	CXString s = clang_getTypeSpelling(clang_getCursorType(cur));
+	const char *text = clang_getCString(s);
+	char *out;
+
+	if (text && text[0] && !strchr(text, '(')) {
+		*len = (uint16_t)strlen(text);
+		out = cimp_copy(r->a, text, *len);
+	} else {
+		*len = fb_len;
+		out = cimp_copy(r->a, fallback, fb_len);
+	}
+	clang_disposeString(s);
+	return out;
+}
+
+static void mark_spell (CImpRun *r, uint32_t node, CXCursor cur, const char *fallback, uint16_t fb_len)
+{
+	uint16_t len;
+	char *spell = cursor_spell(r, cur, fallback, fb_len, &len);
+
+	cimp_ns_spell(r, node, spell, len);
+}
+
 static uint32_t make_top (CImpRun *r, NodeType type, const char *name, uint16_t len, uint16_t flags)
 {
-	uint32_t node = cimp_node(r, type, name, len);
+	uint16_t ast_len;
+	char *ast = cimp_ns_name(r, name, len, &ast_len);
+	uint32_t node = cimp_node(r, type, ast, ast_len);
 
-	r->ast->nodes[node].flags = (uint16_t)(NODE_FLAG_PUB | NODE_FLAG_C_IMPORT | flags);
+	r->ast->nodes[node].flags = (uint16_t)(NODE_FLAG_PUB | NODE_FLAG_C_IMPORT
+			| NODE_FLAG_IMPORTED | flags);
 	record_node(&r->c->cimport, r->a, node);
+	record_space(r->c->cimport.namespaces + r->ns_index, r->a, node);
+	if (len) cimp_ns_item(r, node, name, len);
 	return node;
 }
 
@@ -143,6 +185,8 @@ static void make_fn (CImpRun *r, CDecl *d)
 		r->ast->nodes[ret].type_node = tn;
 	}
 	uint32_t node = make_top(r, NODE_EXTERN_FN_DEC, d->name, d->name_len, 0);
+
+	sema_add_import_link(&r->c->sema, node, cimp_copy(r->a, d->name, d->name_len));
 	uint32_t tail = add_child(r, node, NO_NODE, args);
 
 	add_child(r, node, tail, ret);
@@ -157,6 +201,8 @@ static void make_var (CImpRun *r, CDecl *d)
 		return;
 	}
 	uint32_t node = make_top(r, NODE_EXTERN_VAR_DEC, d->name, d->name_len, 0);
+
+	sema_add_import_link(&r->c->sema, node, cimp_copy(r->a, d->name, d->name_len));
 	uint16_t tn;
 	TypeId id;
 
@@ -232,7 +278,10 @@ static int make_record_fields (CImpRun *r, uint32_t node, CXCursor cur)
 static void make_incomplete (CImpRun *r, const char *name, uint16_t len)
 {
 	uint32_t node = make_top(r, NODE_STRUCT_DEC, name, len, 0);
+	char *spell = arena_alloc(r->a, (size_t)len + 8);
 
+	snprintf(spell, (size_t)len + 8, "struct %.*s", (int)len, name);
+	cimp_ns_spell(r, node, spell, (uint16_t)strlen(spell));
 	cimp_make_opaque(r, node, 1, 1, 0);
 	cimp_warn(r, "C type '%.*s' has no definition; imported as a 1-byte opaque type",
 			(int)len, name);
@@ -249,6 +298,7 @@ static void make_opaque_record (CImpRun *r, CXCursor cur, const char *name, uint
 			is_union ? NODE_FLAG_UNION : 0);
 
 	cimp_make_opaque(r, node, size, align, is_union);
+	mark_spell(r, node, cur, name, len);
 	cimp_meta_new(&r->c->cimport, r->a, node, size, align);
 	cimp_warn(r, "C %s '%.*s' imported as an opaque type (size %u, align %u)",
 			is_union ? "union" : "struct", (int)len, name, size, align);
@@ -281,6 +331,7 @@ static int make_record_named (CImpRun *r, CXCursor cur, const char *name, uint16
 			| (packed ? NODE_FLAG_PACKED : 0));
 	uint32_t node = make_top(r, NODE_STRUCT_DEC, name, len, flags);
 
+	mark_spell(r, node, cur, name, len);
 	if (make_record_fields(r, node, cur)) {
 		cimp_warn(r, "skipping C %s '%.*s': unsupported field type",
 				is_union ? "union" : "struct", (int)len, name);
@@ -344,6 +395,8 @@ static int make_enum_named (CImpRun *r, CXCursor cur, const char *name, uint16_t
 {
 	CXType base = clang_getCanonicalType(clang_getEnumDeclIntegerType(cur));
 	uint32_t node = make_top(r, NODE_ENUM_DEC, name, len, 0);
+
+	mark_spell(r, node, cur, name, len);
 	uint16_t tn;
 	TypeId id;
 
@@ -365,6 +418,24 @@ static int make_enum_named (CImpRun *r, CXCursor cur, const char *name, uint16_t
 	return 0;
 }
 
+static void make_anon_typedef (CImpRun *r, CDecl *d, CXType canon)
+{
+	CXCursor decl = clang_getTypeDeclaration(canon);
+
+	if (!clang_Cursor_isAnonymous(decl)) {
+		cimp_warn(r, "skipping C declaration '%.*s': unsupported typedef target",
+				(int)d->spell_len, d->spell);
+		d->skip = 1;
+		return;
+	}
+
+	int failed;
+	if (canon.kind == CXType_Record)
+		failed = make_record_named(r, decl, d->name, d->name_len);
+	else failed = make_enum_named(r, decl, d->name, d->name_len);
+	if (failed) d->skip = 1;
+}
+
 static void make_typedef (CImpRun *r, CDecl *d)
 {
 	CXType under = clang_getTypedefDeclUnderlyingType(d->cursor);
@@ -372,19 +443,7 @@ static void make_typedef (CImpRun *r, CDecl *d)
 	CDecl *target = cimp_decl_from_type(r, canon);
 
 	if ((canon.kind == CXType_Record || canon.kind == CXType_Enum) && !target) {
-		CXCursor decl = clang_getTypeDeclaration(canon);
-
-		if (!clang_Cursor_isAnonymous(decl)) {
-			cimp_warn(r, "skipping C declaration '%.*s': unsupported typedef target",
-					(int)d->spell_len, d->spell);
-			d->skip = 1;
-			return;
-		}
-		int failed;
-		if (canon.kind == CXType_Record)
-			failed = make_record_named(r, decl, d->name, d->name_len);
-		else failed = make_enum_named(r, decl, d->name, d->name_len);
-		if (failed) d->skip = 1;
+		make_anon_typedef(r, d, canon);
 		return;
 	}
 	if (target && (target->kind == CDECL_RECORD || target->kind == CDECL_ENUM)
@@ -392,6 +451,8 @@ static void make_typedef (CImpRun *r, CDecl *d)
 			&& memcmp(target->name, d->name, d->name_len) == 0)
 		return;
 	uint32_t node = make_top(r, NODE_TYPE_DEC, d->name, d->name_len, 0);
+
+	cimp_ns_spell(r, node, d->name, d->name_len);
 	uint16_t tn;
 	TypeId id;
 

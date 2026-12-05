@@ -34,6 +34,7 @@ typedef struct ImportModule {
 	uint8_t has_init;
 	uint8_t direct;
 	uint8_t loading;
+	uint8_t c_namespace;
 } ImportModule;
 
 typedef struct ImportAlias {
@@ -52,7 +53,11 @@ typedef struct ImportBinding {
 
 struct Compiler;
 struct CompilerOpts;
+struct CImportNamespace;
+struct Sema;
+struct Arena;
 
+uint32_t imports_add_c_namespace (struct Sema *s, struct Arena *a, const char *name, uint16_t len, struct CImportNamespace *ns);
 int imports_load (struct Compiler *c, const struct CompilerOpts *opts);
 
 #endif

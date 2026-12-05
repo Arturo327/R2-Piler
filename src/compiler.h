@@ -26,6 +26,7 @@ typedef struct CompilerOpts {
 	int c_include_count;
 	const char **c_defines;
 	int c_define_count;
+	int c_quiet;
 	Arch arch;
 	OptLevel opt_level;
 

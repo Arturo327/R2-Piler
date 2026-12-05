@@ -9,6 +9,7 @@
 void compiler_init (Compiler *comp)
 {
 	memset(comp, 0, sizeof(*comp));
+	comp->sema.cimport = &comp->cimport;
 	init_types();
 	arena_init(&comp->arena);
 	arena_init(&comp->ast_arena);

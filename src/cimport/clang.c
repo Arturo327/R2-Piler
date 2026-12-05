@@ -4,15 +4,6 @@
 
 #include "cimport/internal.h"
 
-char *cimp_copy (Arena *a, const char *s, uint16_t len)
-{
-	char *out = arena_alloc(a, (size_t)len + 1);
-
-	if (len) memcpy(out, s, len);
-	out[len] = '\0';
-	return out;
-}
-
 char *cimp_cxstr (Arena *a, CXString s, uint16_t *len)
 {
 	const char *text = clang_getCString(s);

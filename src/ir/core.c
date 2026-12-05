@@ -434,9 +434,10 @@ static uint8_t main_style (IR *ir, ASTNode *n)
 	return t == TYPE_i64 ? MAIN_ARGC64 : MAIN_ARGC32;
 }
 
-static char *fn_symbol (IR *ir, ASTNode *n, int is_extern)
+static char *fn_symbol (IR *ir, ASTNode *n, int is_extern, Symbol *sym)
 {
 	uint32_t idx = (uint32_t)(n - ir->ast->nodes);
+	if (sym->link) return (char *)sym->link;
 	char *base = decl_symbol(ir, n, is_extern, "pf", "f");
 
 	if (is_extern || (n->flags & NODE_FLAG_EXPORT)) return base;
@@ -469,7 +470,7 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 	fn.is_pub = method ? method_public(ir, n, sym)
 			: (n->flags & NODE_FLAG_PUB) != 0;
 	fn.sym = method ? method_symbol(ir, n, sym)
-			: fn_symbol(ir, n, fn.is_extern);
+			: fn_symbol(ir, n, fn.is_extern, sym);
 	if (!method && !fn.is_extern && n->len == 4 && !memcmp(n->str, "main", 4))
 		ir->main_style = main_style(ir, n);
 	return push_fn(ir, &fn);
@@ -484,7 +485,8 @@ static uint32_t declare_global (IR *ir, ASTNode *n, Symbol *sym)
 	global.is_extern = n->type == NODE_EXTERN_VAR_DEC
 			|| (n->flags & NODE_FLAG_IMPORTED);
 	global.is_pub = (n->flags & NODE_FLAG_PUB) != 0;
-	global.sym = decl_symbol(ir, n, global.is_extern, "pv", "v");
+	global.sym = sym->link ? (char *)sym->link
+			: decl_symbol(ir, n, global.is_extern, "pv", "v");
 	return push_global(ir, &global);
 }
 

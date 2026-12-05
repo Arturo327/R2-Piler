@@ -200,7 +200,9 @@ uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
 
 	int aggregate = decl->data_type != TYPE_ERROR
 			&& type_is_aggregate(decl->data_type);
+	const char *link = s->depth == 0 ? sema_import_link(s, decl_node) : NULL;
 
+	if (link) sym.link = link;
 	if (kind == SYMBOL_PARAM || (kind == SYMBOL_VAR && (decl->child != NO_NODE
 			|| decl->type == NODE_EXTERN_VAR_DEC || aggregate
 			|| (decl->flags & NODE_FLAG_IMPORTED))))

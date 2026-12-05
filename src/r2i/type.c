@@ -30,12 +30,15 @@ void r2i_build_types (R2i *r)
 		ASTNode *n = ast->nodes + idx;
 		const char *kind = type_kind_sym(n);
 
-		if (!kind || n->sym == NO_SYMBOL || (n->flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT)))
-			continue;
+		if (n->sym == NO_SYMBOL) continue;
 		TypeId id = table->symbols[n->sym].type;
 
 		if (id == TYPE_ERROR || id >= type_count) continue;
-		if (n->flags & NODE_FLAG_EXPORT) {
+		if (n->flags & NODE_FLAG_C_IMPORT) {
+			if (kind) r->type_syms[id] = (char *)n->str;
+		} else if (!kind || (n->flags & NODE_FLAG_IMPORTED)) {
+			continue;
+		} else if (n->flags & NODE_FLAG_EXPORT) {
 			r->type_syms[id] = mangle_plain(r->ir->arena, n->str, n->len);
 		} else {
 			MangleName m = { .kind = kind, .mod = r->ir->mod,

@@ -31,6 +31,8 @@ typedef struct PreArg {
 	TypeId type;
 } PreArg;
 
+struct CImport;
+
 typedef struct Sema {
 	SymbolTable table;
 
@@ -99,6 +101,7 @@ typedef struct Sema {
 
 	char **c_headers;
 	uint16_t c_header_count;
+	struct CImport *cimport;
 
 	ImportLink *links;
 	uint32_t link_count;

@@ -124,20 +124,16 @@ void x86_make_str_local (X86Fn *f, IRInstr *i)
 			reg_name(val, size), off, f->base);
 }
 
-uint32_t x86_ld_ptr_scratch (X86Fn *f, IRInstr *i, const int8_t *h)
+uint32_t x86_ld_ptr_scratch (const int8_t *h)
 {
-	(void)f;
-	(void)i;
 	uint32_t n = h[SC_SRC1] < 0;
 
 	if (h[SC_DST] == VR_SPILL) n++;
 	return n;
 }
 
-uint32_t x86_str_ptr_scratch (X86Fn *f, IRInstr *i, const int8_t *h)
+uint32_t x86_str_ptr_scratch (const int8_t *h)
 {
-	(void)f;
-	(void)i;
 	return (uint32_t)(h[SC_SRC1] < 0) + (uint32_t)(h[SC_SRC2] < 0);
 }
 
