@@ -25,6 +25,8 @@ static void print_help (const char *build)
 	printf("    -o|--out FILE           Output assembly path (default: <source>.s). '-' for stdout\n");
 	printf("    -m|--modules-dir DIR    Directory for generated .r2i files (default: modules)\n");
 	printf("    -p|--path DIR           Extra directory to search for imported .r2i files (repeatable)\n");
+	printf("    -I|--c-include DIR      Extra directory to search for C headers (repeatable)\n");
+	printf("    -D|--c-define NAME[=V]  Define a macro while parsing C headers (repeatable)\n");
 	printf("    -n|--no-r2i             Do not generate the .r2i interface file\n");
 	printf("    -g|--dwarf              Emit source-line debug information (.file/.loc)\n");
 	printf("    -H|--header[=DIR]       Generate a C/C++ header in DIR (default: include)\n");
@@ -34,8 +36,8 @@ static void print_help (const char *build)
 	printf("    -T|--dump-tokens        Prints your code tokens to stdout\n");
 	printf("    -A|--dump-ast           Prints the parsed AST to stdout\n");
 	printf("    -S|--dump-symbols       Prints the resolved symbol table to stdout\n");
-	printf("    -I|--dump-ir            Prints the generated IR to stdout\n");
-	printf("    -D|--dump-opt           Prints the optimized IR to stdout\n");
+	printf("    -R|--dump-ir            Prints the generated IR to stdout\n");
+	printf("    -P|--dump-opt           Prints the optimized IR to stdout\n");
 }
 
 typedef struct ArchAlias {
@@ -53,6 +55,8 @@ static const struct option long_options[] = {
 	{"out", required_argument, 0, 'o'},
 	{"modules-dir", required_argument, 0, 'm'},
 	{"path", required_argument, 0, 'p'},
+	{"c-include", required_argument, 0, 'I'},
+	{"c-define", required_argument, 0, 'D'},
 	{"no-r2i", no_argument, 0, 'n'},
 	{"dwarf", no_argument, 0, 'g'},
 	{"header", optional_argument, 0, 'H'},
@@ -65,8 +69,8 @@ static const struct option long_options[] = {
 	{"dump-tokens", no_argument, 0, 'T'},
 	{"dump-ast", no_argument, 0, 'A'},
 	{"dump-symbols", no_argument, 0, 'S'},
-	{"dump-ir", no_argument, 0, 'I'},
-	{"dump-opt", no_argument, 0, 'D'},
+	{"dump-ir", no_argument, 0, 'R'},
+	{"dump-opt", no_argument, 0, 'P'},
 	{"opt", optional_argument, 0, 'O'},
 	{0, 0, 0, 0}
 };
@@ -157,9 +161,40 @@ typedef struct OptCtx {
 	const char ***paths;
 	int *path_count;
 	int *path_cap;
+	const char ***c_includes;
+	int *c_include_count;
+	int *c_include_cap;
+	const char ***c_defines;
+	int *c_define_count;
+	int *c_define_cap;
 	int *interp;
 	int *opt_spec;
 } OptCtx;
+
+static void push_opt (const char ***arr, int *count, int *cap, char *arg)
+{
+	if (*count == *cap) {
+		int next = *cap ? *cap * 2 : 4;
+		const char **grown = realloc(*arr, sizeof(char *) * (size_t)next);
+
+		if (!grown) {
+			fprintf(stderr, "Not enough memory\n");
+			exit(1);
+		}
+		*arr = grown;
+		*cap = next;
+	}
+	(*arr)[(*count)++] = arg;
+}
+
+static void push_checked (const char ***arr, int *count, int *cap, char *arg, const char *what)
+{
+	if (!arg[0]) {
+		fprintf(stderr, "Error: --%s cannot be empty\n", what);
+		exit(1);
+	}
+	push_opt(arr, count, cap, arg);
+}
 
 static void handle_value_opt (OptCtx *c, int opt, char *arg)
 {
@@ -173,25 +208,15 @@ static void handle_value_opt (OptCtx *c, int opt, char *arg)
 		}
 		c->args->r2i_dir = arg;
 		break;
-	case 'p': {
-		if (!arg[0]) {
-			fprintf(stderr, "Error: --path cannot be empty\n");
-			exit(1);
-		}
-		if (*c->path_count == *c->path_cap) {
-			int next = *c->path_cap ? *c->path_cap * 2 : 4;
-			const char **grown = realloc(*c->paths, sizeof(char *) * (size_t)next);
-
-			if (!grown) {
-				fprintf(stderr, "Not enough memory\n");
-				exit(1);
-			}
-			*c->paths = grown;
-			*c->path_cap = next;
-		}
-		(*c->paths)[(*c->path_count)++] = arg;
+	case 'p':
+		push_checked(c->paths, c->path_count, c->path_cap, arg, "path");
 		break;
-	}
+	case 'I':
+		push_checked(c->c_includes, c->c_include_count, c->c_include_cap, arg, "c-include");
+		break;
+	case 'D':
+		push_checked(c->c_defines, c->c_define_count, c->c_define_cap, arg, "c-define");
+		break;
 	case 'H':
 		c->args->header = 1;
 		if (arg && arg[0] == '=') arg++;
@@ -219,8 +244,8 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 	case 'T': c->args->dump_tokens = 1; break;
 	case 'A': c->args->dump_ast = 1; break;
 	case 'S': c->args->dump_symbols = 1; break;
-	case 'I': c->args->dump_ir = 1; break;
-	case 'D': c->args->dump_opt = 1; break;
+	case 'R': c->args->dump_ir = 1; break;
+	case 'P': c->args->dump_opt = 1; break;
 	case ':':
 		fprintf(stderr, "Option '-%c' requires an argument.\n", optopt);
 		exit(1);
@@ -231,26 +256,41 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 	}
 }
 
+static void parse_opts (OptCtx *ctx, int argc, char *argv[])
+{
+	const char *short_opts = ":TRASPO::o:m:p:na:ehvH::VFgI:D:";
+	int opt;
+
+	opterr = 0;
+	while ((opt = getopt_long(argc, argv, short_opts, long_options, NULL)) != -1) {
+		if (opt == 'o' || opt == 'm' || opt == 'p' || opt == 'H'
+				|| opt == 'a' || opt == 'O' || opt == 'I' || opt == 'D')
+			handle_value_opt(ctx, opt, optarg);
+		else handle_flag_opt(ctx, opt, argv[0], argv[optind - 1]);
+	}
+}
+
 static CompilerOpts parse_args (int argc, char *argv[])
 {
 	CompilerOpts args = { .r2i_dir = "modules", .header_dir = "include",
 			.arch = ARCH_X86_64, .opt_level = OPT_BASIC, .r2i = 1 };
-	int opt;
 	int interp = 0;
 	int opt_spec = 0;
 	const char **paths = NULL;
 	int path_count = 0;
 	int path_cap = 0;
-	OptCtx ctx = { &args, &paths, &path_count, &path_cap, &interp, &opt_spec };
+	const char **c_includes = NULL;
+	int c_include_count = 0;
+	int c_include_cap = 0;
+	const char **c_defines = NULL;
+	int c_define_count = 0;
+	int c_define_cap = 0;
+	OptCtx ctx = { &args, &paths, &path_count, &path_cap,
+			&c_includes, &c_include_count, &c_include_cap,
+			&c_defines, &c_define_count, &c_define_cap,
+			&interp, &opt_spec };
 
-	opterr = 0;
-	const char *short_opts = ":TIASDO::o:m:p:na:ehvH::VFg";
-	while ((opt = getopt_long(argc, argv, short_opts, long_options, NULL)) != -1) {
-		if (opt == 'o' || opt == 'm' || opt == 'p' || opt == 'H'
-				|| opt == 'a' || opt == 'O')
-			handle_value_opt(&ctx, opt, optarg);
-		else handle_flag_opt(&ctx, opt, argv[0], argv[optind - 1]);
-	}
+	parse_opts(&ctx, argc, argv);
 	if (args.dump_tokens + args.dump_ast + args.dump_symbols
 			+ args.dump_ir + args.dump_opt > 1)
 		fprintf(stderr, "Warning: multiple dump flags given; only the first stage will be printed\n");
@@ -259,6 +299,10 @@ static CompilerOpts parse_args (int argc, char *argv[])
 	if (args.dump_opt && !opt_spec) args.opt_level = OPT_FULL;
 	args.import_paths = paths;
 	args.import_path_count = path_count;
+	args.c_include_paths = c_includes;
+	args.c_include_count = c_include_count;
+	args.c_defines = c_defines;
+	args.c_define_count = c_define_count;
 	return args;
 }
 
@@ -273,5 +317,7 @@ int main (int argc, char *argv[])
 	compiler_destroy(&comp);
 	if (opts.out_owned) free(opts.out);
 	free((void *)opts.import_paths);
+	free((void *)opts.c_include_paths);
+	free((void *)opts.c_defines);
 	return status;
 }

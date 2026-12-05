@@ -70,6 +70,7 @@ typedef struct Lexer {
 void init_lexer (Lexer *lexer, char *src, Arena *arena, ErrorReporter *err);
 void print_escaped (const char *s, size_t len, char quote);
 Token get_token (Lexer *l);
+int lexer_is_keyword (const char *str, uint16_t len);
 int dump_tokens (Lexer *l);
 
 #endif

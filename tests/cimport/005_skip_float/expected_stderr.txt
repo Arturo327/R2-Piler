@@ -1,0 +1,4 @@
+app.r2:1:10: WARNING: skipping C declaration 'scale': unsupported parameter or return type
+      1 | import C "float.h";
+        |          ^~~~~~~
+0 errors, 1 warning

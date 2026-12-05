@@ -284,6 +284,15 @@ int r2i_has_init (IR *ir)
 	return 0;
 }
 
+static void r2i_make_c_imports (R2i *r, Sema *sema)
+{
+	if (!sema->c_header_count) return;
+	r2i_printf(r, "// c-imports:");
+	for (uint16_t i = 0; i < sema->c_header_count; i++)
+		r2i_printf(r, "%s%s", i ? ", " : " ", sema->c_headers[i]);
+	r2i_printf(r, "\n");
+}
+
 int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *dir)
 {
 	uint8_t dwarf = r->dwarf;
@@ -316,6 +325,7 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 		first = 0;
 	}
 	r2i_printf(r, "\n");
+	r2i_make_c_imports(r, sema);
 	if (r->dwarf) r2i_make_decl_positions(r);
 	sb_print_meta(&r->code, &r->len, &r->cap, r->sema, 1);
 	r2i_make_decls(r);

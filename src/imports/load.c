@@ -933,6 +933,7 @@ static uint32_t *collect_import_nodes (Compiler *c, uint32_t *count)
 			idx = ast->nodes[idx].next_bro) {
 		uint8_t type = ast->nodes[idx].type;
 
+		if (type == NODE_IMPORT_DEC && ast->nodes[idx].op) continue;
 		if (type != NODE_IMPORT_DEC && type != NODE_FROM_DEC) continue;
 		if (n >= cap) {
 			uint32_t old = cap;

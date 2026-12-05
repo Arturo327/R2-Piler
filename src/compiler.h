@@ -12,6 +12,7 @@
 #include "mangle/mangle.h"
 #include "r2i/r2i.h"
 #include "header/header.h"
+#include "cimport/cimport.h"
 
 typedef struct CompilerOpts {
 	char *path;
@@ -21,6 +22,10 @@ typedef struct CompilerOpts {
 	const char *header_dir;
 	const char **import_paths;
 	int import_path_count;
+	const char **c_include_paths;
+	int c_include_count;
+	const char **c_defines;
+	int c_define_count;
 	Arch arch;
 	OptLevel opt_level;
 
@@ -50,6 +55,7 @@ typedef struct Compiler {
 	Sema sema;
 	IR ir;
 	CodeGen codegen;
+	CImport cimport;
 
 	char *src;
 	const char *mod;

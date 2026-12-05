@@ -77,7 +77,9 @@ scope exit.
   public and `export` gives them a plain C-linkable name. `main` is
   `pub fn main() : i64` and may take C-style `argc`/`argv` (see `LANGUAGE.md`).
 - C interop: `extern fn` / `extern var` declarations refer to plain C symbols;
-  `export` declarations produce C/C++ headers with `-H`/`--header`.
+  `import C "header.h";` reads a C header through libclang and declares its functions,
+  globals, structs/unions, enums and typedefs in the current file; `export` declarations
+  produce C/C++ headers with `-H`/`--header`.
 - Short-circuit `&&` and `||`, the ternary `cond ? a : b`, and strict
   diagnostics with `file:line:column` locations.
 - Compiles to x86-64 AT&T assembly (System V AMD64 ABI) that links with `gcc`.
@@ -93,6 +95,8 @@ scope exit.
 
 - A C compiler (the Makefile defaults to `gcc`).
 - `make`.
+- The libclang development files (`libclang-dev` on Debian/Ubuntu); the compiler links
+  libclang for `import C`.
 - `valgrind` in `PATH` only if you want to run `make bench` (the assembly suite
   uses callgrind to report deterministic instruction counts).
 
@@ -169,10 +173,10 @@ src/
 ├── imports/             .r2i reader and import lookup
 ├── r2i/                 .r2i writer
 ├── header/              C/C++ header writer
+├── cimport/             C header reader (libclang)
 ├── mangle/              module names and symbol mangling
 ├── ir/                  IR generation, CFG/liveness and optimizer (opts/)
-├── codegen/             backend framework, register allocation (regalloc/)
-│                        and the x86-64 emitter (x86-64/)
+├── codegen/             backend framework, register allocation (regalloc/) and the x86-64 emitter (x86-64/)
 └── util/                small shared helpers
 ```
 

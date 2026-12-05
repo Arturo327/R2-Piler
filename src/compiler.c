@@ -167,7 +167,12 @@ static int compile_sema (Compiler *c, CompilerOpts *opts)
 		print_err_count(c);
 		return 1;
 	}
+	if (cimport_run(c, opts)) {
+		print_err_count(c);
+		return 1;
+	}
 	sema_run(&c->sema);
+	cimport_post_sema(c);
 
 	if (opts->dump_symbols) {
 		dump_symbols(&c->sema);

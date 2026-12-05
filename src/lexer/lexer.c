@@ -496,6 +496,16 @@ static int cmp_keywords (const void *a, const void *b)
 	return memcmp(key->str, kw->name, key->len);
 }
 
+static TokenType id_keyword (char *str, size_t length);
+
+int lexer_is_keyword (const char *str, uint16_t len)
+{
+	TokenType type = id_keyword((char *)str, len);
+
+	if (type == TOK_ID) return 0;
+	return 1;
+}
+
 static TokenType id_keyword (char *str, size_t length)
 {
 	KeywordKey key = { .str = str, .len = length };

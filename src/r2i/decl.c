@@ -129,7 +129,7 @@ void r2i_make_decl_positions (R2i *r)
 			idx = ast->nodes[idx].next_bro) {
 		ASTNode *n = ast->nodes + idx;
 
-		if (!(n->flags & NODE_FLAG_PUB) || (n->flags & NODE_FLAG_IMPORTED)) continue;
+		if (!(n->flags & NODE_FLAG_PUB) || (n->flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT))) continue;
 		if (n->sym == NO_SYMBOL) continue;
 		Symbol *s = r->ir->symtab->symbols + n->sym;
 		const char *name = s->name;
@@ -151,7 +151,7 @@ void r2i_make_decls (R2i *r)
 	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
 			idx = ast->nodes[idx].next_bro) {
 		if ((ast->nodes[idx].flags & NODE_FLAG_PUB)
-				&& !(ast->nodes[idx].flags & NODE_FLAG_IMPORTED))
+				&& !(ast->nodes[idx].flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT)))
 			r2i_make_decl(r, ast->nodes + idx);
 	}
 }

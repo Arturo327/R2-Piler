@@ -19,6 +19,8 @@
 #   stderr <file>         expected stderr of the LAST build, case-relative
 #   contains <text>       last assembly must contain this literal (repeatable)
 #   absent <text>         last assembly must not contain this literal (repeatable)
+#   file_contains <file> <text>
+#                         workspace file must contain this literal (repeatable)
 #   run <asm> [<asm>...]  files to link and run
 #   run_exit <n>          expected exit status of the linked program (implies run)
 #
@@ -124,6 +126,10 @@ run_case() { # conf
 		stderr) stderr_exp="$case_dir/$val";;
 		contains) printf '1 %s\n' "$val" >>"$checks";;
 		absent) printf '0 %s\n' "$val" >>"$checks";;
+		file_contains) {
+			file=${val%% *}; text=${val#* }
+			grep -Fq -- "$text" "$ws/$file" || { echo "  $file lacks '$text'"; ok=0; }
+		};;
 		run) run_list=$(expand "$val");;
 		run_exit) run_exit=$val;;
 		*) echo "FAIL $name: unknown directive '$key'"; ok=0;;

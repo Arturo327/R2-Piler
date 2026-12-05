@@ -97,6 +97,9 @@ typedef struct Sema {
 	uint32_t binding_cap;
 	NameIndex binding_index;
 
+	char **c_headers;
+	uint16_t c_header_count;
+
 	ImportLink *links;
 	uint32_t link_count;
 	uint32_t link_cap;

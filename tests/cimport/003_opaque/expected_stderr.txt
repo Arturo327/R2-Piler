@@ -1,0 +1,4 @@
+app.r2:1:10: WARNING: C struct 'Flags' imported as an opaque type (size 4, align 4)
+      1 | import C "bits.h";
+        |          ^~~~~~
+0 errors, 1 warning

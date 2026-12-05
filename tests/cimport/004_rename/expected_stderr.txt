@@ -1,0 +1,4 @@
+app.r2:1:10: WARNING: C type 'foo' was renamed to 'foo_t' to avoid a name collision
+      1 | import C "coll.h";
+        |          ^~~~~~
+0 errors, 1 warning

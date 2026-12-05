@@ -60,12 +60,63 @@ static char *parse_module_name (Parser *p, const char *what, uint16_t *len)
 	return name;
 }
 
+static uint8_t import_language (Parser *p)
+{
+	Token tag = p->curr;
+
+	if (p->curr.type != TOK_ID) return 0;
+	advance(p);
+	if (tag.len == 1 && tag.str[0] == 'C') return IMPORT_LANG_C;
+	if (!p->panic_mode)
+		error_report(p->err, ERR_ERROR, token_loc(tag),
+				"unknown import language '%.*s'; use import \"module\"; for R2 modules",
+				(int)tag.len, tag.str);
+	p->panic_mode = 1;
+	return 0;
+}
+
+static void parse_language_import (Parser *p, uint32_t node)
+{
+	uint16_t lang = import_language(p);
+
+	p->ast.nodes[node].op = (uint8_t)lang;
+	if (p->curr.type != TOK_LIT_STR) {
+		module_path_error(p, "expected a header path string after the import language");
+		p->panic_mode = 1;
+		return;
+	}
+	if (!p->curr.len) {
+		module_path_error(p, "header path cannot be empty");
+		p->panic_mode = 1;
+		advance(p);
+		return;
+	}
+	p->ast.nodes[node].str = p->curr.str;
+	p->ast.nodes[node].len = p->curr.len;
+	p->ast.nodes[node].line = p->curr.line;
+	p->ast.nodes[node].col = p->curr.col;
+	advance(p);
+	if (p->curr.type == TOK_AS && !p->panic_mode) {
+		error_report(p->err, ERR_ERROR, token_loc(p->curr),
+				"'as' cannot be used with import C");
+		p->panic_mode = 1;
+	}
+}
+
 uint32_t parse_import (Parser *p, int root)
 {
 	Token kw = p->curr;
 
 	advance(p);
 	uint32_t node = new_node(p, NODE_IMPORT_DEC, kw.line, kw.col);
+
+	if (p->curr.type == TOK_ID) {
+		parse_language_import(p, node);
+		consume(p, TOK_SEMCOL, "expected ';' after the import");
+		if (!root) error_report(p->err, ERR_ERROR, token_loc(kw),
+				"import declarations are only allowed at the top level");
+		return node;
+	}
 
 	uint16_t len = 0;
 	char *name = parse_module_name(p,
