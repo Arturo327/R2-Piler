@@ -1,4 +1,4 @@
-tests/sema/205_operators_err_src.r2:10:5: ERROR: class 'B' already has operator '+'
+tests/sema/205_operators_err_src.r2:10:5: ERROR: class 'B' already has operator '+' with the same parameters
      10 |         op + (self, b : B) : B { return b; }
         |            ^
 tests/sema/205_operators_err_src.r2:11:5: ERROR: unary operator '!' takes only 'self'

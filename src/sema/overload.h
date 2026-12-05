@@ -22,7 +22,11 @@ typedef struct MethodRef {
 	int dot_form;
 } MethodRef;
 
-int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref,
-		uint32_t *chosen);
+int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *chosen);
+int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args,
+		uint32_t count, int checked, uint32_t *chosen);
+int sema_resolve_init (Sema *s, uint32_t idx, TypeId cls, uint32_t *chosen);
+void sema_report_op_overload (Sema *s, uint32_t idx, uint8_t op, int kind);
+void sema_report_init_overload (Sema *s, uint32_t idx, TypeId cls, int kind);
 
 #endif

@@ -99,6 +99,7 @@ void check_export_decls (Sema *s);
 
 void decl_class_methods (Sema *s, uint32_t idx);
 void check_class_methods (Sema *s, uint32_t idx);
+uint32_t class_decl_node (Sema *s, TypeId cls);
 uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t len, uint32_t after);
 void mark_read (Sema *s, uint32_t idx);
 uint32_t class_op_node (Sema *s, TypeId cls, uint8_t op);

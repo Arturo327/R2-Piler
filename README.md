@@ -44,7 +44,9 @@ scope exit.
   parameter signatures differ (the return type does not participate). Calls
   pick the cheapest candidate (exact type, untyped-literal fit, then implicit
   conversions) with deterministic tie-breaks; `p.m()` prefers instance methods
-  and `C::m(...)` associated ones.
+  and `C::m(...)` associated ones. Class operators (`op +`, `op []`, ...) and
+  initializers (`init`) are overloaded the same way, dispatched by the operand
+  and index types.
 - Arrays and slices of any rank: `arr a : T[N]` with `{...}` and string
   initializers, designated initializers, element-scaled indexing, `.len`,
   `sizeof`, decay to `ptr T`, slice parameters `T[]` and fixed-size array

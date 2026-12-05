@@ -1,0 +1,19 @@
+// r2i v1
+// source: $ROOT/a.r2
+// target: x86-64-sysv
+// module: 1a
+// has_dynamic_init: 0
+// imports:
+// depends:
+// total_imports:
+
+pub class _r2_s_1a_1V {
+	v : i64;
+	init (self);
+	init (self, v : i64);
+	op + (self, b : _r2_s_1a_1V) : _r2_s_1a_1V;
+	op + (self, k : i64) : _r2_s_1a_1V;
+	op [] (self, _i : i64) : ptr i64;
+	op [] (self, _i : i64, _j : i64) : ptr i64;
+};
+

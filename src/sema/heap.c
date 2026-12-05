@@ -132,9 +132,9 @@ TypeId check_new (Sema *s, uint32_t idx)
 	return new_result_type(s, idx, base, dims);
 }
 
-static void check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t init, uint32_t argc)
+static int check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *init, uint32_t argc)
 {
-	if (init != NO_NODE) {
+	if (*init != NO_NODE) {
 		ASTNode call = {0};
 
 		call.type = NODE_FN_CALL;
@@ -146,14 +146,23 @@ static void check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t ini
 		call.line = s->ast->nodes[idx].line;
 		call.col = s->ast->nodes[idx].col;
 		uint32_t call_idx = sema_new_node(s, &call);
+		uint32_t chosen = *init;
+		int picked = sema_resolve_init(s, call_idx, cls, &chosen);
 
-		check_ctor_args(s, call_idx, init);
+		if (picked >= 2) {
+			sema_report_init_overload(s, idx, cls, picked);
+			return 0;
+		}
+		*init = chosen;
+		check_ctor_args(s, call_idx, chosen);
+		if (picked == 1) sema_pre_args_clear(s);
 		s->ast->nodes[idx].child = s->ast->nodes[call_idx].child;
 	} else if (argc) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"class '%s' has no initializer; 'new' cannot take arguments",
 				types[cls].name);
 	}
+	return 1;
 }
 
 static TypeId check_ctor_class (Sema *s, uint32_t idx)
@@ -200,7 +209,10 @@ TypeId check_new_ctor (Sema *s, uint32_t idx)
 
 	uint32_t init = class_init_node(s, cls);
 
-	check_new_ctor_args(s, idx, cls, init, argc);
+	if (!check_new_ctor_args(s, idx, cls, &init, argc)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	n = s->ast->nodes + idx;
 	n->sym = init == NO_NODE ? NO_SYMBOL : s->ast->nodes[init].sym;
 	n->data_type = type_ptr_to(cls);

@@ -489,12 +489,51 @@ static TypeId check_index_lvalue(Sema *s, uint32_t idx, uint32_t base, uint32_t 
 	return elem;
 }
 
+static int index_pick_method (Sema *s, uint32_t idx, TypeId cls,
+		uint32_t first, uint32_t got, uint32_t *method)
+{
+	uint32_t *args = arena_alloc(s->arena, sizeof(uint32_t) * got);
+	uint32_t at = first;
+
+	for (uint32_t i = 0; i < got; i++) {
+		args[i] = at;
+		at = s->ast->nodes[at].next_bro;
+	}
+	int picked = sema_resolve_op(s, cls, OP_INDEX, args, got, 0, method);
+
+	if (picked < 2) return picked;
+	sema_report_op_overload(s, idx, OP_INDEX, picked);
+	s->ast->nodes[idx].data_type = TYPE_ERROR;
+	return -1;
+}
+
+static TypeId index_op_result (Sema *s, uint32_t idx, uint32_t base, uint32_t first, uint32_t method)
+{
+	TypeId ret = s->table.symbols[s->ast->nodes[method].sym].type;
+	TypeId repr = type_ptr_repr(ret);
+
+	if (repr == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"operator '[]' must return a pointer type");
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	TypeId elem = types[repr].base;
+	TypeId elem_u = type_canon(type_unconst_of(elem));
+
+	if (elem_u == TYPE_VOID || type_kind(elem_u) == TK_FN)
+		return check_index_value(s, idx, base, first, method);
+	return check_index_lvalue(s, idx, base, first, method, elem);
+}
+
 static TypeId check_index_op (Sema *s, uint32_t idx, uint32_t base,
 		TypeId cls, uint32_t first)
 {
 	uint32_t method = class_op_node(s, cls, OP_INDEX);
 	uint32_t got = index_arg_count(s, first);
 	ASTNode *n = s->ast->nodes + idx;
+	int picked = 0;
+	TypeId result;
 
 	if (method == NO_NODE) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
@@ -503,30 +542,23 @@ static TypeId check_index_op (Sema *s, uint32_t idx, uint32_t base,
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
+	if (got) {
+		picked = index_pick_method(s, idx, cls, first, got, &method);
+		if (picked < 0) return TYPE_ERROR;
+	}
 	check_op_visibility(s, method, idx);
 	reject_const_receiver(s, base, s->ast->nodes[base].data_type, "operator");
 	uint32_t want = index_op_params(s, method);
 	if (got != want) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator '[]' of class '%s' expects %u index%s, got %u",
 				types[cls].name, want, want == 1 ? "" : "es", got);
 		check_index_args(s, first);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
-		return TYPE_ERROR;
-	}
-	TypeId ret = s->table.symbols[s->ast->nodes[method].sym].type;
-	TypeId repr = type_ptr_repr(ret);
-	if (repr == TYPE_ERROR) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"operator '[]' must return a pointer type");
-		n->data_type = TYPE_ERROR;
-		return TYPE_ERROR;
-	}
-	TypeId elem = types[repr].base;
-	TypeId elem_u = type_canon(type_unconst_of(elem));
-	if (elem_u == TYPE_VOID || type_kind(elem_u) == TK_FN)
-		return check_index_value(s, idx, base, first, method);
-	return check_index_lvalue(s, idx, base, first, method, elem);
+		result = TYPE_ERROR;
+	} else result = index_op_result(s, idx, base, first, method);
+	if (picked == 1) sema_pre_args_clear(s);
+	return result;
 }
 
 static int index_kind_ok (Sema *s, uint32_t idx, TypeKind kind, TypeId target)

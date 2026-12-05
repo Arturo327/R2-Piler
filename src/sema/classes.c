@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint32_t class_decl_node (Sema *s, TypeId cls)
+uint32_t class_decl_node (Sema *s, TypeId cls)
 {
 	if (type_kind(cls) != TK_CLASS) return NO_NODE;
 
@@ -182,7 +182,7 @@ static int reject_normal_special (Sema *s, uint32_t fn_idx, TypeId owner)
 	return 1;
 }
 
-static int class_has_init_before (Sema *s, TypeId owner, uint32_t fn_idx)
+static int class_init_same_signature (Sema *s, TypeId owner, uint32_t fn_idx)
 {
 	uint32_t decl = class_decl_node(s, owner);
 
@@ -190,7 +190,9 @@ static int class_has_init_before (Sema *s, TypeId owner, uint32_t fn_idx)
 			m = s->ast->nodes[m].next_bro) {
 		ASTNode *fn = s->ast->nodes + m;
 
-		if (fn->type == NODE_FN_DEC && (fn->flags & NODE_FLAG_INIT)) return 1;
+		if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_INIT)) continue;
+		if (fn->sym == NO_SYMBOL) continue;
+		if (fn_signatures_equal(s, m, fn_idx)) return 1;
 	}
 	return 0;
 }
@@ -318,7 +320,7 @@ static uint32_t fn_param_count (Sema *s, uint32_t fn_idx)
 	return count;
 }
 
-static int class_has_op_before (Sema *s, TypeId owner, uint32_t fn_idx, uint8_t op)
+static int class_op_same_signature (Sema *s, TypeId owner, uint32_t fn_idx, uint8_t op)
 {
 	uint32_t decl = class_decl_node(s, owner);
 
@@ -326,7 +328,9 @@ static int class_has_op_before (Sema *s, TypeId owner, uint32_t fn_idx, uint8_t 
 			m = s->ast->nodes[m].next_bro) {
 		ASTNode *fn = s->ast->nodes + m;
 
-		if (fn->type == NODE_FN_DEC && fn->op == op) return 1;
+		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+		if (fn->sym == NO_SYMBOL) continue;
+		if (fn_signatures_equal(s, m, fn_idx)) return 1;
 	}
 	return 0;
 }
@@ -472,14 +476,8 @@ static void register_op_method (Sema *s, uint32_t fn_idx, TypeId owner)
 
 static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 {
-	ASTNode *fn = s->ast->nodes + fn_idx;
+	uint8_t op = s->ast->nodes[fn_idx].op;
 
-	if (class_has_op_before(s, owner, fn_idx, fn->op)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn),
-				"class '%s' already has operator '%s'", types[owner].name,
-				op_spelling(fn->op));
-		return;
-	}
 	mark_class_self(s, fn_idx, owner);
 	if (!class_fn_has_self(s, fn_idx)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
@@ -488,6 +486,12 @@ static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 	}
 	if (!op_params_ok(s, fn_idx)) return;
 	resolve_fn_types(s, fn_idx);
+	if (class_op_same_signature(s, owner, fn_idx, op)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
+				"class '%s' already has operator '%s' with the same parameters",
+				types[owner].name, op_spelling(op));
+		return;
+	}
 	if (!op_types_ok(s, fn_idx, owner)) return;
 	register_op_method(s, fn_idx, owner);
 }
@@ -507,11 +511,6 @@ static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 		error_report(s->err, ERR_ERROR, node_loc(fn),
 				is_init ? "an initializer cannot be private"
 				: "a destructor cannot be private");
-	if (is_init && class_has_init_before(s, owner, fn_idx)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn),
-				"class '%s' already has an initializer", types[owner].name);
-		return;
-	}
 	if (is_destroy && class_has_destroy_before(s, owner, fn_idx)) {
 		error_report(s->err, ERR_ERROR, node_loc(fn),
 				"class '%s' already has a destructor", types[owner].name);
@@ -524,6 +523,12 @@ static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 				"an initializer must take 'self' as its first parameter");
 	if (is_destroy && !destroy_params_ok(s, fn_idx)) return;
 	resolve_fn_types(s, fn_idx);
+	if (is_init && class_init_same_signature(s, owner, fn_idx)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
+				"class '%s' already has an initializer with the same parameters",
+				types[owner].name);
+		return;
+	}
 	register_class_method(s, fn_idx, owner);
 }
 
@@ -770,8 +775,19 @@ TypeId sema_class_reverse (Sema *s, uint32_t idx, uint8_t op, int *handled)
 
 	if (method == NO_NODE) return TYPE_ERROR;
 	*handled = 1;
+	uint32_t arg = left;
+	int picked = sema_resolve_op(s, cls, op, &arg, 1, 1, &method);
+
+	if (picked >= 2) {
+		sema_report_op_overload(s, idx, op, picked);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	check_op_visibility(s, method, idx);
-	return reverse_op_call(s, idx, method);
+	TypeId type = reverse_op_call(s, idx, method);
+
+	if (picked == 1) sema_pre_args_clear(s);
+	return type;
 }
 
 static uint32_t make_not_node (Sema *s, uint32_t child, uint16_t line, uint16_t col);
@@ -802,43 +818,80 @@ static TypeId fieldwise_comparison (Sema *s, uint32_t idx, uint32_t receiver, ui
 	return TYPE_i64;
 }
 
+static int resolve_op_method (Sema *s, uint32_t idx, TypeId cls, uint8_t op,
+		uint32_t args, uint32_t *method)
+{
+	uint32_t chosen = *method;
+	int picked = sema_resolve_op(s, cls, op, &args, 1, 0, &chosen);
+
+	if (picked < 2) {
+		*method = chosen;
+		return picked;
+	}
+	sema_report_op_overload(s, idx, op, picked);
+	s->ast->nodes[idx].data_type = TYPE_ERROR;
+	return -1;
+}
+
+static int class_compare_fallback (Sema *s, uint32_t idx, uint32_t receiver,
+		uint32_t args, TypeId cls, uint8_t op, int *checked)
+{
+	uint8_t other = op == OP_EQ ? OP_NE : OP_EQ;
+	uint32_t alt = class_op_node(s, cls, other);
+	int picked = 0;
+
+	if (alt != NO_NODE && args != NO_NODE) {
+		picked = resolve_op_method(s, idx, cls, other, args, &alt);
+		if (picked < 0) return 1;
+	}
+	if (alt != NO_NODE) {
+		check_op_visibility(s, alt, idx);
+		derive_comparison(s, idx, receiver, args, alt);
+		if (picked == 1) sema_pre_args_clear(s);
+		return 1;
+	}
+	TypeId rhs = args == NO_NODE ? TYPE_ERROR : check_expr(s, args);
+
+	*checked = 1;
+	if (class_of(rhs) != cls) return 0;
+	fieldwise_comparison(s, idx, receiver, args, op);
+	return 1;
+}
+
 TypeId sema_class_operator (Sema *s, uint32_t idx, uint32_t args, uint8_t op, int *handled)
 {
 	uint32_t receiver = s->ast->nodes[idx].child;
 	TypeId cls = class_of(s->ast->nodes[receiver].data_type);
+	int checked = 0;
+	int picked = 0;
+	uint32_t method;
 
 	*handled = 0;
 	if (op == OP_NONE || cls == TYPE_ERROR) return TYPE_ERROR;
 	*handled = 1;
-	uint32_t method = class_op_node(s, cls, op);
-	int args_checked = 0;
-
-	if (method == NO_NODE && (op == OP_EQ || op == OP_NE)) {
-		uint8_t other = op == OP_EQ ? OP_NE : OP_EQ;
-		uint32_t alt = class_op_node(s, cls, other);
-
-		if (alt != NO_NODE) {
-			check_op_visibility(s, alt, idx);
-			return derive_comparison(s, idx, receiver, args, alt);
-		}
-		TypeId rhs = args == NO_NODE ? TYPE_ERROR : check_expr(s, args);
-
-		args_checked = 1;
-		if (class_of(rhs) == cls)
-			return fieldwise_comparison(s, idx, receiver, args, op);
+	method = class_op_node(s, cls, op);
+	if (method != NO_NODE && args != NO_NODE) {
+		picked = resolve_op_method(s, idx, cls, op, args, &method);
+		if (picked < 0) return TYPE_ERROR;
 	}
+	if (method == NO_NODE && (op == OP_EQ || op == OP_NE)
+			&& class_compare_fallback(s, idx, receiver, args, cls, op, &checked))
+		return s->ast->nodes[idx].data_type;
 	if (method == NO_NODE) {
 		const char *qual = unary_canon(op) ? "unary " : "";
 
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"class '%s' has no %soperator '%s'", types[cls].name, qual,
 				op_spelling(op));
-		if (args != NO_NODE && !args_checked) check_expr(s, args);
+		if (args != NO_NODE && !checked) check_expr(s, args);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
 	check_op_visibility(s, method, idx);
-	return sema_op_call(s, idx, receiver, args, method);
+	TypeId type = sema_op_call(s, idx, receiver, args, method);
+
+	if (picked == 1) sema_pre_args_clear(s);
+	return type;
 }
 
 static uint32_t make_not_node (Sema *s, uint32_t child, uint16_t line, uint16_t col)
@@ -865,11 +918,27 @@ static uint32_t truth_zero_literal (Sema *s, uint16_t line, uint16_t col)
 	return sema_new_node(s, &raw);
 }
 
-static int op_takes_zero (Sema *s, uint32_t method)
+static uint32_t class_op_zero (Sema *s, TypeId cls, uint8_t op)
 {
-	uint32_t operand = op_operand_param(s, method);
+	uint32_t decl = class_decl_node(s, cls);
+	uint32_t best = NO_NODE;
 
-	return operand != NO_NODE && is_integer_operand(s->ast->nodes[operand].data_type);
+	if (decl == NO_NODE) return NO_NODE;
+	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+		uint32_t operand;
+
+		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+		if (fn->sym == NO_SYMBOL) continue;
+		operand = op_operand_param(s, m);
+		if (operand == NO_NODE) continue;
+		TypeId type = s->ast->nodes[operand].data_type;
+
+		if (!is_integer_operand(type)) continue;
+		if (type_canon(type_unconst_of(type)) == TYPE_i64) return m;
+		if (best == NO_NODE) best = m;
+	}
+	return best;
 }
 
 static TypeId move_truth_into (Sema *s, uint32_t idx, uint32_t result, uint32_t next)
@@ -904,15 +973,15 @@ TypeId sema_truth_value (Sema *s, uint32_t idx, TypeId type)
 	int negate = 1;
 
 	if (cls == TYPE_ERROR) return type;
-	uint32_t ne = class_op_node(s, cls, OP_NE);
-	uint32_t eq = class_op_node(s, cls, OP_EQ);
+	uint32_t ne = class_op_zero(s, cls, OP_NE);
+	uint32_t eq = class_op_zero(s, cls, OP_EQ);
 	int compares = 1;
 	uint32_t method;
 
-	if (ne != NO_NODE && op_takes_zero(s, ne)) {
+	if (ne != NO_NODE) {
 		method = ne;
 		negate = 0;
-	} else if (eq != NO_NODE && op_takes_zero(s, eq)) {
+	} else if (eq != NO_NODE) {
 		method = eq;
 	} else {
 		method = class_op_node(s, cls, OP_NOT);
@@ -1072,13 +1141,24 @@ TypeId check_ctor_call (Sema *s, uint32_t idx, TypeId cls)
 {
 	uint32_t init = class_init_node(s, cls);
 	uint32_t argc = 0;
+	int picked = 0;
 
 	for (uint32_t a = s->ast->nodes[idx].child; a != NO_NODE;
 			a = s->ast->nodes[a].next_bro)
 		argc++;
 
 	if (init != NO_NODE) {
+		uint32_t chosen = init;
+
+		picked = sema_resolve_init(s, idx, cls, &chosen);
+		if (picked >= 2) {
+			sema_report_init_overload(s, idx, cls, picked);
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return TYPE_ERROR;
+		}
+		init = chosen;
 		check_ctor_args(s, idx, init);
+		if (picked == 1) sema_pre_args_clear(s);
 	} else if (argc) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"class '%s' has no initializer; '%.*s(...)' cannot take arguments",

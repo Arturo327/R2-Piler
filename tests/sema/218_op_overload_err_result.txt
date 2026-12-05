@@ -1,0 +1,75 @@
+class A [1:7] depth=0 size=8 align=8
+  field v type=i64 offset=0
+class B [14:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+class C [21:7] depth=0 size=8 align=8
+  field n type=i64 offset=0
+class D [28:7] depth=0 size=8 align=8
+  field n type=i64 offset=0
+class E [35:7] depth=0 size=8 align=8
+  field n type=i64 offset=0
+fn A::init [3:2] depth=0 type=void
+fn A::init [5:2] depth=0 type=void
+fn A::init [6:2] depth=0 type=void
+fn A::op$sub [7:5] depth=0 type=A
+fn A::op$add [9:5] depth=0 type=A
+fn A::op$add [10:5] depth=0 type=A
+fn B::init [16:2] depth=0 type=void
+fn B::op$eq [17:5] depth=0 type=i64
+fn B::op$eq [18:5] depth=0 type=i64
+fn C::init [23:2] depth=0 type=void
+fn C::op$index [24:5] depth=0 type=ptr i64
+fn C::op$index [25:5] depth=0 type=ptr i64
+fn D::init [30:2] depth=0 type=void
+fn D::op$mul [31:5] depth=0 type=D
+fn D::op$mul [32:5] depth=0 type=D
+fn E::init [37:2] depth=0 type=void
+fn E::op$add_assign [38:5] depth=0 type=void
+fn E::op$add_assign [39:5] depth=0 type=void
+fn E::op$add [40:5] depth=0 type=E
+fn main [43:8] depth=0 type=i64
+param self [3:8] depth=1 type=ptr A
+param self [5:8] depth=1 type=ptr A
+param x [5:14] depth=1 type=i32
+param self [6:8] depth=1 type=ptr A
+param x [6:14] depth=1 type=u32
+param self [7:8] depth=1 type=ptr A
+param k [7:14] depth=1 type=i64
+param self [9:8] depth=1 type=ptr A
+param k [9:14] depth=1 type=i32
+param self [10:8] depth=1 type=ptr A
+param k [10:14] depth=1 type=u32
+param self [16:8] depth=1 type=ptr B
+param self [17:9] depth=1 type=ptr B
+param k [17:15] depth=1 type=i64
+param self [18:9] depth=1 type=ptr B
+param k [18:15] depth=1 type=i32
+param self [23:8] depth=1 type=ptr C
+param self [24:9] depth=1 type=ptr C
+param i [24:15] depth=1 type=i32
+param self [25:9] depth=1 type=ptr C
+param i [25:15] depth=1 type=u32
+param self [30:8] depth=1 type=ptr D
+param self [31:8] depth=1 type=ptr D
+param k [31:14] depth=1 type=i32
+param self [32:8] depth=1 type=ptr D
+param k [32:14] depth=1 type=u32
+param self [37:8] depth=1 type=ptr E
+param self [38:9] depth=1 type=ptr E
+param k [38:15] depth=1 type=i32
+param self [39:9] depth=1 type=ptr E
+param k [39:15] depth=1 type=u32
+param self [40:8] depth=1 type=ptr E
+param k [40:14] depth=1 type=i64
+var a [44:6] depth=1 type=A
+var b [45:6] depth=1 type=A
+var c [46:6] depth=1 type=A
+var d [47:6] depth=1 type=D
+var e [48:6] depth=1 type=D
+var x [49:6] depth=1 type=B
+var y [50:6] depth=1 type=B
+var q [51:6] depth=1 type=i64
+var f [52:6] depth=1 type=E
+var g [53:6] depth=1 type=E
+var m [56:6] depth=1 type=C
+var _z [57:6] depth=1 type=i64

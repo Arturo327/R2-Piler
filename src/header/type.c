@@ -437,24 +437,11 @@ static void h_make_asserts (CHeader *h, TypeId id)
 static const char *h_method_link (CHeader *h, ASTNode *fn, TypeId id)
 {
 	Symbol *sym = h->ir->symtab->symbols + fn->sym;
-	Type *cls = types + id;
 	uint32_t idx = (uint32_t)(fn - h->ir->ast->nodes);
 
-	if (fn->op != OP_NONE) {
-		if (sym->link) return sym->link;
-		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
-				cls->len, op_canon(fn->op));
-	}
-	if (fn->flags & NODE_FLAG_INIT) {
-		if (sym->link) return sym->link;
-		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
-				cls->len, "init");
-	}
-	if (fn->flags & NODE_FLAG_DESTROY) {
-		if (sym->link) return sym->link;
-		return mangle_class_special(h->ir->arena, h->ir->mod, cls->name,
-				cls->len, "destroy");
-	}
+	if (fn->op != OP_NONE || (fn->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
+		return class_special_symbol(h->ir->arena, h->ir->ast, h->ir->mod,
+				id, idx, sym->link);
 	MangleMethod m = { sym->link, idx, id, 1 };
 
 	return method_symbol_name(h->ir->arena, h->ir->ast, h->ir->mod, &m);

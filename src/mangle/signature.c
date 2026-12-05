@@ -246,6 +246,49 @@ char *method_symbol_name (Arena *arena, AST *ast, const char *mod,
 			fn_signature_suffix(arena, ast, mod, m->fn_idx));
 }
 
+static int class_special_shared (AST *ast, TypeId owner, uint32_t fn_idx)
+{
+	ASTNode *fn = ast->nodes + fn_idx;
+	uint16_t special = fn->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY);
+	uint32_t decl, all = 0, pub = 0;
+	int priv = (fn->flags & NODE_FLAG_PRIV) != 0;
+
+	if (owner >= type_count) return 0;
+	decl = types[owner].decl;
+	if (decl >= ast->count || ast->nodes[decl].type != NODE_CLASS_DEC) return 0;
+	for (uint32_t m = ast->nodes[decl].child; m != NO_NODE;
+			m = ast->nodes[m].next_bro) {
+		ASTNode *d = ast->nodes + m;
+
+		if (d->type != NODE_FN_DEC || d->op != fn->op) continue;
+		if ((d->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)) != special) continue;
+		all++;
+		if (!(d->flags & NODE_FLAG_PRIV)) pub++;
+	}
+	return priv ? all > 1 : pub > 1;
+}
+
+char *class_special_symbol (Arena *arena, AST *ast, const char *mod,
+		TypeId owner, uint32_t fn_idx, const char *link)
+{
+	ASTNode *fn = ast->nodes + fn_idx;
+	const char *canon = op_canon(fn->op);
+	char *base;
+
+	if (fn->op == OP_NONE)
+		canon = (fn->flags & NODE_FLAG_INIT) ? "init" : "destroy";
+	if (link) {
+		base = (char *)link;
+	} else {
+		Type *cls = types + owner;
+
+		base = mangle_class_special(arena, mod, cls->name, cls->len, canon);
+	}
+	if (!class_special_shared(ast, owner, fn_idx)) return base;
+	return mangle_with_signature(arena, base,
+			fn_signature_suffix(arena, ast, mod, fn_idx));
+}
+
 int fn_name_shared (AST *ast, uint32_t scope_head, uint32_t fn_idx, int method)
 {
 	ASTNode *fn = ast->nodes + fn_idx;

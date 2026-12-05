@@ -152,18 +152,17 @@ void check_drop (Sema *s, uint32_t idx)
 	s->ast->nodes[idx].data_type = TYPE_VOID;
 }
 
-static uint32_t check_reset_args (Sema *s, uint32_t idx, TypeId cls,
-		uint32_t init, uint32_t args)
+static int check_reset_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *init, uint32_t *args)
 {
-	if (init == NO_NODE) {
-		for (uint32_t a = args; a != NO_NODE; a = s->ast->nodes[a].next_bro)
+	if (*init == NO_NODE) {
+		for (uint32_t a = *args; a != NO_NODE; a = s->ast->nodes[a].next_bro)
 			check_expr(s, a);
-		return args;
+		return 1;
 	}
 	ASTNode call = {0};
 
 	call.type = NODE_FN_CALL;
-	call.child = args;
+	call.child = *args;
 	call.str = (char *)types[cls].name;
 	call.len = types[cls].len;
 	call.sym = NO_SYMBOL;
@@ -172,9 +171,18 @@ static uint32_t check_reset_args (Sema *s, uint32_t idx, TypeId cls,
 	call.col = s->ast->nodes[idx].col;
 
 	uint32_t call_idx = sema_new_node(s, &call);
+	uint32_t chosen = *init;
+	int picked = sema_resolve_init(s, call_idx, cls, &chosen);
 
-	check_ctor_args(s, call_idx, init);
-	return s->ast->nodes[call_idx].child;
+	if (picked >= 2) {
+		sema_report_init_overload(s, idx, cls, picked);
+		return 0;
+	}
+	*init = chosen;
+	check_ctor_args(s, call_idx, chosen);
+	if (picked == 1) sema_pre_args_clear(s);
+	*args = s->ast->nodes[call_idx].child;
+	return 1;
 }
 
 void check_reset (Sema *s, uint32_t idx)
@@ -199,8 +207,8 @@ void check_reset (Sema *s, uint32_t idx)
 				"class '%s' has no initializer; 'reset' is not available",
 				types[cls].name);
 
-	args = check_reset_args(s, idx, cls, init, args);
-	if (destroy == NO_NODE || init == NO_NODE) {
+	if (!check_reset_args(s, idx, cls, &init, &args)
+			|| destroy == NO_NODE || init == NO_NODE) {
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}

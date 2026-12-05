@@ -1,0 +1,100 @@
+tests/sema/218_op_overload_err_src.r2:4:2: ERROR: class 'A' already has an initializer with the same parameters
+      4 |         init (self) { self.v = 1; }
+        |         ^~~~
+tests/sema/218_op_overload_err_src.r2:8:5: ERROR: class 'A' already has operator '-' with the same parameters
+      8 |         op - (self, k : i64) : A { return A(); }
+        |            ^
+tests/sema/218_op_overload_err_src.r2:11:5: ERROR: operator '=' of class 'A' must take a value of the class by value
+     11 |         op = (self, k : i64) : void { }
+        |            ^
+tests/sema/218_op_overload_err_src.r2:7:8: WARNING: unused parameter 'self'
+      7 |         op - (self, k : i64) : A { return A(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:7:14: WARNING: unused parameter 'k'
+      7 |         op - (self, k : i64) : A { return A(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:9:8: WARNING: unused parameter 'self'
+      9 |         op + (self, k : i32) : A { return A(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:9:14: WARNING: unused parameter 'k'
+      9 |         op + (self, k : i32) : A { return A(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:10:8: WARNING: unused parameter 'self'
+     10 |         op + (self, k : u32) : A { return A(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:10:14: WARNING: unused parameter 'k'
+     10 |         op + (self, k : u32) : A { return A(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:17:9: WARNING: unused parameter 'self'
+     17 |         op == (self, k : i64) : i64 { return k; }
+        |                ^~~~
+tests/sema/218_op_overload_err_src.r2:18:9: WARNING: unused parameter 'self'
+     18 |         op == (self, k : i32) : i64 { return k as i64; }
+        |                ^~~~
+tests/sema/218_op_overload_err_src.r2:24:15: WARNING: unused parameter 'i'
+     24 |         op [] (self, i : i32) : ptr i64 { return $self.n; }
+        |                      ^
+tests/sema/218_op_overload_err_src.r2:25:15: WARNING: unused parameter 'i'
+     25 |         op [] (self, i : u32) : ptr i64 { return $self.n; }
+        |                      ^
+tests/sema/218_op_overload_err_src.r2:31:8: WARNING: unused parameter 'self'
+     31 |         op * (self, k : i32) : D { return D(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:31:14: WARNING: unused parameter 'k'
+     31 |         op * (self, k : i32) : D { return D(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:32:8: WARNING: unused parameter 'self'
+     32 |         op * (self, k : u32) : D { return D(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:32:14: WARNING: unused parameter 'k'
+     32 |         op * (self, k : u32) : D { return D(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:40:8: WARNING: unused parameter 'self'
+     40 |         op + (self, k : i64) : E { return E(); }
+        |               ^~~~
+tests/sema/218_op_overload_err_src.r2:40:14: WARNING: unused parameter 'k'
+     40 |         op + (self, k : i64) : E { return E(); }
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:44:14: ERROR: ambiguous call to the overloaded initializer of class 'A'
+     44 |         var a : A = A(1);
+        |                     ^
+tests/sema/218_op_overload_err_src.r2:45:16: ERROR: ambiguous call to overloaded operator '+'
+     45 |         var b : A = a + 1;
+        |                       ^
+tests/sema/218_op_overload_err_src.r2:46:16: ERROR: no overload of operator '+' matches the arguments
+     46 |         var c : A = a + "x";
+        |                       ^
+tests/sema/218_op_overload_err_src.r2:48:16: ERROR: ambiguous call to overloaded operator '*'
+     48 |         var e : D = d * 1;
+        |                       ^
+tests/sema/218_op_overload_err_src.r2:51:18: ERROR: no overload of operator '==' matches the arguments
+     51 |         var q : i64 = x == y;
+        |                         ^~
+tests/sema/218_op_overload_err_src.r2:54:4: ERROR: ambiguous call to overloaded operator '+='
+     54 |         f += 1;
+        |           ^~
+tests/sema/218_op_overload_err_src.r2:55:4: ERROR: no overload of operator '+=' matches the arguments
+     55 |         g += "x";
+        |           ^~
+tests/sema/218_op_overload_err_src.r2:57:18: ERROR: ambiguous call to overloaded operator '[]'
+     57 |         var _z : i64 = m[1];
+        |                         ^
+tests/sema/218_op_overload_err_src.r2:45:6: WARNING: unused variable 'b'
+     45 |         var b : A = a + 1;
+        |             ^
+tests/sema/218_op_overload_err_src.r2:46:6: WARNING: unused variable 'c'
+     46 |         var c : A = a + "x";
+        |             ^
+tests/sema/218_op_overload_err_src.r2:48:6: WARNING: unused variable 'e'
+     48 |         var e : D = d * 1;
+        |             ^
+tests/sema/218_op_overload_err_src.r2:51:6: WARNING: unused variable 'q'
+     51 |         var q : i64 = x == y;
+        |             ^
+tests/sema/218_op_overload_err_src.r2:52:6: WARNING: unused variable 'f'
+     52 |         var f : E = E();
+        |             ^
+tests/sema/218_op_overload_err_src.r2:53:6: WARNING: unused variable 'g'
+     53 |         var g : E = E();
+        |             ^
+11 errors, 22 warnings

@@ -788,3 +788,120 @@ int sema_pre_arg_type (Sema *s, uint32_t node, TypeId *out)
 		}
 	return 0;
 }
+
+static void collect_class_ops (Sema *s, TypeId cls, uint8_t op, CandList *l)
+{
+	uint32_t decl = class_decl_node(s, cls);
+
+	if (decl == NO_NODE) return;
+	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+			m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+		if (fn->sym == NO_SYMBOL) continue;
+		cand_push(l, s, fn->sym);
+	}
+}
+
+static void collect_class_inits (Sema *s, TypeId cls, CandList *l)
+{
+	uint32_t decl = class_decl_node(s, cls);
+
+	if (decl == NO_NODE) return;
+	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+			m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_INIT)) continue;
+		if (fn->sym == NO_SYMBOL) continue;
+		cand_push(l, s, fn->sym);
+	}
+}
+
+static void shape_alloc (Sema *s, CallShape *sh, uint32_t count)
+{
+	sh->count = count;
+	sh->args = arena_alloc(s->arena, sizeof(CallArg) * (count + 1u));
+	memset(sh->args, 0, sizeof(CallArg) * (count + 1u));
+}
+
+static void shape_fill_types (Sema *s, const uint32_t *nodes, uint32_t count, CallShape *sh)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		sh->args[i].arg = nodes[i];
+		sh->args[i].expr = nodes[i];
+		sh->args[i].type = s->ast->nodes[nodes[i]].data_type;
+	}
+}
+
+static void shape_fill_nodes (Sema *s, const uint32_t *nodes, uint32_t count,
+		CallShape *sh)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		sh->args[i].arg = nodes[i];
+		sh->args[i].expr = nodes[i];
+		if (sema_fn_name_overloaded(s, nodes[i])) sh->args[i].deferred = 1;
+		else sh->args[i].type = check_expr(s, nodes[i]);
+	}
+}
+
+int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args,
+		uint32_t count, int checked, uint32_t *chosen)
+{
+	CandList cands = {0};
+	CallShape sh;
+	CandPick pick;
+
+	collect_class_ops(s, cls, op, &cands);
+	if (cands.count <= 1) return 0;
+	shape_alloc(s, &sh, count);
+	if (checked) shape_fill_types(s, args, count, &sh);
+	else shape_fill_nodes(s, args, count, &sh);
+	int kind = pick_method_candidate(s, &cands, &sh, 1, &pick);
+
+	if (kind == 0) return 2;
+	if (kind == 2) return 3;
+	*chosen = pick.decl;
+	install_pre_args(s, &sh, &pick);
+	return 1;
+}
+
+int sema_resolve_init (Sema *s, uint32_t idx, TypeId cls, uint32_t *chosen)
+{
+	CandList cands = {0};
+	CallShape sh;
+	CandPick pick;
+
+	collect_class_inits(s, cls, &cands);
+	if (cands.count <= 1) return 0;
+	shape_fill(s, idx, &sh);
+	int kind = pick_method_candidate(s, &cands, &sh, 1, &pick);
+
+	if (kind == 0) return 2;
+	if (kind == 2) return 3;
+	*chosen = pick.decl;
+	install_pre_args(s, &sh, &pick);
+	return 1;
+}
+
+void sema_report_op_overload (Sema *s, uint32_t idx, uint8_t op, int kind)
+{
+	if (kind == 2)
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"no overload of operator '%s' matches the arguments",
+				op_spelling(op));
+	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+			"ambiguous call to overloaded operator '%s'", op_spelling(op));
+}
+
+void sema_report_init_overload (Sema *s, uint32_t idx, TypeId cls, int kind)
+{
+	if (kind == 2)
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"no overload of the initializer of class '%s' matches"
+				" the arguments", types[cls].name);
+	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+			"ambiguous call to the overloaded initializer of class '%s'",
+			types[cls].name);
+}

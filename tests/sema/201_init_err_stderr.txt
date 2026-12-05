@@ -13,7 +13,7 @@ tests/sema/201_init_err_src.r2:3:20: ERROR: an initializer must take 'self' as i
 tests/sema/201_init_err_src.r2:4:32: ERROR: 'self' must be the first parameter of a method
       4 | class B { x : i64; init (self, self) { } }
         |                                ^~~~
-tests/sema/201_init_err_src.r2:5:36: ERROR: class 'C' already has an initializer
+tests/sema/201_init_err_src.r2:5:36: ERROR: class 'C' already has an initializer with the same parameters
       5 | class C { x : i64; init (self) { } init (self) { } }
         |                                    ^~~~
 tests/sema/201_init_err_src.r2:6:23: ERROR: the initializer of class 'D' must be declared as 'init (self, ...)' without 'fn'

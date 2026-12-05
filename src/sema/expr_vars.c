@@ -718,9 +718,18 @@ static int class_compound_assign(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 	uint32_t method = class_op_node(s, cls, assign);
 
 	if (method != NO_NODE) {
+		uint32_t arg = right;
+		int picked = sema_resolve_op(s, cls, assign, &arg, 1, 0, &method);
+
+		if (picked >= 2) {
+			sema_report_op_overload(s, idx, assign, picked);
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return 1;
+		}
 		check_op_visibility(s, method, idx);
 		mark_compound_target(s, idx, left, left_kind, l);
 		sema_op_call(s, idx, left, right, method);
+		if (picked == 1) sema_pre_args_clear(s);
 		return 1;
 	}
 	method = class_op_node(s, cls, base);

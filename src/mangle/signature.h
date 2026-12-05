@@ -16,7 +16,8 @@ typedef struct MangleMethod {
 char *fn_signature_suffix (Arena *arena, AST *ast, const char *mod, uint32_t fn_idx);
 char *mangle_with_signature (Arena *arena, const char *base, const char *sig);
 int fn_name_shared (AST *ast, uint32_t scope_head, uint32_t fn_idx, int method);
-char *method_symbol_name (Arena *arena, AST *ast, const char *mod,
-		const MangleMethod *m);
+char *method_symbol_name (Arena *arena, AST *ast, const char *mod, const MangleMethod *m);
+char *class_special_symbol (Arena *arena, AST *ast, const char *mod,
+		TypeId owner, uint32_t fn_idx, const char *link);
 
 #endif

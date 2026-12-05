@@ -381,21 +381,10 @@ static char *method_name (IR *ir, ASTNode *n, Symbol *sym, uint16_t *len)
 
 static char *method_symbol (IR *ir, ASTNode *n, Symbol *sym)
 {
-	Type *cls = types + sym->owner;
 	uint32_t idx = (uint32_t)(n - ir->ast->nodes);
 
-	if (n->op != OP_NONE) {
-		if (sym->link) return (char *)sym->link;
-		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, op_canon(n->op));
-	}
-	if (n->flags & NODE_FLAG_INIT) {
-		if (sym->link) return (char *)sym->link;
-		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, "init");
-	}
-	if (n->flags & NODE_FLAG_DESTROY) {
-		if (sym->link) return (char *)sym->link;
-		return mangle_class_special(ir->arena, ir->mod, cls->name, cls->len, "destroy");
-	}
+	if (n->op != OP_NONE || (n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
+		return class_special_symbol(ir->arena, ir->ast, ir->mod, sym->owner, idx, sym->link);
 	MangleMethod m = { sym->link, idx, sym->owner, method_public(ir, n, sym) };
 
 	return method_symbol_name(ir->arena, ir->ast, ir->mod, &m);
