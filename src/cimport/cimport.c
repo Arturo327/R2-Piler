@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 
 #include "cimport/internal.h"
+#include "cimport/plugin.h"
 #include "parser/common.h"
 #include "sema/common.h"
 
@@ -180,7 +181,7 @@ static uint32_t *directives (Compiler *c, uint32_t *count)
 	return out;
 }
 
-int cimport_run (Compiler *c, const CompilerOpts *opts)
+int cimp_plugin_run (Compiler *c, const CompilerOpts *opts)
 {
 	uint32_t count = 0;
 	uint32_t *nodes = directives(c, &count);
@@ -287,7 +288,7 @@ static int decl_exposes_c (CImport *ci, Sema *s, uint32_t idx)
 	}
 }
 
-void cimport_post_sema (Compiler *c)
+void cimp_plugin_post_sema (Compiler *c)
 {
 	CImport *ci = &c->cimport;
 	AST *ast = &c->parser.ast;

@@ -12,26 +12,36 @@ WARN_FLAGS = -Wall -Wextra
 ARCH_FLAGS ?= -march=native
 CFLAGS ?= $(WARN_FLAGS) -O2 $(ARCH_FLAGS)
 LDLIBS ?=
-LDLIBS += $(CLANG_LIBS)
 
 BUILD_DIR ?= build
 TARGET ?= $(BUILD_DIR)/r2p
 
 SRC := $(shell find src -name '*.c')
-OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRC))
-DEP := $(OBJ:.o=.d)
+MAIN_SRC := $(filter-out src/cimport/%,$(SRC))
+OBJ := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(MAIN_SRC)) $(BUILD_DIR)/cimport/loader.o
+PLUGIN_SRC := $(filter-out src/cimport/loader.c,$(filter src/cimport/%,$(SRC)))
+PLUGIN_OBJ := $(patsubst src/%.c,$(BUILD_DIR)/plugin/%.o,$(PLUGIN_SRC))
+PLUGIN_LIB := $(BUILD_DIR)/libcimport.so
+DEP := $(OBJ:.o=.d) $(PLUGIN_OBJ:.o=.d)
 
 .PHONY: all clean test test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport bench
 
 all: $(TARGET)
 
-$(TARGET): $(OBJ)
+$(TARGET): $(OBJ) $(PLUGIN_LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(OBJ) $(LDLIBS) -o $@
+	$(CC) $(OBJ) $(LDLIBS) -Wl,--export-dynamic -Wl,-rpath,'$$ORIGIN' -ldl -o $@
+
+$(PLUGIN_LIB): $(PLUGIN_OBJ)
+	$(CC) -shared $(PLUGIN_OBJ) $(CLANG_LIBS) -Wl,-soname,libcimport.so -o $@
 
 $(BUILD_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPP_FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/plugin/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPP_FLAGS) $(CFLAGS) -fPIC -MMD -MP -c $< -o $@
 
 test: test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport
 

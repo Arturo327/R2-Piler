@@ -27,6 +27,7 @@ typedef struct CImport {
 	CImportLayout *layouts;
 	uint32_t layout_count;
 	uint32_t layout_cap;
+	void *lib;
 } CImport;
 
 struct Compiler;
