@@ -17,13 +17,16 @@ typedef struct Backend {
 	const char *name;
 	const char *target;
 	int (*generate) (CodeGen *c);
+	int (*dwarf_reg) (unsigned home);
+	int32_t (*dwarf_slot) (uint32_t slot);
+	uint8_t has_select;
 } Backend;
 
 static const Backend backends[ARCH_COUNT] = {
-	[ARCH_X86_64] = { "x86-64", "x86-64-sysv", gen_x86_64 },
-	[ARCH_ARM] = { "ARM", "arm-aapcs", NULL },
-	[ARCH_RISCV] = { "RISC-V", "riscv64-lp64", NULL },
-	[ARCH_INTERP] = { "interpreter", "interpreter", NULL }
+	[ARCH_X86_64] = { "x86-64", "x86-64-sysv", gen_x86_64, x86_dwarf_reg, x86_dwarf_slot, 1 },
+	[ARCH_ARM] = { "ARM", "arm-aapcs", NULL, NULL, NULL, 1 },
+	[ARCH_RISCV] = { "RISC-V", "riscv64-lp64", NULL, NULL, NULL, 0 },
+	[ARCH_INTERP] = { "interpreter", "interpreter", NULL, NULL, NULL, 1 }
 };
 
 int init_codegen (CodeGen *c, Arch arch, IR *ir, const char *out, OptLevel level)
@@ -39,6 +42,9 @@ int init_codegen (CodeGen *c, Arch arch, IR *ir, const char *out, OptLevel level
 	c->target = b->target;
 	c->opt_level = level;
 	c->generate = b->generate;
+	c->dwarf_reg = b->dwarf_reg;
+	c->dwarf_slot = b->dwarf_slot;
+	c->has_select = b->has_select;
 	c->len = 0;
 	c->cap = CG_BUF_INIT;
 	c->code = malloc(c->cap);
@@ -167,36 +173,24 @@ void cg_printf (CodeGen *c, const char *fmt, ...)
 }
 
 
-static int call_has_float_args (IR *ir, IRFn *fn, IRInstr *call)
-{
-	IRInstr *first = call;
-
-	while (first > ir->instrs + fn->start && (first - 1)->op == IR_ARG)
-		first--;
-	for (IRInstr *a = first; a < call; a++)
-		if (type_is_float(fn->reg_types[a->src1])) return 1;
-	return 0;
-}
-
 int cg_is_tail_call (IR *ir, IRFn *fn, Reg *regs, RegCtx *ctx, IRInstr *call)
 {
 	if (fn->no_tail || call->op != IR_CALL) return 0;
 
-	uint32_t max_args = ctx->arch->arg_reg_max;
 	IRInstr *end = ir->instrs + fn->start + fn->count;
 	IRInstr *ret = call + 1;
-	uint32_t at = (uint32_t)(call - (ir->instrs + fn->start));
-	TypeId from = ir->fns[call->target].ret_type;
-	TypeId to = fn->ret_type;
-	uint32_t extra = call->argc > max_args ? call->argc - max_args : 0;
-	uint32_t avail = fn->param_count > max_args ? fn->param_count - max_args : 0;
 
 	while (ret < end && ret->op == IR_LABEL) ret++;
-	if (ret >= end || ret->op != IR_RET || extra > avail) return 0;
-	if (type_is_float(from) || type_is_float(to)) return 0;
-	if (call_has_float_args(ir, fn, call)) return 0;
+	if (ret >= end || ret->op != IR_RET) return 0;
+	TypeId from = ir->fns[call->target].ret_type;
+	TypeId to = fn->ret_type;
+
+	if (type_is_float(from) != type_is_float(to)) return 0;
+	if (!ctx->arch->tail_fit || !ctx->arch->tail_fit(ctx->user, call)) return 0;
 	if (ret->src1 != call->dst) return 0;
 	if (call->dst != NO_REG && regs[call->dst].uses != 1) return 0;
+	uint32_t at = (uint32_t)(call - (ir->instrs + fn->start));
+
 	if (ctx->edges[at].fall) return 0;
 	return from == to || (types[from].size == 8 && types[to].size == 8);
 }

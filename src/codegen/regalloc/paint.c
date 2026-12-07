@@ -63,8 +63,10 @@ static void neighbor_masks (Graph *g, CRNode *n, uint64_t *used, uint64_t *want)
 
 static int pick_color (Graph *g, CRNode *n, uint64_t ok, uint64_t want)
 {
-	uint64_t callee = g->cr->ctx->arch->callee_mask;
-	uint64_t caller = g->cr->ctx->arch->caller_mask;
+	const ArchDesc *arch = g->cr->ctx->arch;
+	uint64_t callee = n->fp ? arch->fp_callee_mask : arch->callee_mask;
+	uint64_t caller = n->fp ? arch->fp_mask & ~arch->fp_callee_mask
+			: arch->caller_mask;
 	uint64_t safe = callee | (caller & ~n->crossmask);
 	uint64_t cls = ok & safe;
 
@@ -143,7 +145,8 @@ static int briggs_ok (Graph *g, uint32_t a, uint32_t b)
 {
 	CRNode *na = g->nodes + a;
 	CRNode *nb = g->nodes + b;
-	uint32_t k = (uint32_t)__builtin_popcountll(g->bpal & ~(na->forbid | nb->forbid));
+	uint64_t pal = na->fp ? g->xpal : g->bpal;
+	uint32_t k = (uint32_t)__builtin_popcountll(pal & ~(na->forbid | nb->forbid));
 	uint32_t big = 0;
 
 	if (!k) return 0;

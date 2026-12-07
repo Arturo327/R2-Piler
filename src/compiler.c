@@ -201,8 +201,10 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	if (apply_module_name(c)) return 1;
 
 	c->ir.dwarf = c->codegen.dwarf; /* already clear in dump modes */
-	ir_init(&c->ir, &c->ir_arena, &c->sema,
-			opts->opt_level == OPT_FULL && !opts->dump_ir, c->mod);
+	int select = opts->opt_level == OPT_FULL && !opts->dump_ir
+			&& (opts->dump_opt || c->codegen.has_select);
+
+	ir_init(&c->ir, &c->ir_arena, &c->sema, select, c->mod);
 	c->ir.target = c->codegen.target;
 	if (c->ir.dwarf) c->ir.source = opts->path;
 	ir_gen(&c->ir);

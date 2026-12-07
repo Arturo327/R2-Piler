@@ -19,12 +19,18 @@ void x86_make_edge (X86Fn *f, uint32_t at, int taken)
 	EdgeMoves *e = f->ctx.edges + at;
 	uint32_t n = taken ? e->taken : e->fall;
 	uint32_t first = e->first + (taken ? e->fall : 0);
-	uint32_t count = 0;
+	uint32_t gp = 0;
+	uint32_t fp = 0;
 
-	for (uint32_t i = 0; i < n; i++)
-		count += edge_move(f, f->ctx.moves + first + i, f->moves + count);
+	for (uint32_t i = 0; i < n; i++) {
+		const EdgeMove *m = f->ctx.moves + first + i;
 
-	x86_parallel_move(f, f->moves, count);
+		if (type_is_float(f->fn->reg_types[m->vreg]))
+			fp += edge_move(f, m, f->fmoves + fp);
+		else gp += edge_move(f, m, f->moves + gp);
+	}
+	x86_parallel_move(f, f->moves, gp);
+	x86_xmm_parallel_move(f, f->fmoves, fp);
 }
 
 static int stub_needed (X86Fn *f, uint32_t i)

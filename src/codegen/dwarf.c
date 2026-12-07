@@ -457,24 +457,22 @@ static int64_t dw_reg_cval (CodeGen *c, const IRDVar *v)
 	return f->cvals && v->reg < c->ir->fns[v->fn].reg_count ? f->cvals[v->reg] : 0;
 }
 
-static unsigned dw_dwarf_reg (unsigned r)
-{
-	static const uint8_t map[14] = { 0, 2, 1, 4, 5, 8, 9, 10, 11, 3, 12, 13, 14, 15 };
-	unsigned reg = 0;
-
-	if (r < 14) reg = map[r];
-	return reg;
-}
-
 static void dw_expr (CodeGen *c, int8_t home, uint32_t slot)
 {
 	if (home >= 0) {
-		cg_printf(c, "\t.byte %u\n", (unsigned)(0x50u + dw_dwarf_reg((unsigned)home)));
+		unsigned reg = (unsigned)c->dwarf_reg((unsigned)home);
+
+		if (reg < 32) {
+			cg_printf(c, "\t.byte %u\n", 0x50u + reg);
+			return;
+		}
+		cg_printf(c, "\t.byte %u\n", 0x90u);
+		dw_uleb(c, reg);
 		return;
 	}
 	if (home == VR_SPILL) {
 		cg_printf(c, "\t.byte %u\n", (unsigned)(0x91));
-		dw_sleb(c, -(int32_t)slot - 8);
+		dw_sleb(c, c->dwarf_slot(slot));
 	}
 }
 

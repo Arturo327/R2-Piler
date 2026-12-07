@@ -87,6 +87,25 @@ static void remat_args (X86Fn *f, IRInstr *first, uint32_t n)
 	}
 }
 
+static uint32_t build_farg_moves (X86Fn *f, IRInstr *first, uint32_t n)
+{
+	uint32_t count = 0;
+
+	for (uint32_t k = 0; k < n; k++) {
+		uint32_t src = first[k].src1, reg = 0, off = 0;
+		int8_t h = f->regs[src].home[f->blk];
+
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_SSE) continue;
+		f->fmoves[count].from = h >= X86_XMM_BASE ? h : PM_SLOT;
+		f->fmoves[count].to = (int8_t)(X86_XMM_BASE + reg);
+		f->fmoves[count].slot = f->regs[src].slot;
+		f->fmoves[count].size = types[type_unconst_of(f->fn->reg_types[src])].size;
+		f->fmoves[count].sign = 0;
+		count++;
+	}
+	return count;
+}
+
 int x86_make_arg (X86Fn *f, IRInstr *i)
 {
 	IRInstr *end = f->cg->ir->instrs + f->fn->start + f->fn->count;
@@ -106,8 +125,7 @@ int x86_make_arg (X86Fn *f, IRInstr *i)
 		uint32_t reg = 0, off = 0;
 		int kind = x86_abi_slot(f->fn, i, k, &reg, &off);
 
-		if (kind == XA_SSE) x86_make_farg(f, i + k, reg);
-		else if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].src1]))
+		if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].src1]))
 			x86_make_fstack_arg(f, i + k, off, tail);
 		else if (kind == XA_STACK)
 			make_stack_arg(f, i + k, off, tail);
@@ -115,6 +133,7 @@ int x86_make_arg (X86Fn *f, IRInstr *i)
 
 	uint32_t count = build_arg_moves(f, i, n);
 	x86_parallel_move(f, f->moves, count);
+	x86_xmm_parallel_move(f, f->fmoves, build_farg_moves(f, i, n));
 	remat_args(f, i, n);
 	return (int)n;
 }
@@ -161,14 +180,9 @@ int x86_make_call (X86Fn *f, IRInstr *i)
 	else cg_printf(c, "\tcall %s\n", c->ir->fns[i->target].sym);
 
 	if (pair) store_call_pair(f, i, hi);
-	else if (i->dst != NO_REG && type_is_float(f->fn->reg_types[i->dst])) {
-		TypeId t = f->fn->reg_types[i->dst];
-
-		if (f->regs[i->dst].uses)
-			cg_printf(c, "\tmov%s %%xmm0, %d(%s)\n",
-					types[type_unconst_of(t)].size == 4 ? "ss" : "sd",
-					x86_slot_off(f, f->regs[i->dst].slot), f->base);
-	} else if (i->dst != NO_REG)
+	else if (i->dst != NO_REG && type_is_float(f->fn->reg_types[i->dst]))
+		x86_fstore(f, 0, i->dst);
+	else if (i->dst != NO_REG)
 		x86_store_reg(f, RAX, i->dst);
 	move_call_live(f, i, 1);
 	return pair ? (int)(hi - i) + 1 : 1;
@@ -197,13 +211,9 @@ static void load_ret_pair (X86Fn *f, IRInstr *i)
 void x86_make_ret (X86Fn *f, IRInstr *i)
 {
 	if (i->src2 != NO_REG) load_ret_pair(f, i);
-	else if (i->src1 != NO_REG && type_is_float(f->fn->reg_types[i->src1])) {
-		TypeId t = f->fn->reg_types[i->src1];
-
-		cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n",
-				types[type_unconst_of(t)].size == 4 ? "ss" : "sd",
-				x86_slot_off(f, f->regs[i->src1].slot), f->base);
-	} else if (i->src1 != NO_REG) {
+	else if (i->src1 != NO_REG && type_is_float(f->fn->reg_types[i->src1]))
+		x86_fload(f, 0, i->src1);
+	else if (i->src1 != NO_REG) {
 		x86_take_fixed(f, RAX, i->src1);
 		x86_load_reg(f, RAX, i->src1);
 	}
@@ -245,7 +255,7 @@ int x86_make_tail_call (X86Fn *f, IRInstr *i)
 					f->frame);
 		}
 		if (c->ir->fns[i->target].is_extern)
-			cg_printf(c, "\txorl %%eax, %%eax\n");
+			cg_printf(c, "\tmovl $%u, %%eax\n", x86_call_sse_count(f, i));
 		cg_printf(c, "\tjmp ");
 		cg_printf(c, "%s", c->ir->fns[i->target].sym);
 		cg_printf(c, "\n");

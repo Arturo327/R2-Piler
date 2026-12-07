@@ -32,6 +32,9 @@ struct CodeGen {
 	int dwarf;
 	uint16_t dwarf_line;
 	DwarfCtx *dw;
+	int (*dwarf_reg) (unsigned home);
+	int32_t (*dwarf_slot) (uint32_t slot);
+	uint8_t has_select;
 
 	char *code;
 	size_t len;

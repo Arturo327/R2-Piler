@@ -31,6 +31,49 @@ static void make_action (X86Fn *f, const PMAction *a)
 	}
 }
 
+static void make_xaction (X86Fn *f, const PMAction *a)
+{
+	const char *suf = a->size == 4 ? "ss" : "sd";
+
+	switch (a->kind)
+	{
+	case PM_ACT_STORE:
+		cg_printf(f->cg, "\tmov%s %%xmm%d, %d(%s)\n", suf, a->from,
+				x86_slot_off(f, a->slot), f->base);
+		return;
+	case PM_ACT_LOAD:
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + a->to));
+		cg_printf(f->cg, "\tmov%s %d(%s), %%xmm%d\n", suf,
+				x86_slot_off(f, a->slot), f->base, a->to);
+		return;
+	case PM_ACT_SWAP:
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + a->from));
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + a->to));
+		cg_printf(f->cg, "\tmovaps %%xmm%d, %%xmm%d\n\tmovaps %%xmm%d, %%xmm%d\n"
+				"\tmovaps %%xmm%d, %%xmm%d\n", a->from, X86_FSCR1,
+				a->to, a->from, X86_FSCR1, a->to);
+		return;
+	case PM_ACT_MOVE:
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + a->to));
+		cg_printf(f->cg, "\tmovaps %%xmm%d, %%xmm%d\n", a->from, a->to);
+		return;
+	default:
+		return;
+	}
+}
+
+void x86_xmm_parallel_move (X86Fn *f, PMove *moves, uint32_t count)
+{
+	for (uint32_t k = 0; k < count; k++) {
+		if (moves[k].from >= X86_XMM_BASE) moves[k].from -= X86_XMM_BASE;
+		if (moves[k].to >= X86_XMM_BASE) moves[k].to -= X86_XMM_BASE;
+	}
+	uint32_t n = parallel_actions(moves, count, f->acts, f->pm_regs);
+
+	for (uint32_t i = 0; i < n; i++)
+		make_xaction(f, f->acts + i);
+}
+
 void x86_parallel_move (X86Fn *f, PMove *moves, uint32_t count)
 {
 	uint32_t n = parallel_actions(moves, count, f->acts, f->pm_regs);
@@ -70,6 +113,28 @@ static uint32_t build_param_moves (X86Fn *f, IRInstr *first, uint32_t n)
 	return count;
 }
 
+static uint32_t build_fparam_moves (X86Fn *f, IRInstr *first, uint32_t n)
+{
+	uint32_t count = 0;
+
+	for (uint32_t k = 0; k < n; k++) {
+		IRInstr *p = first + k;
+		Reg *r = f->regs + p->dst;
+		uint32_t reg = 0, off = 0;
+		int h = r->home[f->blk];
+
+		if (!r->uses || h == VR_NO_HOME) continue;
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_SSE) continue;
+		f->fmoves[count].from = (int8_t)(X86_XMM_BASE + reg);
+		f->fmoves[count].to = h >= X86_XMM_BASE ? (int8_t)h : PM_SLOT;
+		f->fmoves[count].slot = r->slot;
+		f->fmoves[count].size = types[type_unconst_of(p->data_type)].size;
+		f->fmoves[count].sign = 0;
+		count++;
+	}
+	return count;
+}
+
 static void make_stack_param (X86Fn *f, IRInstr *p, uint32_t off)
 {
 	uint64_t keep = f->pool;
@@ -89,12 +154,12 @@ int x86_make_param (X86Fn *f, IRInstr *i)
 	for (uint32_t k = 0; k < n; k++)
 		f->busy |= x86_home_bit(f, i[k].dst);
 	x86_parallel_move(f, f->moves, count);
+	x86_xmm_parallel_move(f, f->fmoves, build_fparam_moves(f, i, n));
 	for (uint32_t k = 0; k < n; k++) {
 		uint32_t reg = 0, off = 0;
 		int kind = x86_abi_slot(f->fn, i, k, &reg, &off);
 
-		if (kind == XA_SSE) x86_make_fparam(f, i + k, reg);
-		else if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].dst]))
+		if (kind == XA_STACK && type_is_float(f->fn->reg_types[i[k].dst]))
 			x86_make_fstack_param(f, i + k, off);
 		else if (kind == XA_STACK && f->regs[i[k].dst].uses)
 			make_stack_param(f, i + k, off);
@@ -109,12 +174,19 @@ void x86_make_move (X86Fn *f, IRInstr *i)
 		x86_store_imm(f, i->dst, x86_const_ext(f, i->src1));
 		return;
 	}
+	if (type_is_float(f->fn->reg_types[i->dst])
+			&& type_is_float(f->fn->reg_types[i->src1])) {
+		x86_make_fmove(f, i);
+		return;
+	}
 	int widen = types[f->fn->reg_types[i->dst]].size > types[f->fn->reg_types[i->src1]].size;
 	int p = x86_phys_reg(f, i->src1);
 	int pd = x86_phys_reg(f, i->dst);
 
-	if (!widen && p < 0 && pd < 0 && f->regs[i->dst].slot != 0 &&
-			f->regs[i->dst].slot == f->regs[i->src1].slot)
+	if (!widen && f->regs[i->dst].home[f->blk] == VR_SPILL
+			&& f->regs[i->src1].home[f->blk] == VR_SPILL
+			&& f->regs[i->dst].slot != 0
+			&& f->regs[i->dst].slot == f->regs[i->src1].slot)
 		return;
 	if (!widen && p >= 0 && pd >= 0) {
 		if (!f->regs[i->dst].uses) return;
@@ -151,6 +223,7 @@ uint32_t x86_move_scratch (X86Fn *f, IRInstr *i, const int8_t *h)
 uint32_t x86_const_scratch (X86Fn *f, IRInstr *i, const int8_t *h)
 {
 	if (h[SC_DST] != VR_SPILL) return 0;
+	if (type_is_float(f->fn->reg_types[i->dst])) return i->imm64 != 0;
 	return types[f->fn->reg_types[i->dst]].size == 8
 		&& i->imm64 != (int32_t)i->imm64;
 }

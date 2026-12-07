@@ -15,10 +15,11 @@ static int tail_self (ColorRegs *cr, uint32_t i)
 	TypeId from = ir->fns[in->target].ret_type;
 	TypeId to = fn->ret_type;
 
-	if (type_is_float(from) || type_is_float(to)) return 0;
 	while (n < end && n->op == IR_LABEL) n++;
 	if (n >= end || n->op != IR_RET) return 0;
-	if (n->src1 != in->dst || in->argc > 6) return 0;
+	if (n->src1 != in->dst) return 0;
+	if (!cr->ctx->arch->tail_fit
+			|| !cr->ctx->arch->tail_fit(cr->ctx->user, in)) return 0;
 	if (in->dst != NO_REG && cr->regs[in->dst].uses != 1) return 0;
 	return from == to || (types[from].size == 8 && types[to].size == 8);
 }

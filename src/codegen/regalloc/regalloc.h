@@ -75,6 +75,7 @@ enum {
 
 typedef uint32_t (*ScratchFn) (void *user, IRInstr *in, const int8_t *homes);
 typedef uint64_t (*ClobberFn) (void *user, IRInstr *call);
+typedef int (*AbiFn) (void *user, IRInstr *in);
 
 typedef struct ArchDesc {
 	const OpNeeds *needs;
@@ -82,9 +83,16 @@ typedef struct ArchDesc {
 	ScratchFn scratch_need;
 	ClobberFn call_clobbers;
 
+	AbiFn abi_hint;
+	AbiFn tail_fit;
+	uint64_t gp_mask;
+	uint64_t fp_mask;
+	uint64_t fp_callee_mask;
+
 	uint64_t callee_mask;
 	uint64_t caller_mask;
-	uint32_t reg_num;
+	uint64_t callee_all;
+	int fp_ret;
 	uint32_t arg_reg_max;
 	uint32_t scratch_max;
 } ArchDesc;
@@ -122,7 +130,6 @@ typedef struct RegAlloc {
 	uint64_t *tmp;
 
 	EdgeMove *moves;
-	uint32_t *move_seen;
 	uint32_t move_cap;
 	uint32_t move_count;
 

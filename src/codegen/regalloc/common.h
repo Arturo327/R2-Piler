@@ -39,6 +39,7 @@ typedef struct CRNode {
 	uint32_t cross;
 	uint32_t deg;
 	uint8_t state;
+	uint8_t fp;
 } CRNode;
 
 typedef struct Affinity {
@@ -69,6 +70,7 @@ typedef struct Graph {
 	uint64_t pal;
 	uint64_t bpal;
 	uint64_t fpal;
+	uint64_t xpal;
 
 	uint32_t k;
 	uint32_t cap;

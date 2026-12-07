@@ -44,7 +44,7 @@ static uint32_t save_area (X86Fn *f, uint32_t c)
 	return f->regsave + 8u * (uint32_t)__builtin_popcountll(mask);
 }
 
-static uint32_t x86_scratch_need (void *user, IRInstr *in, const int8_t *h)
+static uint32_t x86_scratch_by_op (void *user, IRInstr *in, const int8_t *h)
 {
 	X86Fn *f = user;
 
@@ -94,6 +94,15 @@ static uint32_t x86_scratch_need (void *user, IRInstr *in, const int8_t *h)
 	}
 }
 
+static uint32_t x86_scratch_need (void *user, IRInstr *in, const int8_t *homes)
+{
+	int8_t h[SC_COUNT];
+
+	for (int k = 0; k < SC_COUNT; k++)
+		h[k] = homes[k] >= X86_XMM_BASE ? VR_SPILL : homes[k];
+	return x86_scratch_by_op(user, in, h);
+}
+
 static const OpNeeds x86_64_needs[IR_COUNT] =
 {
 	[IR_CALL] = {
@@ -126,14 +135,45 @@ static const OpNeeds x86_64_needs[IR_COUNT] =
 	}
 };
 
+static int x86_abi_hint (void *user, IRInstr *in)
+{
+	uint32_t reg = 0, off = 0;
+	int kind = x86_abi_kind(user, in, &reg, &off);
+
+	if (kind == XA_GP) return x86_arg_regs[reg];
+	if (kind == XA_SSE) return X86_XMM_BASE + (int)reg;
+	return -1;
+}
+
+static int x86_tail_fit (void *user, IRInstr *call)
+{
+	X86Fn *f = user;
+	IRInstr *first = f->cg->ir->instrs + f->fn->start;
+	uint32_t incoming = 0;
+
+	for (uint32_t k = 0; k < f->fn->count && first[k].op == IR_PARAM; k++) {
+		uint32_t reg = 0, off = 0;
+
+		if (x86_abi_slot(f->fn, first, k, &reg, &off) != XA_STACK) continue;
+		if (off + 8 > incoming) incoming = off + 8;
+	}
+	return x86_call_stack_bytes(f, call) <= incoming;
+}
+
 static const ArchDesc x86_arch = {
 	.needs = x86_64_needs,
 	.arg_regs = x86_arg_regs,
 	.scratch_need = x86_scratch_need,
 	.call_clobbers = x86_call_clobbers,
+	.abi_hint = x86_abi_hint,
+	.tail_fit = x86_tail_fit,
+	.gp_mask = (1ull << X86_REG_NUM) - 1,
+	.fp_mask = X86_XMM_MASK,
+	.fp_callee_mask = 0,
 	.callee_mask = X86_CALLEE_MASK,
 	.caller_mask = X86_CALLER_MASK,
-	.reg_num = X86_REG_NUM,
+	.callee_all = X86_CALLEE_MASK,
+	.fp_ret = X86_XMM_BASE,
 	.arg_reg_max = X86_ARG_REG_MAX,
 	.scratch_max = X86_SCRATCH_MAX
 };

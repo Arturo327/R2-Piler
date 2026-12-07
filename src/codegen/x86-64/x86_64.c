@@ -78,7 +78,7 @@ static void gen_fn (X86Fn *f, uint32_t i, uint8_t *state, int init_empty)
 	f->clobbers = 0;
 	x86_layout_fn(f);
 	x86_make_fn(f);
-	f->fn_clobber[i] = f->clobbers & X86_CALLER_MASK;
+	f->fn_clobber[i] = f->clobbers & (X86_CALLER_MASK | X86_XMM_MASK);
 	state[i] = 2;
 	arena_release(f->cg->arena, &mark);
 }
@@ -98,7 +98,8 @@ static void init_x86_fn (X86Fn *f, IR *ir)
 	f->fn_clobber = arena_alloc(f->cg->arena,
 			(size_t)(ir->fn_count + 1) * sizeof(uint64_t));
 
-	for (uint32_t i = 0; i <= ir->fn_count; i++) f->fn_clobber[i] = X86_CALLER_MASK;
+	for (uint32_t i = 0; i <= ir->fn_count; i++)
+		f->fn_clobber[i] = X86_CALLER_MASK | X86_XMM_MASK;
 
 	f->regs = arena_alloc(f->cg->arena, (size_t)max_regs * sizeof(Reg));
 	f->blocks = arena_alloc(f->cg->arena, (size_t)max_instrs * sizeof(uint32_t));
@@ -112,8 +113,22 @@ static void init_x86_fn (X86Fn *f, IR *ir)
 				? ir->debug.inline_count : max_instrs) * 2 + 2);
 	}
 	f->moves = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMove));
+	f->fmoves = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMove));
 	f->pm_regs = arena_alloc(f->cg->arena, PM_MAX_REGS * sizeof(PMove));
 	f->acts = arena_alloc(f->cg->arena, (size_t)max_moves * sizeof(PMAction));
+}
+
+int x86_dwarf_reg (unsigned home)
+{
+	static const uint8_t map[14] = { 0, 2, 1, 4, 5, 8, 9, 10, 11, 3, 12, 13, 14, 15 };
+
+	if (home >= X86_XMM_BASE) return 17 + (int)(home - X86_XMM_BASE);
+	return home < 14 ? map[home] : 0;
+}
+
+int32_t x86_dwarf_slot (uint32_t slot)
+{
+	return -(int32_t)slot - 8;
 }
 
 int gen_x86_64 (CodeGen *c)

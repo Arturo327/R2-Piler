@@ -16,6 +16,11 @@
 #define X86_ARG_REG_MAX 6
 #define X86_SSE_ARG_MAX 8
 #define X86_SCRATCH_MAX 2
+#define X86_XMM_BASE 16
+#define X86_XMM_NUM 14
+#define X86_XMM_MASK (0x3FFFull << X86_XMM_BASE)
+#define X86_FSCR0 14
+#define X86_FSCR1 15
 
 enum {
 	XA_GP = 0,
@@ -45,6 +50,7 @@ typedef struct X86Fn {
 	uint8_t *dw_inline;
 
 	PMove *moves;
+	PMove *fmoves;
 	PMove *pm_regs;
 	PMAction *acts;
 
@@ -85,6 +91,11 @@ int x86_slot_off (X86Fn *f, uint32_t slot);
 void x86_move_saved (X86Fn *f, uint64_t mask, int restore);
 void x86_begin_instr (X86Fn *f, IRInstr *i);
 int x86_phys_reg (X86Fn *f, uint32_t vreg);
+int x86_phys_xmm (X86Fn *f, uint32_t vreg);
+void x86_fload (X86Fn *f, uint8_t x, uint32_t vreg);
+void x86_fstore (X86Fn *f, uint8_t x, uint32_t vreg);
+void x86_make_fmove (X86Fn *f, IRInstr *i);
+void x86_xmm_parallel_move (X86Fn *f, PMove *moves, uint32_t count);
 uint64_t x86_home_bit (X86Fn *f, uint32_t vreg);
 uint8_t x86_grab (X86Fn *f);
 void x86_take_fixed (X86Fn *f, uint8_t r, uint32_t keeps);
@@ -176,9 +187,7 @@ void x86_make_fneg (X86Fn *f, IRInstr *i);
 void x86_make_fcmp (X86Fn *f, IRInstr *i);
 void x86_make_cvt (X86Fn *f, IRInstr *i);
 uint32_t x86_fcvt_scratch (IRFn *fn, IRInstr *i, const int8_t *h);
-void x86_make_farg (X86Fn *f, IRInstr *arg, uint32_t reg);
 void x86_make_fstack_arg (X86Fn *f, IRInstr *arg, uint32_t off, int tail);
-void x86_make_fparam (X86Fn *f, IRInstr *p, uint32_t reg);
 void x86_make_fstack_param (X86Fn *f, IRInstr *p, uint32_t off);
 uint32_t x86_arg_scratch (X86Fn *f, IRInstr *i, const int8_t *h);
 

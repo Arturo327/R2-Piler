@@ -65,6 +65,19 @@ static uint8_t ptr_reg (X86Fn *f, uint32_t vreg)
 void x86_make_ld_ptr (X86Fn *f, IRInstr *i)
 {
 	CodeGen *c = f->cg;
+
+	if (type_is_float(i->data_type) && type_is_float(f->fn->reg_types[i->dst])) {
+		const char *suf = types[type_unconst_of(i->data_type)].size == 4 ? "ss" : "sd";
+		uint8_t b = ptr_reg(f, i->src1);
+		int x = x86_phys_xmm(f, i->dst);
+		uint8_t xw = x >= 0 ? (uint8_t)x : X86_FSCR0;
+
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + xw));
+		cg_printf(f->cg, "\tmov%s %d(%s), %%xmm%u\n", suf, (int)i->imm64,
+				reg_name(b, 8), xw);
+		x86_fstore(f, xw, i->dst);
+		return;
+	}
 	uint8_t w;
 	const char *op = x86_load_op(i->data_type, &w);
 	uint8_t base = ptr_reg(f, i->src1);
@@ -85,6 +98,17 @@ void x86_make_str_ptr (X86Fn *f, IRInstr *i)
 	CodeGen *c = f->cg;
 	uint8_t size = types[i->data_type].size;
 	uint8_t base = ptr_reg(f, i->src1);
+
+	if (type_is_float(i->data_type) && type_is_float(f->fn->reg_types[i->src2])) {
+		const char *suf = size == 4 ? "ss" : "sd";
+		int x = x86_phys_xmm(f, i->src2);
+		uint8_t xw = x >= 0 ? (uint8_t)x : X86_FSCR0;
+
+		if (x < 0) x86_fload(f, xw, i->src2);
+		cg_printf(f->cg, "\tmov%s %%xmm%u, %d(%s)\n", suf, xw, (int)i->imm64,
+				reg_name(base, 8));
+		return;
+	}
 	int v = x86_phys_reg(f, i->src2);
 	uint8_t val = v >= 0 ? (uint8_t)v : x86_grab(f);
 

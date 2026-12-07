@@ -49,7 +49,7 @@ static void touch_live (Shrink *s, uint32_t b, uint32_t p, const uint64_t *live)
 			int h = s->ra->regs[v].home[p];
 
 			bits &= bits - 1;
-			if (h >= 0 && (s->ra->ctx->arch->callee_mask >> h & 1))
+			if (h >= 0 && (s->ra->ctx->arch->callee_all >> h & 1))
 				s->touch[b] |= 1ull << h;
 		}
 	}
@@ -64,13 +64,13 @@ static void touch_instr (Shrink *s, uint32_t b, uint32_t p, IRInstr *in)
 	if (in->dst != NO_REG) {
 		int h = ra->regs[in->dst].home[p];
 
-		if (h >= 0 && (ra->ctx->arch->callee_mask >> h & 1))
+		if (h >= 0 && (ra->ctx->arch->callee_all >> h & 1))
 			s->touch[b] |= 1ull << h;
 	}
 	for (int k = 0; k < n; k++) {
 		int h = ra->regs[*src[k]].home[p];
 
-		if (h >= 0 && (ra->ctx->arch->callee_mask >> h & 1))
+		if (h >= 0 && (ra->ctx->arch->callee_all >> h & 1))
 			s->touch[b] |= 1ull << h;
 	}
 }
@@ -104,7 +104,7 @@ static void touch_edge_live (Shrink *s, uint32_t b, uint32_t ps, uint32_t pt, co
 
 			bits &= bits - 1;
 			if (hs != VR_NO_HOME && ht != hs && ht >= 0 &&
-					(s->ra->ctx->arch->callee_mask >> ht & 1))
+					(s->ra->ctx->arch->callee_all >> ht & 1))
 				s->touch[b] |= 1ull << ht;
 		}
 	}
@@ -523,7 +523,7 @@ void shrink_wrap (RegAlloc *ra)
 	touch_instrs(&s);
 	touch_edges(&s);
 	for (uint32_t r = 0; r < 64; r++)
-		if (ra->ctx->arch->callee_mask >> r & 1)
+		if (ra->ctx->arch->callee_all >> r & 1)
 			plan_reg(&s, r);
 	mark_restore(&s);
 }

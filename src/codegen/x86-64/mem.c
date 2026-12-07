@@ -83,6 +83,14 @@ static void load_global (X86Fn *f, uint8_t reg, uint32_t vreg)
 	cg_printf(f->cg, "\t%s %s(%%rip), %s\n", op, g->sym, reg_name(reg, w));
 }
 
+static void load_xmm (X86Fn *f, uint8_t reg, uint32_t vreg)
+{
+	uint8_t s = types[f->fn->reg_types[vreg]].size;
+
+	cg_printf(f->cg, "\tmov%c %%xmm%d, %s\n", s == 8 ? 'q' : 'd',
+			x86_phys_xmm(f, vreg), reg_name(reg, s == 8 ? 8 : 4));
+}
+
 void x86_load_reg (X86Fn *f, uint8_t reg, uint32_t vreg)
 {
 	TypeId t = f->fn->reg_types[vreg];
@@ -96,6 +104,10 @@ void x86_load_reg (X86Fn *f, uint8_t reg, uint32_t vreg)
 	}
 	if (f->regs[vreg].cstate == VR_GLOBAL) {
 		load_global(f, reg, vreg);
+		return;
+	}
+	if (x86_phys_xmm(f, vreg) >= 0) {
+		load_xmm(f, reg, vreg);
 		return;
 	}
 	if (p >= 0) {
@@ -118,6 +130,10 @@ void x86_load_reg64 (X86Fn *f, uint8_t reg, uint32_t vreg)
 	}
 	if (f->regs[vreg].cstate == VR_GLOBAL) {
 		load_global(f, reg, vreg);
+		return;
+	}
+	if (x86_phys_xmm(f, vreg) >= 0) {
+		load_xmm(f, reg, vreg);
 		return;
 	}
 
@@ -152,7 +168,15 @@ void x86_store_reg (X86Fn *f, uint8_t reg, uint32_t vreg)
 	TypeId t = f->fn->reg_types[vreg];
 	uint8_t s = types[t].size;
 	int p = x86_phys_reg(f, vreg);
+	int x = x86_phys_xmm(f, vreg);
 
+	if (x >= 0) {
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + x));
+		if (f->regs[vreg].uses)
+			cg_printf(f->cg, "\tmov%c %s, %%xmm%d\n", s == 8 ? 'q' : 'd',
+					reg_name(reg, s == 8 ? 8 : 4), x);
+		return;
+	}
 	if (p >= 0) {
 		x86_clobber(f, (uint8_t)p);
 		if (reg != p && f->regs[vreg].uses)
@@ -166,6 +190,20 @@ void x86_store_reg (X86Fn *f, uint8_t reg, uint32_t vreg)
 			f->base);
 }
 
+static void store_imm_xmm (X86Fn *f, uint32_t vreg, int64_t v)
+{
+	int x = x86_phys_xmm(f, vreg);
+
+	x86_clobber(f, (uint8_t)(X86_XMM_BASE + x));
+	if (v == 0) {
+		cg_printf(f->cg, "\txorps %%xmm%d, %%xmm%d\n", x, x);
+		return;
+	}
+	uint8_t w = x86_grab(f);
+	x86_load_imm(f, w, v);
+	x86_store_reg(f, w, vreg);
+}
+
 void x86_store_imm (X86Fn *f, uint32_t vreg, int64_t v)
 {
 	CodeGen *c = f->cg;
@@ -173,6 +211,10 @@ void x86_store_imm (X86Fn *f, uint32_t vreg, int64_t v)
 	uint8_t s = types[t].size;
 	int p = x86_phys_reg(f, vreg);
 
+	if (x86_phys_xmm(f, vreg) >= 0) {
+		store_imm_xmm(f, vreg, norm_val((uint64_t)v, t));
+		return;
+	}
 	if (p >= 0) {
 		x86_load_imm(f, (uint8_t)p, norm_val((uint64_t)v, t));
 		return;

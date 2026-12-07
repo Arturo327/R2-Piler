@@ -136,8 +136,7 @@ static uint32_t graph_node_cap (ColorRegs *cr)
 		uint32_t r = cr->regs[v].cstate == VR_ALIAS ? cr->regs[v].slot : v;
 		Reg *reg = cr->regs + r;
 
-		if (reg->cstate == VR_MEM && reg->uses && !reg_addressed(cr->fn, r)
-				&& !type_is_float(cr->fn->reg_types[r])) n++;
+		if (reg->cstate == VR_MEM && reg->uses && !reg_addressed(cr->fn, r)) n++;
 	}
 	return n ? (n < GRAPH_MAX_NODES ? n : GRAPH_MAX_NODES) : 1;
 }
@@ -152,6 +151,7 @@ void make_graph (ColorRegs *cr, Graph *g)
 	g->node_cap = graph_node_cap(cr);
 	g->stride = (g->node_cap + 63) >> 6;
 	g->pal = cr->ctx->arch->caller_mask | cr->ctx->arch->callee_mask;
+	g->xpal = cr->ctx->arch->fp_mask;
 
 	alloc_graph(g);
 	init_rows(g);
@@ -168,12 +168,12 @@ static uint32_t add_node (Graph *g, uint32_t v)
 	if (g->id[r] != GRAPH_NO_NODE) return g->id[r];
 	if (reg->cstate != VR_MEM || !reg->uses) return GRAPH_NO_NODE;
 	if (reg_addressed(g->cr->fn, r)) return GRAPH_NO_NODE;
-	if (type_is_float(g->cr->fn->reg_types[r])) return GRAPH_NO_NODE;
 	if (g->node_num >= g->node_cap) return GRAPH_NO_NODE;
 
 	CRNode *n = g->nodes + g->node_num;
 	n->vreg = r;
-	n->avail = g->bpal;
+	n->fp = (uint8_t)type_is_float(g->cr->fn->reg_types[r]);
+	n->avail = n->fp ? g->xpal : g->bpal;
 	n->pref = 0;
 	n->hint = 0;
 	n->rep = g->node_num;
@@ -267,7 +267,7 @@ static void link_live (Graph *g, uint32_t a)
 		while (bits) {
 			uint32_t b = (w << 6) + (uint32_t)__builtin_ctzll(bits);
 			bits &= bits - 1;
-			if (b != a) {
+			if (b != a && g->nodes[a].fp == g->nodes[b].fp) {
 				g->nodes[a].row[b >> 6] |= 1ull << (b & 63);
 				g->nodes[b].row[a >> 6] |= 1ull << (a & 63);
 			}
@@ -306,7 +306,26 @@ static void hint_node (Graph *g, uint32_t vreg, uint32_t reg)
 {
 	if (vreg == NO_REG) return;
 	uint32_t id = g->id[g->root[vreg]];
-	if (id != GRAPH_NO_NODE) g->nodes[id].hint |= 1ull << reg;
+	if (id == GRAPH_NO_NODE) return;
+	uint64_t cls = g->nodes[id].fp ? g->cr->ctx->arch->fp_mask : g->pal;
+
+	if (cls >> reg & 1) g->nodes[id].hint |= 1ull << reg;
+}
+
+static void hint_abi (Graph *g, IRInstr *in)
+{
+	const ArchDesc *arch = g->cr->ctx->arch;
+	uint32_t v = in->op == IR_RET ? in->src1 : in->dst;
+	int ret = in->op == IR_CALL || in->op == IR_CALL_IND || in->op == IR_RET;
+	int reg = -1;
+
+	if (ret && v != NO_REG && type_is_float(g->cr->fn->reg_types[v]))
+		hint_node(g, v, (uint32_t)arch->fp_ret);
+	if (in->op != IR_PARAM && in->op != IR_ARG) return;
+	if (arch->abi_hint) reg = arch->abi_hint(g->cr->ctx->user, in);
+	else if (in->target < arch->arg_reg_max) reg = arch->arg_regs[in->target];
+	if (reg >= 0)
+		hint_node(g, in->op == IR_PARAM ? in->dst : in->src1, (uint32_t)reg);
 }
 
 static void hint_instr (Graph *g, IRInstr *in)
@@ -320,9 +339,7 @@ static void hint_instr (Graph *g, IRInstr *in)
 		hint_node(g, in->src1, (uint32_t)nd->src1.reg);
 	if (nd->src2.type == REG_COND_HINT || nd->src2.type == REG_COND_FIXED)
 		hint_node(g, in->src2, (uint32_t)nd->src2.reg);
-	if (in->target >= ctx->arch->arg_reg_max) return;
-	if (in->op == IR_PARAM) hint_node(g, in->dst, ctx->arch->arg_regs[in->target]);
-	if (in->op == IR_ARG) hint_node(g, in->src1, ctx->arch->arg_regs[in->target]);
+	hint_abi(g, in);
 }
 
 static void note_affinity (Graph *g, IRInstr *in, uint32_t wt)
@@ -332,6 +349,7 @@ static void note_affinity (Graph *g, IRInstr *in, uint32_t wt)
 	uint32_t b = g->id[g->root[in->src1]];
 
 	if (a == GRAPH_NO_NODE || b == GRAPH_NO_NODE || a == b) return;
+	if (g->nodes[a].fp != g->nodes[b].fp) return;
 	int plain = in->op == IR_MOVE ? same_rep(fn, in->dst, in->src1)
 			: types[fn->reg_types[in->dst]].size == 8;
 	if (!plain || g->aff_num >= g->cap) return;
@@ -458,7 +476,7 @@ void reset_nodes (Graph *g)
 		n->deg = 0;
 		for (uint32_t w = 0; w < g->stride; w++)
 			n->deg += (uint32_t)__builtin_popcountll(n->row[w]);
-		n->avail = g->bpal & ~n->forbid;
+		n->avail = (n->fp ? g->xpal : g->bpal) & ~n->forbid;
 		n->state = n->rep == i ? CRN_ACTIVE : CRN_MERGED;
 		regs[n->vreg].home[g->blk] = VR_SPILL;
 	}

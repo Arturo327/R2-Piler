@@ -1,5 +1,49 @@
 #include "codegen/x86-64/common.h"
 
+void x86_fload (X86Fn *f, uint8_t x, uint32_t vreg)
+{
+	TypeId t = f->fn->reg_types[vreg];
+	const char *suf = types[type_unconst_of(t)].size == 4 ? "ss" : "sd";
+	int p = x86_phys_xmm(f, vreg);
+
+	x86_clobber(f, (uint8_t)(X86_XMM_BASE + x));
+	if (p == x) return;
+	if (p >= 0) {
+		cg_printf(f->cg, "\tmovaps %%xmm%d, %%xmm%u\n", p, x);
+		return;
+	}
+	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm%u\n", suf,
+			x86_slot_off(f, f->regs[vreg].slot), f->base, x);
+}
+
+void x86_fstore (X86Fn *f, uint8_t x, uint32_t vreg)
+{
+	TypeId t = f->fn->reg_types[vreg];
+	const char *suf = types[type_unconst_of(t)].size == 4 ? "ss" : "sd";
+	int p = x86_phys_xmm(f, vreg);
+
+	if (!f->regs[vreg].uses) return;
+	if (p >= 0) {
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + p));
+		if (p != x) cg_printf(f->cg, "\tmovaps %%xmm%u, %%xmm%d\n", x, p);
+		return;
+	}
+	cg_printf(f->cg, "\tmov%s %%xmm%u, %d(%s)\n", suf, x,
+			x86_slot_off(f, f->regs[vreg].slot), f->base);
+}
+
+void x86_make_fmove (X86Fn *f, IRInstr *i)
+{
+	Reg *d = f->regs + i->dst;
+	Reg *s = f->regs + i->src1;
+	int pd = x86_phys_xmm(f, i->dst);
+
+	if (pd < 0 && x86_phys_xmm(f, i->src1) < 0 && d->slot && d->slot == s->slot)
+		return;
+	x86_fload(f, pd >= 0 ? (uint8_t)pd : X86_FSCR0, i->src1);
+	if (pd < 0) x86_fstore(f, X86_FSCR0, i->dst);
+}
+
 void x86_make_farith (X86Fn *f, IRInstr *i)
 {
 	const char *suf = types[type_unconst_of(i->data_type)].size == 4 ? "ss" : "sd";
@@ -12,29 +56,44 @@ void x86_make_farith (X86Fn *f, IRInstr *i)
 	case IR_MUL: op = "mul"; break;
 	default: op = "div"; break;
 	}
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n", suf,
-			x86_slot_off(f, f->regs[i->src1].slot), f->base);
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm1\n", suf,
-			x86_slot_off(f, f->regs[i->src2].slot), f->base);
-	cg_printf(f->cg, "\t%s%s %%xmm1, %%xmm0\n", op, suf);
-	if (f->regs[i->dst].uses)
-		cg_printf(f->cg, "\tmov%s %%xmm0, %d(%s)\n", suf,
-				x86_slot_off(f, f->regs[i->dst].slot), f->base);
+	int pb = x86_phys_xmm(f, i->src2);
+	int pd = x86_phys_xmm(f, i->dst);
+	uint8_t w = (pd >= 0 && pd != pb) ? (uint8_t)pd : X86_FSCR0;
+
+	x86_fload(f, w, i->src1);
+	if (pb >= 0)
+		cg_printf(f->cg, "\t%s%s %%xmm%d, %%xmm%u\n", op, suf, pb, w);
+	else cg_printf(f->cg, "\t%s%s %d(%s), %%xmm%u\n", op, suf,
+			x86_slot_off(f, f->regs[i->src2].slot), f->base, w);
+	x86_fstore(f, w, i->dst);
 }
 
 void x86_make_fneg (X86Fn *f, IRInstr *i)
 {
 	int narrow = types[type_unconst_of(i->data_type)].size == 4;
-	const char *suf = narrow ? "ss" : "sd";
+	int pd = x86_phys_xmm(f, i->dst);
+	uint8_t w = pd >= 0 ? (uint8_t)pd : X86_FSCR0;
 
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n", suf,
-			x86_slot_off(f, f->regs[i->src1].slot), f->base);
-	cg_printf(f->cg, "\tpcmpeqd %%xmm1, %%xmm1\n");
-	if (narrow) cg_printf(f->cg, "\tpslld $31, %%xmm1\n\txorps %%xmm1, %%xmm0\n");
-	else cg_printf(f->cg, "\tpsllq $63, %%xmm1\n\txorpd %%xmm1, %%xmm0\n");
-	if (f->regs[i->dst].uses)
-		cg_printf(f->cg, "\tmov%s %%xmm0, %d(%s)\n", suf,
-				x86_slot_off(f, f->regs[i->dst].slot), f->base);
+	x86_fload(f, w, i->src1);
+	x86_clobber(f, (uint8_t)(X86_XMM_BASE + X86_FSCR1));
+	cg_printf(f->cg, "\tpcmpeqd %%xmm15, %%xmm15\n");
+	if (narrow) cg_printf(f->cg, "\tpslld $31, %%xmm15\n\txorps %%xmm15, %%xmm%u\n", w);
+	else cg_printf(f->cg, "\tpsllq $63, %%xmm15\n\txorpd %%xmm15, %%xmm%u\n", w);
+	x86_fstore(f, w, i->dst);
+}
+
+static uint8_t fcmp_flags (X86Fn *f, IRInstr *i, const char *suf)
+{
+	int pa = x86_phys_xmm(f, i->src1);
+	int pb = x86_phys_xmm(f, i->src2);
+	uint8_t a = pa >= 0 ? (uint8_t)pa : X86_FSCR0;
+
+	if (pa < 0) x86_fload(f, a, i->src1);
+	if (pb >= 0)
+		cg_printf(f->cg, "\tucomi%s %%xmm%d, %%xmm%u\n", suf, pb, a);
+	else cg_printf(f->cg, "\tucomi%s %d(%s), %%xmm%u\n", suf,
+			x86_slot_off(f, f->regs[i->src2].slot), f->base, a);
+	return a;
 }
 
 void x86_make_fcmp (X86Fn *f, IRInstr *i)
@@ -44,10 +103,7 @@ void x86_make_fcmp (X86Fn *f, IRInstr *i)
 	const char *wl = reg_name(w, 1);
 	int pf = i->op == IR_EQ || i->op == IR_NE || i->op == IR_LT || i->op == IR_LE;
 
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n", suf,
-			x86_slot_off(f, f->regs[i->src1].slot), f->base);
-	cg_printf(f->cg, "\tucomi%s %d(%s), %%xmm0\n", suf,
-			x86_slot_off(f, f->regs[i->src2].slot), f->base);
+	fcmp_flags(f, i, suf);
 	switch (i->op)
 	{
 	case IR_EQ: cg_printf(f->cg, "\tsete %s\n", wl); break;
@@ -73,19 +129,14 @@ static void cvt_f2f (X86Fn *f, IRInstr *i)
 {
 	TypeId dst = f->fn->reg_types[i->dst];
 	TypeId src = f->fn->reg_types[i->src1];
-	const char *ss = types[type_unconst_of(src)].size == 4 ? "ss" : "sd";
-	const char *ds = types[type_unconst_of(dst)].size == 4 ? "ss" : "sd";
 
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n", ss,
-			x86_slot_off(f, f->regs[i->src1].slot), f->base);
+	x86_fload(f, X86_FSCR0, i->src1);
 	if (types[type_unconst_of(src)].size != types[type_unconst_of(dst)].size) {
 		if (types[type_unconst_of(src)].size == 4)
-			cg_printf(f->cg, "\tcvtss2sd %%xmm0, %%xmm0\n");
-		else cg_printf(f->cg, "\tcvtsd2ss %%xmm0, %%xmm0\n");
+			cg_printf(f->cg, "\tcvtss2sd %%xmm14, %%xmm14\n");
+		else cg_printf(f->cg, "\tcvtsd2ss %%xmm14, %%xmm14\n");
 	}
-	if (f->regs[i->dst].uses)
-		cg_printf(f->cg, "\tmov%s %%xmm0, %d(%s)\n", ds,
-				x86_slot_off(f, f->regs[i->dst].slot), f->base);
+	x86_fstore(f, X86_FSCR0, i->dst);
 }
 
 static void cvt_i2f (X86Fn *f, IRInstr *i)
@@ -93,35 +144,32 @@ static void cvt_i2f (X86Fn *f, IRInstr *i)
 	TypeId src = f->fn->reg_types[i->src1];
 	const char *suf = types[type_unconst_of(i->data_type)].size == 4 ? "ss" : "sd";
 	uint8_t g = x86_grab(f);
+	int wide = !types[src].sign && types[src].size == 8;
 
 	x86_load_reg64(f, g, i->src1);
-	int wide = !types[src].sign && types[src].size == 8;
+	x86_clobber(f, (uint8_t)(X86_XMM_BASE + X86_FSCR0));
 	if (!wide) {
-		cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm0\n", suf, reg_name(g, 8));
-		if (f->regs[i->dst].uses)
-			cg_printf(f->cg, "\tmov%s %%xmm0, %d(%s)\n", suf,
-					x86_slot_off(f, f->regs[i->dst].slot), f->base);
+		cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm14\n", suf, reg_name(g, 8));
+		x86_fstore(f, X86_FSCR0, i->dst);
 		return;
 	}
 	uint8_t h = x86_grab(f);
 	cg_printf(f->cg, "\ttestq %s, %s\n\tjs 1f\n", reg_name(g, 8), reg_name(g, 8));
-	cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm0\n\tjmp 2f\n1:\n", suf, reg_name(g, 8));
+	cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm14\n\tjmp 2f\n1:\n", suf, reg_name(g, 8));
 	cg_printf(f->cg, "\tmovq %s, %s\n\tshrq $1, %s\n\tandl $1, %s\n\torq %s, %s\n",
 			reg_name(g, 8), reg_name(h, 8), reg_name(h, 8), reg_name(g, 4),
 			reg_name(h, 8), reg_name(g, 8));
-	cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm0\n\tadd%s %%xmm0, %%xmm0\n2:\n",
+	cg_printf(f->cg, "\tcvtsi2%sq %s, %%xmm14\n\tadd%s %%xmm14, %%xmm14\n2:\n",
 			suf, reg_name(g, 8), suf);
-	if (f->regs[i->dst].uses)
-		cg_printf(f->cg, "\tmov%s %%xmm0, %d(%s)\n", suf,
-				x86_slot_off(f, f->regs[i->dst].slot), f->base);
+	x86_fstore(f, X86_FSCR0, i->dst);
 }
 
 static void load_bias (X86Fn *f, const char *suf, uint8_t h)
 {
 	if (suf[1] == 's')
-		cg_printf(f->cg, "\tmovl $0x5f000000, %s\n\tmovd %s, %%xmm1\n",
+		cg_printf(f->cg, "\tmovl $0x5f000000, %s\n\tmovd %s, %%xmm15\n",
 				reg_name(h, 4), reg_name(h, 4));
-	else cg_printf(f->cg, "\tmovabsq $0x43e0000000000000, %s\n\tmovq %s, %%xmm1\n",
+	else cg_printf(f->cg, "\tmovabsq $0x43e0000000000000, %s\n\tmovq %s, %%xmm15\n",
 			reg_name(h, 8), reg_name(h, 8));
 }
 
@@ -131,22 +179,21 @@ static void cvt_f2i (X86Fn *f, IRInstr *i)
 	const char *suf = types[type_unconst_of(f->fn->reg_types[i->src1])].size == 4
 			? "ss" : "sd";
 	uint8_t w = x86_work_reg(f, i->dst, 0);
-
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm0\n", suf,
-			x86_slot_off(f, f->regs[i->src1].slot), f->base);
+	const char *wn = reg_name(w, 8);
 	int wide = !types[dst].sign && types[dst].size == 8;
+
+	x86_fload(f, X86_FSCR0, i->src1);
 	if (!wide) {
-		cg_printf(f->cg, "\tcvtt%s2siq %%xmm0, %s\n", suf, reg_name(w, 8));
+		cg_printf(f->cg, "\tcvtt%s2siq %%xmm14, %s\n", suf, wn);
 		x86_store_reg(f, w, i->dst);
 		return;
 	}
 	uint8_t h = x86_grab(f);
 	load_bias(f, suf, h);
-	cg_printf(f->cg, "\tucomi%s %%xmm1, %%xmm0\n\tjb 1f\n", suf);
-	cg_printf(f->cg, "\tsub%s %%xmm1, %%xmm0\n", suf);
-	cg_printf(f->cg, "\tcvtt%s2siq %%xmm0, %s\n\tbtsq $63, %s\n\tjmp 2f\n1:\n",
-			suf, reg_name(w, 8), reg_name(w, 8));
-	cg_printf(f->cg, "\tcvtt%s2siq %%xmm0, %s\n2:\n", suf, reg_name(w, 8));
+	cg_printf(f->cg, "\tucomi%s %%xmm15, %%xmm14\n\tjb 1f\n", suf);
+	cg_printf(f->cg, "\tsub%s %%xmm15, %%xmm14\n", suf);
+	cg_printf(f->cg, "\tcvtt%s2siq %%xmm14, %s\n\tbtsq $63, %s\n\tjmp 2f\n1:\n", suf, wn, wn);
+	cg_printf(f->cg, "\tcvtt%s2siq %%xmm14, %s\n2:\n", suf, wn);
 	x86_store_reg(f, w, i->dst);
 }
 
@@ -174,44 +221,34 @@ uint32_t x86_fcvt_scratch (IRFn *fn, IRInstr *i, const int8_t *h)
 			+ (uint32_t)(!types[dst].sign && types[dst].size == 8);
 }
 
-void x86_make_farg (X86Fn *f, IRInstr *arg, uint32_t reg)
-{
-	TypeId t = f->fn->reg_types[arg->src1];
-
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm%u\n",
-			types[type_unconst_of(t)].size == 4 ? "ss" : "sd",
-			x86_slot_off(f, f->regs[arg->src1].slot), f->base, reg);
-}
-
 void x86_make_fstack_arg (X86Fn *f, IRInstr *arg, uint32_t off, int tail)
 {
 	uint32_t base = tail ? (f->frame ? f->frame + 8 : 8) : 0;
 	TypeId t = f->fn->reg_types[arg->src1];
 	const char *suf = types[type_unconst_of(t)].size == 4 ? "ss" : "sd";
+	int p = x86_phys_xmm(f, arg->src1);
+	uint8_t x = p >= 0 ? (uint8_t)p : X86_FSCR1;
 
-	cg_printf(f->cg, "\tmov%s %d(%s), %%xmm15\n", suf,
-			x86_slot_off(f, f->regs[arg->src1].slot), f->base);
-	cg_printf(f->cg, "\tmov%s %%xmm15, %u(%s)\n", suf, base + off,
+	if (p < 0) x86_fload(f, x, arg->src1);
+	cg_printf(f->cg, "\tmov%s %%xmm%u, %u(%s)\n", suf, x, base + off,
 			tail ? f->base : "%rsp");
-}
-
-void x86_make_fparam (X86Fn *f, IRInstr *p, uint32_t reg)
-{
-	if (!f->regs[p->dst].uses) return;
-	cg_printf(f->cg, "\tmov%s %%xmm%u, %d(%s)\n",
-			types[type_unconst_of(p->data_type)].size == 4 ? "ss" : "sd", reg,
-			x86_slot_off(f, f->regs[p->dst].slot), f->base);
 }
 
 void x86_make_fstack_param (X86Fn *f, IRInstr *p, uint32_t off)
 {
 	uint32_t at = (f->frame ? f->frame + 8 : 8) + off;
 	const char *suf = types[type_unconst_of(p->data_type)].size == 4 ? "ss" : "sd";
+	int x = x86_phys_xmm(f, p->dst);
 
+	if (!f->regs[p->dst].uses) return;
+	if (x >= 0) {
+		x86_clobber(f, (uint8_t)(X86_XMM_BASE + x));
+		cg_printf(f->cg, "\tmov%s %u(%s), %%xmm%d\n", suf, at, f->base, x);
+		return;
+	}
 	cg_printf(f->cg, "\tmov%s %u(%s), %%xmm15\n", suf, at, f->base);
-	if (f->regs[p->dst].uses)
-		cg_printf(f->cg, "\tmov%s %%xmm15, %d(%s)\n", suf,
-				x86_slot_off(f, f->regs[p->dst].slot), f->base);
+	cg_printf(f->cg, "\tmov%s %%xmm15, %d(%s)\n", suf,
+			x86_slot_off(f, f->regs[p->dst].slot), f->base);
 }
 
 int x86_abi_slot (IRFn *fn, IRInstr *first, uint32_t k, uint32_t *reg, uint32_t *off)

@@ -5,8 +5,6 @@
 #include <string.h>
 
 #define MAX_HOMES_SIZE (4u << 20)
-#define MOVE_SEEN_SIZE 256u
-#define MOVE_KEY(f, t) (((uint32_t)((f) + 2) & 15u) * 16u + ((uint32_t)((t) + 2) & 15u))
 
 static void count_defs (IR *ir, IRFn *fn, Reg *regs)
 {
@@ -136,7 +134,7 @@ static void default_homes (IRFn *fn, Reg *regs, uint32_t block_count)
 	for (uint32_t r = 0; r < fn->reg_count; r++) {
 		if (regs[r].cstate == VR_ALIAS) {
 			set_home(regs + r, block_count, VR_NO_HOME);
-		} else if (reg_addressed(fn, r) || type_is_float(fn->reg_types[r])) {
+		} else if (reg_addressed(fn, r)) {
 			set_home(regs + r, block_count, VR_SPILL);
 			regs[r].spill = 1;
 		} else if (regs[r].cstate == VR_CONST || regs[r].cstate == VR_GLOBAL)
@@ -413,14 +411,20 @@ static void grow_moves (RegAlloc *ra)
 	ra->moves = arena_realloc(ra->arena, ra->moves, old_size, new_size);
 	ra->move_cap = cap;
 }
+static int move_dup (RegAlloc *ra, uint32_t first, int8_t from, int8_t to)
+{
+	for (uint32_t k = first; k < ra->move_count; k++)
+		if (ra->moves[k].from == from && ra->moves[k].to == to) return 1;
+	return 0;
+}
+
 static void add_edge_move (RegAlloc *ra, uint32_t first, uint32_t vreg, int8_t from, int8_t to)
 {
 	if (from == to || from == VR_NO_HOME || to == VR_NO_HOME) return;
-	if (ra->move_seen[MOVE_KEY(from, to)] == first + 1) return;
+	if (move_dup(ra, first, from, to)) return;
 
 	if (ra->move_count == ra->move_cap) grow_moves(ra);
 
-	ra->move_seen[MOVE_KEY(from, to)] = first + 1;
 	EdgeMove *m = ra->moves + ra->move_count++;
 	m->vreg = vreg;
 	m->from = from;
@@ -570,7 +574,7 @@ static uint64_t callee_homes (RegAlloc *ra)
 			if (h >= 0) m |= 1ull << h;
 		}
 	}
-	return m & ra->ctx->arch->callee_mask;
+	return m & ra->ctx->arch->callee_all;
 }
 
 static void sweep_block (RegAlloc *ra, uint32_t b)
@@ -578,7 +582,7 @@ static void sweep_block (RegAlloc *ra, uint32_t b)
 	CfgBlock *blk = ra->cfg.blocks + b;
 	IRInstr *code = ra->ir->instrs + blk->start;
 	uint32_t base = blk->start - ra->fn->start;
-	uint64_t caller = ~ra->ctx->arch->callee_mask;
+	uint64_t caller = ra->ctx->arch->caller_mask;
 	uint64_t allowed = caller | ra->ctx->callee_used;
 
 	cfg_live_out(&ra->cfg, b, ra->tmp, ra->words);
@@ -659,7 +663,7 @@ static void init_state (RegAlloc *ra)
 	ra->moves = NULL;
 	ra->move_cap = 0;
 	ra->move_count = 0;
-	ra->all = ~0ull >> (64 - ra->ctx->arch->reg_num);
+	ra->all = ra->ctx->arch->gp_mask;
 	ra->words = (ra->fn->reg_count + 63) >> 6;
 
 	uint32_t count = ra->fn->count ? ra->fn->count : 1;
@@ -671,8 +675,6 @@ static void init_state (RegAlloc *ra)
 	memset(ra->ctx->dead, 0, count);
 
 	if (!ra->words || ra->spill_all) return;
-	ra->move_seen = arena_alloc(ra->arena, MOVE_SEEN_SIZE * sizeof(uint32_t));
-	memset(ra->move_seen, 0, MOVE_SEEN_SIZE * sizeof(uint32_t));
 	alloc_regalloc(ra);
 	build_cfg(ra);
 	partition(ra);

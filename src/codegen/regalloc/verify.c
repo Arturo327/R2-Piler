@@ -28,13 +28,16 @@ static void verify_home (Verify *v, uint32_t r, int h)
 	const ArchDesc *arch = ra->ctx->arch;
 	Reg *reg = ra->regs + r;
 
-	if (h < VR_SPILL || h >= (int)arch->reg_num)
+	if (h < VR_SPILL || h >= 64
+			|| (h >= 0 && !((arch->gp_mask | arch->fp_mask) >> h & 1)))
 		verify_fail(v, "vreg home out of range");
+	if (h >= 0 && type_is_float(ra->fn->reg_types[r]) != (int)(arch->fp_mask >> h & 1))
+		verify_fail(v, "vreg home register class does not match its type");
 	if (h == VR_SPILL && !reg->slot)
 		verify_fail(v, "spilled vreg has no stack slot");
 	if (h == VR_SPILL && !reg->spill && reg->cstate != VR_ALIAS)
 		verify_fail(v, "spilled vreg is not flagged in Reg.spill");
-	if (h >= 0 && (arch->callee_mask >> h & 1) && !(ra->ctx->callee_used >> h & 1))
+	if (h >= 0 && (arch->callee_all >> h & 1) && !(ra->ctx->callee_used >> h & 1))
 		verify_fail(v, "callee-saved home missing from callee_used");
 }
 
@@ -91,7 +94,7 @@ static void verify_save (Verify *v, IRInstr *in, uint32_t i)
 	uint64_t dst_bit = 0;
 	int8_t h = VR_NO_HOME;
 
-	if (s & ra->ctx->arch->callee_mask)
+	if (s & ra->ctx->arch->callee_all)
 		verify_fail(v, "save[] lists a callee-saved home");
 	if (in->op != IR_CALL && in->op != IR_CALL_IND) {
 		if (s) verify_fail(v, "save[] set outside a call");
@@ -121,7 +124,7 @@ static void verify_instrs (Verify *v)
 {
 	RegAlloc *ra = v->ra;
 	IRInstr *code = ra->ir->instrs + ra->fn->start;
-	uint64_t bad = ra->ctx->arch->callee_mask & ~ra->ctx->callee_used;
+	uint64_t bad = ra->ctx->arch->callee_all & ~ra->ctx->callee_used;
 
 	for (uint32_t i = 0; i < ra->fn->count; i++) {
 		uint32_t blk = ra->ctx->ins_block[i];

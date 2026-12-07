@@ -12,32 +12,48 @@ uint64_t x86_call_clobbers (void *user, IRInstr *call)
 	X86Fn *f = user;
 	const ArchDesc *arch = f->ctx.arch;
 	uint64_t mask = call->op == IR_CALL_IND || !f->fn_clobber
-			? X86_CALLER_MASK : f->fn_clobber[call->target];
+			? (X86_CALLER_MASK | X86_XMM_MASK) : f->fn_clobber[call->target];
 	uint32_t n = call->argc < arch->arg_reg_max ? call->argc : arch->arg_reg_max;
+	uint32_t sse = x86_call_sse_count(f, call);
 
 	for (uint32_t k = 0; k < n; k++)
 		mask |= 1ull << arch->arg_regs[k];
+	for (uint32_t k = 0; k < sse; k++)
+		mask |= 1ull << (X86_XMM_BASE + k);
 	return mask;
+}
+
+static void move_one (X86Fn *f, uint32_t k, uint32_t off, int restore)
+{
+	int at = x86_slot_off(f, off);
+
+	if (k >= X86_XMM_BASE && restore) {
+		x86_clobber(f, (uint8_t)k);
+		cg_printf(f->cg, "\tmovq %d(%s), %%xmm%u\n", at, f->base, k - X86_XMM_BASE);
+		return;
+	}
+	if (k >= X86_XMM_BASE) {
+		cg_printf(f->cg, "\tmovq %%xmm%u, %d(%s)\n", k - X86_XMM_BASE, at, f->base);
+		return;
+	}
+	if (restore) {
+		cg_printf(f->cg, "\tmovq %d(%s), %s\n", at, f->base, reg_name(k, 8));
+		x86_clobber(f, (uint8_t)k);
+		return;
+	}
+	cg_printf(f->cg, "\tmovq %s, %d(%s)\n", reg_name(k, 8), at, f->base);
+	if (X86_CALLEE_MASK >> k & 1)
+		cg_printf(f->cg, "\t.cfi_offset %s, %d\n", reg_name(k, 8), -(int)(off + 8));
 }
 
 void x86_move_saved (X86Fn *f, uint64_t mask, int restore)
 {
 	uint32_t off = f->regsave;
 
-	for (uint32_t k = 0; k < X86_REG_NUM; k++) {
+	for (uint32_t k = 0; k < X86_XMM_BASE + X86_XMM_NUM; k++) {
 		if (!(f->savemask >> k & 1)) continue;
 		off += 8;
-		if (!(mask >> k & 1)) continue;
-
-		if (restore) {
-			cg_printf(f->cg, "\tmovq %d(%s), %s\n", x86_slot_off(f, off), f->base, reg_name(k, 8));
-			x86_clobber(f, (uint8_t)k);
-			continue;
-		}
-		cg_printf(f->cg, "\tmovq %s, %d(%s)\n", reg_name(k, 8),
-				x86_slot_off(f, off), f->base);
-		if (X86_CALLEE_MASK >> k & 1)
-			cg_printf(f->cg, "\t.cfi_offset %s, %d\n", reg_name(k, 8), -(int)(off + 8));
+		if (mask >> k & 1) move_one(f, k, off, restore);
 	}
 }
 
@@ -45,8 +61,15 @@ int x86_phys_reg (X86Fn *f, uint32_t vreg)
 {
 	int8_t h = f->regs[vreg].home[f->blk];
 
-	if (h < 0 || f->regs[vreg].cstate == VR_CONST) return -1;
+	if (h < 0 || h >= X86_XMM_BASE || f->regs[vreg].cstate == VR_CONST) return -1;
 	return h;
+}
+
+int x86_phys_xmm (X86Fn *f, uint32_t vreg)
+{
+	int8_t h = f->regs[vreg].home[f->blk];
+
+	return h >= X86_XMM_BASE ? h - X86_XMM_BASE : -1;
 }
 
 uint64_t x86_home_bit (X86Fn *f, uint32_t vreg)
