@@ -54,7 +54,17 @@ static void make_entry (CodeGen *c, int run_init)
 		cg_printf(c, "\taddq $8, %%rsp\n\t.cfi_def_cfa_offset 8\n");
 	} else if (run_init) save_entry_args(c, style, init_sym);
 	reshape_entry_args(c, style);
-	cg_printf(c, "\tjmp %s\n\t.cfi_endproc\n", ir->fns[main_fn].sym);
+	if (ir->destroy_fn == NO_REG) {
+		cg_printf(c, "\tjmp %s\n\t.cfi_endproc\n", ir->fns[main_fn].sym);
+		return;
+	}
+	cg_printf(c, "\tsubq $8, %%rsp\n\t.cfi_def_cfa_offset 16\n");
+	cg_printf(c, "\tcall %s\n", ir->fns[main_fn].sym);
+	cg_printf(c, "\taddq $8, %%rsp\n\t.cfi_def_cfa_offset 8\n");
+	cg_printf(c, "\tpushq %%rax\n\t.cfi_def_cfa_offset 16\n");
+	cg_printf(c, "\tcall %s\n", ir->fns[ir->destroy_fn].sym);
+	cg_printf(c, "\tpopq %%rax\n\t.cfi_def_cfa_offset 8\n");
+	cg_printf(c, "\tret\n\t.cfi_endproc\n");
 }
 
 static void gen_fn (X86Fn *f, uint32_t i, uint8_t *state, int init_empty)

@@ -39,6 +39,9 @@ typedef struct CompilerOpts {
 	int dump_symbols;
 	int dump_ir;
 	int dump_opt;
+	int dump_destroy;
+	int no_destroy;
+	int leak_report;
 } CompilerOpts;
 
 typedef struct Compiler {

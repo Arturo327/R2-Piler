@@ -11,6 +11,51 @@ static void gen_block_body (IR *ir, ASTNode *parent);
 static uint32_t dw_scope_begin (IR *ir);
 static void dw_scope_end (IR *ir, uint32_t saved);
 
+static void defer_push (IR *ir, uint32_t id)
+{
+	if (ir->defer_depth == ir->defer_stack_cap) {
+		uint32_t old_cap = ir->defer_stack_cap;
+
+		ir->defer_stack_cap = old_cap ? old_cap << 1 : 8;
+		ir->defer_stack = arena_realloc(ir->arena, ir->defer_stack,
+				old_cap * sizeof(uint32_t), ir->defer_stack_cap * sizeof(uint32_t));
+	}
+	ir->defer_stack[ir->defer_depth++] = id;
+}
+
+static void defer_anchor (IR *ir, uint32_t id)
+{
+	IRInstr i = { .dst = NO_REG, .src1 = NO_REG, .src2 = NO_REG };
+
+	i.op = IR_NOP;
+	push_instr_origin(ir, &i, IR_ORIGIN_DEFER_ANCHOR, id);
+}
+
+static void defer_register (IR *ir, ASTNode *n)
+{
+	if (ir->defer_count == ir->defer_cap) {
+		uint32_t old_cap = ir->defer_cap;
+
+		ir->defer_cap = old_cap ? old_cap << 1 : 8;
+		ir->defers = arena_realloc(ir->arena, ir->defers,
+				old_cap * sizeof(IRDefer), ir->defer_cap * sizeof(IRDefer));
+	}
+	uint32_t id = ir->defer_count++;
+	IRDefer *d = ir->defers + id;
+	uint32_t after = ir->label_count++;
+
+	d->fn = ir->cur_fn;
+	d->node = (uint32_t)(n - ir->ast->nodes);
+	d->smart = n->child != NO_NODE;
+	make_jump(ir, IR_JMP, NO_REG, after);
+	d->body_start = ir->instr_count;
+	gen_stmt(ir, ir->ast->nodes + (uint32_t)n->u64);
+	d->body_count = ir->instr_count - d->body_start;
+	make_label(ir, after);
+	ir->no_tail = 1;
+	defer_push(ir, id);
+}
+
 static void gen_desc_dec (IR *ir, ASTNode *n, Symbol *s)
 {
 	uint32_t reg = new_reg(ir, s->view ? type_array_of(TYPE_u64,
@@ -98,7 +143,6 @@ static void gen_multi_return (IR *ir, ASTNode *n, uint32_t ret, uint32_t count)
 		val = ir->ast->nodes[val].next_bro;
 		i++;
 	}
-	make_ret(ir, NO_REG, TYPE_VOID);
 }
 
 static void gen_ret_regs (IR *ir, uint32_t val, TypeId type)
@@ -107,6 +151,7 @@ static void gen_ret_regs (IR *ir, uint32_t val, TypeId type)
 	uint32_t src = gen_expr(ir, ir->ast->nodes + val);
 
 	pack_struct(ir, src, type, words);
+	for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
 	make_ret2(ir, words[0], words[1], TYPE_u64);
 }
 
@@ -117,12 +162,14 @@ static void gen_single_return (IR *ir, ASTNode *n, uint32_t ret)
 
 	if (ir->sret != NO_REG) {
 		if (val->type == NODE_ID && val->sym == ir->nrvo) {
+			for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
 			make_ret(ir, NO_REG, TYPE_VOID);
 			return;
 		}
 		if (type_dyn_rank(type) > 0)
 			gen_slice_desc(ir, ir->sret, ir->ast->nodes + n->child, type);
 		else gen_struct_into(ir, ir->sret, n->child, type, 1);
+		for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
 		make_ret(ir, NO_REG, TYPE_VOID);
 		return;
 	}
@@ -130,7 +177,10 @@ static void gen_single_return (IR *ir, ASTNode *n, uint32_t ret)
 		gen_ret_regs(ir, n->child, type);
 		return;
 	}
-	make_ret(ir, gen_expr(ir, ir->ast->nodes + n->child), ret_slot_type(type));
+	uint32_t v = gen_expr(ir, ir->ast->nodes + n->child);
+
+	for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+	make_ret(ir, v, ret_slot_type(type));
 }
 
 static void gen_return (IR *ir, ASTNode *n)
@@ -139,11 +189,14 @@ static void gen_return (IR *ir, ASTNode *n)
 	uint32_t count = ret == NO_NODE ? 1 : ast_ret_count(ir->ast, ret);
 
 	if (n->child == NO_NODE) {
+		for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
 		make_ret(ir, NO_REG, TYPE_VOID);
 		return;
 	}
 	if (count > 1) {
 		gen_multi_return(ir, n, ret, count);
+		for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+		make_ret(ir, NO_REG, TYPE_VOID);
 		return;
 	}
 	gen_single_return(ir, n, ret);
@@ -196,6 +249,7 @@ static uint32_t push_loop (IR *ir, uint32_t break_label, uint32_t cont_label)
 
 	ir->loops[slot].break_label = break_label;
 	ir->loops[slot].cont_label = cont_label;
+	ir->loops[slot].defer_depth = ir->defer_depth;
 	return slot;
 }
 
@@ -213,8 +267,20 @@ static void gen_loop_jump (IR *ir, ASTNode *n)
 {
 	int cont = n->type == NODE_CONTINUE;
 	uint32_t target = gen_loop_target(ir, (uint32_t)n->u64, cont);
+	uint32_t slot = ir->loop_count - (uint32_t)n->u64;
 
+	for (uint32_t d = ir->defer_depth; d > ir->loops[slot].defer_depth; d--)
+		defer_anchor(ir, ir->defer_stack[d - 1]);
 	make_jump(ir, IR_JMP, NO_REG, target);
+}
+
+static void gen_loop_body (IR *ir, ASTNode *n)
+{
+	uint32_t mark = ir->defer_depth;
+
+	gen_stmt(ir, n);
+	for (uint32_t d = ir->defer_depth; d > mark; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+	ir->defer_depth = mark;
 }
 
 static void gen_while (IR *ir, ASTNode *n)
@@ -228,7 +294,7 @@ static void gen_while (IR *ir, ASTNode *n)
 
 	make_jump(ir, IR_JMP, NO_REG, l_cond);
 	make_label(ir, l_body);
-	gen_stmt(ir, nodes + body);
+	gen_loop_body(ir, nodes + body);
 	make_label(ir, l_cond);
 	gen_jump_if(ir, nodes + n->child, l_body, 1);
 
@@ -257,7 +323,7 @@ static void gen_for (IR *ir, ASTNode *n)
 		make_jump(ir, IR_JMP, NO_REG, l_cond);
 
 	make_label(ir, l_body);
-	gen_stmt(ir, body);
+	gen_loop_body(ir, body);
 	if (ir->loops[slot].cont_label != NO_LABEL)
 		make_label(ir, ir->loops[slot].cont_label);
 	gen_stmt(ir, updt);
@@ -561,6 +627,7 @@ static void gen_stmt_inner (IR *ir, ASTNode *n)
 	case NODE_DELETE: gen_delete(ir, n); return;
 	case NODE_DROP: gen_drop(ir, n); return;
 	case NODE_RESET: gen_reset(ir, n); return;
+	case NODE_DEFER: defer_register(ir, n); return;
 	case NODE_MULTI_ASSIGN: gen_multi_assign(ir, n); return;
 	case NODE_EMPTY: return;
 	default: gen_expr(ir, n); return;
@@ -613,13 +680,18 @@ static void dw_scope_end (IR *ir, uint32_t saved)
 static void gen_block (IR *ir, ASTNode *parent)
 {
 	uint32_t saved = NO_REG;
+	uint32_t mark = ir->defer_depth;
 
 	if (!ir->dwarf) {
 		gen_block_body(ir, parent);
+		for (uint32_t d = ir->defer_depth; d > mark; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+		ir->defer_depth = mark;
 		return;
 	}
 	saved = dw_scope_begin(ir);
 	gen_block_body(ir, parent);
+	for (uint32_t d = ir->defer_depth; d > mark; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+	ir->defer_depth = mark;
 	dw_scope_end(ir, saved);
 }
 
@@ -734,12 +806,8 @@ static uint32_t find_nrvo (IR *ir, uint32_t ret, uint32_t body)
 	return s->type == type ? sym : NO_SYMBOL;
 }
 
-static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
+static void reset_fn_state (IR *ir, uint32_t fn_idx, uint32_t ret_node)
 {
-	uint32_t args = n->child;
-	uint32_t ret = ir->ast->nodes[args].next_bro;
-	uint32_t body = ir->ast->nodes[ret].next_bro;
-
 	ir->reg_count = 0;
 	ir->reg_types = NULL;
 	ir->reg_type_cap = 0;
@@ -748,11 +816,21 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	ir->no_tail = 0;
 	ir->temp_count = 0;
 	ir->loop_count = 0;
+	ir->defer_depth = 0;
+	ir->cur_fn = fn_idx;
 	ir->sret = NO_REG;
-	ir->ret_node = ret;
+	ir->ret_node = ret_node;
 	ir->desc_epoch++;
-
 	ir->fns[fn_idx].start = ir->instr_count;
+}
+
+static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
+{
+	uint32_t args = n->child;
+	uint32_t ret = ir->ast->nodes[args].next_bro;
+	uint32_t body = ir->ast->nodes[ret].next_bro;
+
+	reset_fn_state(ir, fn_idx, ret);
 	if (ir->dwarf) {
 		ir->fns[fn_idx].line = n->line;
 		ir->cur_line = n->line;
@@ -767,6 +845,7 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	ir->nrvo = find_nrvo(ir, ret, body);
 	if (ir->dwarf) ir->cur_scope = debug_open_fn(ir, fn_idx);
 	gen_block_body(ir, ir->ast->nodes + body);
+	for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
 	if (ir->dwarf) {
 		debug_close_scope(ir, ir->instr_count - ir->fns[fn_idx].start);
 		ir->cur_scope = NO_REG;
@@ -817,18 +896,7 @@ static void gen_var_init (IR *ir, uint32_t idx)
 
 static void gen_init_fn (IR *ir)
 {
-	ir->reg_count = 0;
-	ir->reg_types = NULL;
-	ir->reg_type_cap = 0;
-	ir->addressed = NULL;
-	ir->addressed_cap = 0;
-	ir->no_tail = 0;
-	ir->temp_count = 0;
-	ir->sret = NO_REG;
-	ir->ret_node = NO_NODE;
-	ir->desc_epoch++;
-	ir->fns[ir->init_fn].start = ir->instr_count;
-
+	reset_fn_state(ir, ir->init_fn, NO_NODE);
 	for (uint32_t i = 0; i < ir->init_dep_count; i++) {
 		Symbol *sym = ir->symtab->symbols + ir->init_deps[i];
 
@@ -871,6 +939,57 @@ static void gen_fns (IR *ir)
 	}
 }
 
+static uint32_t collect_top_defers (IR *ir, uint32_t **out)
+{
+	uint32_t count = 0;
+	uint32_t idx = ir->ast->nodes[0].child;
+
+	while (idx != NO_NODE) {
+		if (ir->ast->nodes[idx].type == NODE_DEFER) count++;
+		idx = ir->ast->nodes[idx].next_bro;
+	}
+	if (!count) return 0;
+	uint32_t *nodes = arena_alloc(ir->arena, sizeof(uint32_t) * count);
+	uint32_t n = 0;
+
+	idx = ir->ast->nodes[0].child;
+	while (idx != NO_NODE) {
+		if (ir->ast->nodes[idx].type == NODE_DEFER) nodes[n++] = idx;
+		idx = ir->ast->nodes[idx].next_bro;
+	}
+	*out = nodes;
+	return count;
+}
+
+uint32_t gen_destroy_fn (IR *ir)
+{
+	uint32_t *nodes;
+	uint32_t count = collect_top_defers(ir, &nodes);
+
+	if (!count) return NO_REG;
+	IRFn fn = {0};
+
+	fn.sym = mangle_destroy(ir->arena, ir->mod);
+	fn.name = fn.sym;
+	fn.len = (uint16_t)strlen(fn.sym);
+	fn.ret_type = TYPE_VOID;
+	fn.is_pub = 1;
+	fn.is_destroy = 1;
+	fn.no_tail = 1;
+	uint32_t fidx = push_fn(ir, &fn);
+
+	reset_fn_state(ir, fidx, NO_NODE);
+	for (uint32_t i = count; i > 0; i--)
+		gen_stmt(ir, ir->ast->nodes + (uint32_t)ir->ast->nodes[nodes[i - 1]].u64);
+	fn_end(ir, fidx);
+	if (ir->fns[fidx].count <= 1) {
+		ir->fn_count--;
+		return NO_REG;
+	}
+	ir->destroy_fn = fidx;
+	return fidx;
+}
+
 void ir_gen (IR *ir)
 {
 	IRFn init_fn = {
@@ -886,4 +1005,5 @@ void ir_gen (IR *ir)
 	declare_globals(ir);
 	gen_init_fn(ir);
 	gen_fns(ir);
+	gen_destroy_fn(ir);
 }

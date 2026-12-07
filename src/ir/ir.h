@@ -11,6 +11,18 @@
 #define NO_REG 0xFFFFFFFF
 #define NO_LABEL 0xFFFFFFFF
 
+enum {
+	IR_ORIGIN_NONE = 0,
+	IR_ORIGIN_NEW,
+	IR_ORIGIN_NEW_CTOR,
+	IR_ORIGIN_PLACEMENT,
+	IR_ORIGIN_DELETE,
+	IR_ORIGIN_DROP,
+	IR_ORIGIN_RESET,
+	IR_ORIGIN_FREE,
+	IR_ORIGIN_DEFER_ANCHOR
+};
+
 typedef enum {
 	IR_NOP = 0,
 	IR_CONST, IR_PARAM,
@@ -68,6 +80,7 @@ typedef struct IRFn {
 	TypeId ret_type;
 	uint8_t is_extern;
 	uint8_t is_pub;
+	uint8_t is_destroy;
 	uint8_t no_tail;
 } IRFn;
 
@@ -197,7 +210,16 @@ typedef struct IRDebug {
 typedef struct IRLoop {
 	uint32_t break_label;
 	uint32_t cont_label;
+	uint32_t defer_depth;
 } IRLoop;
+
+typedef struct IRDefer {
+	uint32_t fn;
+	uint32_t body_start;
+	uint32_t body_count;
+	uint32_t node;
+	uint8_t smart;
+} IRDefer;
 
 typedef struct IR {
 	IRInstr *instrs;
@@ -245,6 +267,20 @@ typedef struct IR {
 	IRLoop *loops;
 	uint32_t loop_count;
 	uint32_t loop_cap;
+
+	IRDefer *defers;
+	uint32_t defer_count;
+	uint32_t defer_cap;
+	uint32_t *defer_stack;
+	uint32_t defer_depth;
+	uint32_t defer_stack_cap;
+	uint32_t destroy_fn;
+	uint32_t cur_fn;
+	uint8_t defer_expanded;
+
+	uint8_t *origins;
+	uint32_t *origin_ids;
+	uint32_t origin_cap;
 
 	TypeId *reg_types;
 	uint32_t reg_type_cap;

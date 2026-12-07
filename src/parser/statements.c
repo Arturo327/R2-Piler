@@ -441,6 +441,68 @@ static uint32_t error_const_prefix (Parser *p)
 	return new_node(p, NODE_ERROR, kw.line, kw.col);
 }
 
+static int token_starts_statement (TokenType type)
+{
+	switch (type)
+	{
+	case TOK_ID: case TOK_LIT_i64: case TOK_LIT_u64: case TOK_LIT_CHAR:
+	case TOK_LIT_STR: case TOK_NULL: case TOK_NEW: case TOK_DELETE:
+	case TOK_DROP: case TOK_RESET: case TOK_DEFER: case TOK_IF:
+	case TOK_WHILE: case TOK_FOR: case TOK_SWITCH: case TOK_RET:
+	case TOK_BREAK: case TOK_CONTINUE: case TOK_VAR: case TOK_ARR:
+	case TOK_STATIC: case TOK_SIZEOF: case TOK_ALIGNOF: case TOK_OFFSETOF:
+	case TOK_LKEY:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int token_after_parens (Parser *p, Token *out)
+{
+	Lexer lexer = *p->lexer;
+	int paren = 1;
+	int brace = 0;
+	int bracket = 0;
+
+	while (1) {
+		Token t = get_token(&lexer);
+
+		if (t.type == TOK_EOF) return 0;
+		if (t.type == TOK_INVALID) continue;
+		if (t.type == TOK_LPAREN) paren++;
+		else if (t.type == TOK_RPAREN) paren--;
+		else if (t.type == TOK_LKEY) brace++;
+		else if (t.type == TOK_RKEY) brace--;
+		else if (t.type == TOK_LBRACE) bracket++;
+		else if (t.type == TOK_RBRACE) bracket--;
+		if (paren == 0 && brace == 0 && bracket == 0) break;
+	}
+	*out = get_token(&lexer);
+	while (out->type == TOK_INVALID && out->type != TOK_EOF)
+		*out = get_token(&lexer);
+	return 1;
+}
+
+uint32_t parse_defer (Parser *p)
+{
+	Token kw = p->curr;
+	Token after;
+
+	advance(p);
+	uint32_t node = new_node(p, NODE_DEFER, kw.line, kw.col);
+	if (p->curr.type == TOK_LPAREN && token_after_parens(p, &after)
+			&& token_starts_statement(after.type)) {
+		advance(p);
+		uint32_t target = parse_expr(p, 0);
+
+		consume(p, TOK_RPAREN, "expected ')' after the defer target");
+		p->ast.nodes[node].child = target;
+	}
+	p->ast.nodes[node].u64 = parse_statement(p);
+	return node;
+}
+
 static uint32_t parse_drop (Parser *p)
 {
 	Token kw = p->curr;
@@ -537,6 +599,7 @@ uint32_t parse_statement_inner (Parser *p, int root)
 	case TOK_DELETE: return parse_delete(p);
 	case TOK_DROP: return parse_drop(p);
 	case TOK_RESET: return parse_reset(p);
+	case TOK_DEFER: return parse_defer(p);
 	case TOK_INC: case TOK_DEC: return error_prefix_inc(p);
 	default: return parse_expr_statement(p);
 	}

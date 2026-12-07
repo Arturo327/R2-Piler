@@ -563,6 +563,7 @@ static const Keyword keywords[] = {
 	KW("break", TOK_BREAK),
 	KW("class", TOK_CLASS),
 	KW("const", TOK_CONST),
+	KW("defer", TOK_DEFER),
 	KW("reset", TOK_RESET),
 	KW("union", TOK_UNION),
 	KW("while", TOK_WHILE),

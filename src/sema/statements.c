@@ -821,6 +821,48 @@ static int reject_nested_decl (Sema *s, ASTNode *n)
 	return 1;
 }
 
+static int defer_forbidden (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	const char *what = NULL;
+
+	switch (n->type)
+	{
+	case NODE_RET: what = "'return'"; break;
+	case NODE_BREAK: what = "'break'"; break;
+	case NODE_CONTINUE: what = "'continue'"; break;
+	case NODE_SWITCH: what = "'switch'"; break;
+	case NODE_DEFER: what = "another 'defer'"; break;
+	default: break;
+	}
+	if (what) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"a 'defer' body cannot contain %s", what);
+		return 1;
+	}
+	for (uint32_t k = n->child; k != NO_NODE; k = s->ast->nodes[k].next_bro)
+		if (defer_forbidden(s, k)) return 1;
+	return 0;
+}
+
+void check_defer (Sema *s, uint32_t idx, int top)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	uint32_t body = (uint32_t)n->u64;
+
+	n->data_type = TYPE_VOID;
+	if (body == NO_NODE) return;
+	if (n->child != NO_NODE)
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'defer (x)' is not available until the lifetime analysis is implemented; use 'defer <statement>'");
+	if (top && (s->ast->nodes[body].type == NODE_VAR_DEC
+			|| s->ast->nodes[body].type == NODE_ARR_DEC))
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + body),
+				"a top-level 'defer' body cannot declare variables");
+	defer_forbidden(s, body);
+	check_statement(s, body);
+}
+
 static void check_statement (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
@@ -843,6 +885,7 @@ static void check_statement (Sema *s, uint32_t idx)
 	case NODE_DELETE: check_delete(s, idx); return;
 	case NODE_DROP: check_drop(s, idx); return;
 	case NODE_RESET: check_reset(s, idx); return;
+	case NODE_DEFER: check_defer(s, idx, 0); return;
 	case NODE_EMPTY: n->data_type = TYPE_VOID; return;
 	case NODE_FN_DEC: case NODE_ENUM_DEC:
 	case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:

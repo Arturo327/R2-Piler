@@ -15,12 +15,10 @@ static uint32_t target_root (Sema *s, uint32_t idx)
 
 int sema_borrowed_target (Sema *s, uint32_t target, const char *verb)
 {
-	uint32_t sym = target_root(s, target);
-
-	if (sym == NO_SYMBOL || s->table.symbols[sym].kind != SYMBOL_PARAM) return 0;
-	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + target),
-			"cannot '%s' a parameter; parameters are borrowed", verb);
-	return 1;
+	(void)s;
+	(void)target;
+	(void)verb;
+	return 0;
 }
 
 static TypeId target_class (TypeId type, int *is_ptr)

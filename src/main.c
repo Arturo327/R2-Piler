@@ -39,6 +39,9 @@ static void print_help (const char *build)
 	printf("    -S|--dump-symbols       Prints the resolved symbol table to stdout\n");
 	printf("    -R|--dump-ir            Prints the generated IR to stdout\n");
 	printf("    -P|--dump-opt           Prints the optimized IR to stdout\n");
+	printf("    --dump-destroy          Prints the defer/destruction plan to stdout\n");
+	printf("    -X|--no-destroy         Disables automatic destruction insertion\n");
+	printf("    --leak-report           Reports the remaining ownership leaks\n");
 }
 
 typedef struct ArchAlias {
@@ -72,6 +75,9 @@ static const struct option long_options[] = {
 	{"dump-symbols", no_argument, 0, 'S'},
 	{"dump-ir", no_argument, 0, 'R'},
 	{"dump-opt", no_argument, 0, 'P'},
+	{"dump-destroy", no_argument, 0, 1000},
+	{"no-destroy", no_argument, 0, 'X'},
+	{"leak-report", no_argument, 0, 1001},
 	{"opt", optional_argument, 0, 'O'},
 	{"c-quiet", no_argument, 0, 'q'},
 	{0, 0, 0, 0}
@@ -248,6 +254,9 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 	case 'S': c->args->dump_symbols = 1; break;
 	case 'R': c->args->dump_ir = 1; break;
 	case 'P': c->args->dump_opt = 1; break;
+	case 1000: c->args->dump_destroy = 1; break;
+	case 'X': c->args->no_destroy = 1; break;
+	case 1001: c->args->leak_report = 1; break;
 	case 'q': c->args->c_quiet = 1; break;
 	case ':':
 		fprintf(stderr, "Option '-%c' requires an argument.\n", optopt);
@@ -261,7 +270,7 @@ static void handle_flag_opt (OptCtx *c, int opt, const char *prog, char *arg)
 
 static void parse_opts (OptCtx *ctx, int argc, char *argv[])
 {
-	const char *short_opts = ":TRASPO::o:m:p:na:ehvH::VFgI:D:q";
+	const char *short_opts = ":TRASPO::o:m:p:na:ehvH::VFgI:D:qX";
 	int opt;
 
 	opterr = 0;
@@ -295,7 +304,7 @@ static CompilerOpts parse_args (int argc, char *argv[])
 
 	parse_opts(&ctx, argc, argv);
 	if (args.dump_tokens + args.dump_ast + args.dump_symbols
-			+ args.dump_ir + args.dump_opt > 1)
+			+ args.dump_ir + args.dump_opt + args.dump_destroy > 1)
 		fprintf(stderr, "Warning: multiple dump flags given; only the first stage will be printed\n");
 	resolve_paths(&args, argc, argv);
 	if (interp) args.arch = ARCH_INTERP;

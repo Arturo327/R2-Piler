@@ -23,6 +23,7 @@ char *mangle_symbol (Arena *arena, const MangleName *m);
 char *mangle_class_special (Arena *arena, const char *mod, const char *cls,
 		uint16_t clen, const char *canon);
 char *mangle_init (Arena *arena, const char *mod);
+char *mangle_destroy (Arena *arena, const char *mod);
 char *mangle_plain (Arena *arena, const char *name, uint16_t len);
 
 #endif

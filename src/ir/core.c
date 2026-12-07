@@ -14,12 +14,34 @@ static uint32_t push_instr (IR *ir, const IRInstr *instr)
 		ir->instr_cap <<= 1;
 		ir->instrs = arena_realloc_block(ir->arena, ir->instrs,
 				old_cap * sizeof(IRInstr), ir->instr_cap * sizeof(IRInstr));
+		ir->origins = arena_realloc_block(ir->arena, ir->origins,
+				old_cap * sizeof(uint8_t), ir->instr_cap * sizeof(uint8_t));
+		ir->origin_ids = arena_realloc_block(ir->arena, ir->origin_ids,
+				old_cap * sizeof(uint32_t), ir->instr_cap * sizeof(uint32_t));
 	}
 
 	uint32_t idx = ir->instr_count++;
 	ir->instrs[idx] = *instr;
 	if (ir->dwarf) ir->instrs[idx].line = ir->cur_line;
+	ir->origins[idx] = IR_ORIGIN_NONE;
+	ir->origin_ids[idx] = NO_REG;
 	return idx;
+}
+
+uint32_t push_instr_origin (IR *ir, const IRInstr *instr, uint8_t origin, uint32_t id)
+{
+	uint32_t idx = push_instr(ir, instr);
+
+	ir->origins[idx] = origin;
+	ir->origin_ids[idx] = id;
+	return idx;
+}
+
+void set_instr_origin (IR *ir, uint32_t idx, uint8_t origin, uint32_t id)
+{
+	if (idx >= ir->instr_count) return;
+	ir->origins[idx] = origin;
+	ir->origin_ids[idx] = id;
 }
 
 uint32_t push_fn (IR *ir, const IRFn *fn)
@@ -147,6 +169,17 @@ static void init_buffers (IR *ir, Arena *arena)
 	ir->instr_count = 0;
 	ir->instr_cap = 256;
 	ir->instrs = arena_alloc_block(arena, sizeof(IRInstr) * ir->instr_cap);
+	ir->origins = arena_alloc_block(arena, sizeof(uint8_t) * ir->instr_cap);
+	ir->origin_ids = arena_alloc_block(arena, sizeof(uint32_t) * ir->instr_cap);
+	ir->defer_count = 0;
+	ir->defer_cap = 0;
+	ir->defers = NULL;
+	ir->defer_stack = NULL;
+	ir->defer_depth = 0;
+	ir->defer_stack_cap = 0;
+	ir->destroy_fn = NO_REG;
+	ir->cur_fn = NO_REG;
+	ir->defer_expanded = 0;
 
 	ir->fn_count = 0;
 	ir->fn_cap = 16;

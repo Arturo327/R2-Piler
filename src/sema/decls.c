@@ -258,6 +258,7 @@ static void check_root (Sema *s)
 		else if (n->type == NODE_EXTERN_FN_DEC) check_extern_fn(s, idx);
 		else if (n->type == NODE_MODULE_DEC) check_module_decl(s, n);
 		else if (n->type == NODE_DEPENDS_DEC) check_depends_decl(s, n);
+		else if (n->type == NODE_DEFER) check_defer(s, idx, 1);
 		else if (n->type != NODE_ENUM_DEC && n->type != NODE_TYPE_DEC
 				&& n->type != NODE_NEWTYPE_DEC && n->type != NODE_EXTERN_VAR_DEC
 				&& n->type != NODE_STRUCT_DEC && n->type != NODE_CLASS_DEC

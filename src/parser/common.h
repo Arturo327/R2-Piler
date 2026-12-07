@@ -25,6 +25,7 @@ uint32_t parse_sizeof (Parser *p);
 uint32_t parse_alignof (Parser *p);
 uint32_t parse_offsetof (Parser *p);
 uint32_t parse_reset (Parser *p);
+uint32_t parse_defer (Parser *p);
 
 uint32_t parse_statement_inner (Parser *p, int root);
 uint32_t parse_import (Parser *p, int root);

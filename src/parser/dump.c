@@ -111,6 +111,7 @@ static const char *node_names[NODE_COUNT] = {
 	[NODE_CTOR_CALL] = "NODE_CTOR_CALL",
 	[NODE_DROP] = "NODE_DROP",
 	[NODE_RESET] = "NODE_RESET",
+	[NODE_DEFER] = "NODE_DEFER",
 };
 
 static void dump_decl_flags (ASTNode *n)
@@ -386,7 +387,7 @@ static void dump_node (AST *ast, uint32_t idx, int depth)
 		printf("\n");
 		if (n->type == NODE_FN_CALL && (n->flags & NODE_FLAG_INDIRECT))
 			dump_node(ast, (uint32_t)n->u64, depth + 1);
-		if (n->type == NODE_RESET)
+		if (n->type == NODE_RESET || n->type == NODE_DEFER)
 			dump_node(ast, (uint32_t)n->u64, depth + 1);
 		dump_node(ast, child, depth + 1);
 		if (n->type == NODE_INDEX_INIT || (n->type == NODE_NEW_CTOR

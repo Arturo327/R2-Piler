@@ -185,6 +185,15 @@ char *mangle_init (Arena *arena, const char *mod)
 	return out;
 }
 
+char *mangle_destroy (Arena *arena, const char *mod)
+{
+	size_t cap = strlen(mod) + 19;
+	char *out = arena_alloc(arena, cap);
+
+	snprintf(out, cap, "__r2_destroy_%s", mod);
+	return out;
+}
+
 char *mangle_plain (Arena *arena, const char *name, uint16_t len)
 {
 	char *out = arena_alloc(arena, (size_t)len + 1);

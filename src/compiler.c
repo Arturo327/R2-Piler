@@ -5,6 +5,7 @@
 
 #include "compiler.h"
 #include "codegen/dwarf.h"
+#include "destroy/destroy.h"
 
 void compiler_init (Compiler *comp)
 {
@@ -208,6 +209,16 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	c->ir.target = c->codegen.target;
 	if (c->ir.dwarf) c->ir.source = opts->path;
 	ir_gen(&c->ir);
+
+	Destroyer d;
+	init_destroyer(&d, &c->ir, &c->sema);
+	if (opts->dump_destroy) {
+		dump_destroy(&c->ir, &c->sema);
+		print_err_count(c);
+		return c->err.err_count ? 1 : 0;
+	}
+	if (opts->no_destroy) clean_defer(&d);
+	else run_destroyer(&d);
 	if (c->ir.dwarf) debug_build(&c->ir, &c->sema);
 
 	if (!opts->dump_ir) return -1;
@@ -262,8 +273,8 @@ static int compile_backend (Compiler *c, R2i *r2i, CHeader *header)
 
 int compile (Compiler *c, CompilerOpts *opts)
 {
-	int dumping = opts->dump_tokens || opts->dump_ast
-			|| opts->dump_symbols || opts->dump_ir || opts->dump_opt;
+	int dumping = opts->dump_tokens || opts->dump_ast || opts->dump_symbols
+			|| opts->dump_ir || opts->dump_opt || opts->dump_destroy;
 
 	werror_enabled = opts->werror;
 	if (compile_setup(c, opts, dumping)) return 1;
