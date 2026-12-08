@@ -1,7 +1,7 @@
 #include "ir/ir.h"
 #include "ir/internal.h"
 
-static uint32_t libc_fn (IR *ir, int is_free)
+uint32_t ir_libc_fn (IR *ir, int is_free)
 {
 	uint32_t *slot = is_free ? &ir->fn_free : &ir->fn_malloc;
 	TypeId ret = is_free ? TYPE_VOID : type_ptr_to(TYPE_VOID);
@@ -14,6 +14,12 @@ static uint32_t libc_fn (IR *ir, int is_free)
 	fn.ret_type = ret;
 	fn.param_count = 1;
 	fn.is_extern = 1;
+	fn.decl = NO_NODE;
+	fn.has_effects = 1;
+	fn.ret_effect = is_free ? IR_RET_NONE : IR_RET_FREE;
+	fn.effect_count = 1;
+	fn.param_effects = arena_alloc(ir->arena, sizeof(uint8_t));
+	fn.param_effects[0] = is_free ? IR_EFFECT_FREED : IR_EFFECT_ESCAPE;
 	*slot = push_fn(ir, &fn);
 	return *slot;
 }
@@ -51,7 +57,7 @@ static uint32_t gen_new_ptr (IR *ir, ASTNode *n, uint32_t *lens)
 	if (custom) return ptr;
 
 	make_arg(ir, size, 0);
-	return make_call(ir, libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
+	return make_call(ir, ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
 }
 
 uint32_t gen_new_desc (IR *ir, ASTNode *n)
@@ -101,7 +107,7 @@ uint32_t gen_new_ctor (IR *ir, ASTNode *n)
 		uint32_t size = make_const(ir, types[base].size, TYPE_i64);
 
 		make_arg(ir, size, 0);
-		ptr = make_call(ir, libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
+		ptr = make_call(ir, ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
 	}
 	return gen_ctor_call(ir, n, ptr);
 }
@@ -120,14 +126,11 @@ int destroy_has_self (IR *ir, uint32_t sym)
 
 static void gen_destroy_call (IR *ir, uint32_t sym, uint32_t ptr)
 {
-	uint32_t argc = 0;
-
 	if (sym == NO_SYMBOL) return;
-	if (destroy_has_self(ir, sym)) {
-		make_arg(ir, ptr, 0);
-		argc = 1;
-	}
-	make_call(ir, ir->symtab->symbols[sym].ir_id, argc, TYPE_VOID);
+	/* A destructor without `self` ignores the extra argument, but passing it
+	 * lets the destroyer associate the call with the value being dropped. */
+	make_arg(ir, ptr, 0);
+	make_call(ir, ir->symtab->symbols[sym].ir_id, 1, TYPE_VOID);
 }
 
 void gen_delete (IR *ir, ASTNode *n)
@@ -150,5 +153,5 @@ void gen_delete (IR *ir, ASTNode *n)
 
 	gen_destroy_call(ir, n->sym, ptr);
 	make_arg(ir, ptr, 0);
-	make_call(ir, libc_fn(ir, 1), 1, TYPE_VOID);
+	make_call(ir, ir_libc_fn(ir, 1), 1, TYPE_VOID);
 }

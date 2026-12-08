@@ -118,7 +118,6 @@ void maybe_copy_init (Sema *s, uint32_t idx);
 uint32_t class_init_node (Sema *s, TypeId cls);
 uint32_t class_destroy_node (Sema *s, TypeId cls);
 void check_defer (Sema *s, uint32_t idx, int top);
-int sema_borrowed_target (Sema *s, uint32_t target, const char *verb);
 void check_drop (Sema *s, uint32_t idx);
 void check_reset (Sema *s, uint32_t idx);
 uint32_t class_fn_has_self (Sema *s, uint32_t fn_idx);

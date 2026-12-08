@@ -577,13 +577,9 @@ static void gen_drop (IR *ir, ASTNode *n)
 	if (n->sym == NO_SYMBOL) return;
 
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + n->child);
-	uint32_t argc = 0;
 
-	if (destroy_has_self(ir, n->sym)) {
-		make_arg(ir, ptr, 0);
-		argc = 1;
-	}
-	make_call(ir, ir->symtab->symbols[n->sym].ir_id, argc, TYPE_VOID);
+	make_arg(ir, ptr, 0);
+	make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
 }
 
 static void gen_reset (IR *ir, ASTNode *n)
@@ -593,13 +589,8 @@ static void gen_reset (IR *ir, ASTNode *n)
 	uint32_t ptr = gen_expr(ir, target);
 
 	if (n->sym != NO_SYMBOL) {
-		uint32_t argc = 0;
-
-		if (destroy_has_self(ir, n->sym)) {
-			make_arg(ir, ptr, 0);
-			argc = 1;
-		}
-		make_call(ir, ir->symtab->symbols[n->sym].ir_id, argc, TYPE_VOID);
+		make_arg(ir, ptr, 0);
+		make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
 	}
 	if ((uint32_t)n->u64 != NO_SYMBOL) {
 		ASTNode call = *n;
@@ -769,8 +760,11 @@ static void fn_end (IR *ir, uint32_t idx)
 	make_ret(ir, NO_REG, TYPE_VOID);
 	fn->count = ir->instr_count - fn->start;
 	fn->reg_count = ir->reg_count;
+	fn->reg_cap = ir->reg_type_cap;
+	fn->addressed_cap = ir->addressed_cap;
 	fn->reg_types = ir->reg_types;
 	fn->addressed = ir->addressed;
+	fn->sret = ir->sret;
 	fn->no_tail = ir->no_tail;
 }
 

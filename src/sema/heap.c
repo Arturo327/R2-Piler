@@ -325,11 +325,6 @@ void check_delete (Sema *s, uint32_t idx)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + target),
 				"memory from a custom allocator must be freed with"
 				" 'delete(deallocator) pointer'");
-	if (type != TYPE_ERROR && type != TYPE_NULL
-			&& sema_borrowed_target(s, target, "delete")) {
-		n->data_type = TYPE_ERROR;
-		return;
-	}
 	n->sym = type == TYPE_ERROR ? NO_SYMBOL : delete_destroy_sym(s, type);
 	n->data_type = TYPE_VOID;
 }

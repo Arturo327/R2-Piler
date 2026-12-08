@@ -212,13 +212,14 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 
 	Destroyer d;
 	init_destroyer(&d, &c->ir, &c->sema);
+	/* --dump-ir shows the explicit defers expanded and nothing else (D13). */
+	if (opts->no_destroy || opts->dump_ir) clean_defer(&d);
+	else run_destroyer(&d);
 	if (opts->dump_destroy) {
-		dump_destroy(&c->ir, &c->sema);
+		dump_destroy(&d);
 		print_err_count(c);
 		return c->err.err_count ? 1 : 0;
 	}
-	if (opts->no_destroy) clean_defer(&d);
-	else run_destroyer(&d);
 	if (c->ir.dwarf) debug_build(&c->ir, &c->sema);
 
 	if (!opts->dump_ir) return -1;

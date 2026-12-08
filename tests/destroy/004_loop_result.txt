@@ -1,0 +1,6 @@
+ident 0: fn 3, heap free+destroy, birth +4, death +34
+ident 1: fn 3, heap free+destroy, birth +13, death +20
+ident 2: fn 4, heap free+destroy, birth +7, death +14
+insert 0: fn 3, heap free+destroy id 1 at +20
+insert 1: fn 3, heap free+destroy id 0 at +34
+insert 2: fn 4, heap free+destroy id 2 at +14

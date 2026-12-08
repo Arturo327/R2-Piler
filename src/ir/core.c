@@ -37,13 +37,6 @@ uint32_t push_instr_origin (IR *ir, const IRInstr *instr, uint8_t origin, uint32
 	return idx;
 }
 
-void set_instr_origin (IR *ir, uint32_t idx, uint8_t origin, uint32_t id)
-{
-	if (idx >= ir->instr_count) return;
-	ir->origins[idx] = origin;
-	ir->origin_ids[idx] = id;
-}
-
 uint32_t push_fn (IR *ir, const IRFn *fn)
 {
 	if (ir->fn_count >= ir->fn_cap) {
@@ -493,6 +486,7 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 			: (n->flags & NODE_FLAG_PUB) != 0;
 	fn.sym = method ? method_symbol(ir, n, sym)
 			: fn_symbol(ir, n, fn.is_extern, sym);
+	fn.decl = (uint32_t)(n - ir->ast->nodes);
 	if (!method && !fn.is_extern && n->len == 4 && !memcmp(n->str, "main", 4))
 		ir->main_style = main_style(ir, n);
 	return push_fn(ir, &fn);

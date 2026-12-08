@@ -13,14 +13,6 @@ static uint32_t target_root (Sema *s, uint32_t idx)
 	return n->sym;
 }
 
-int sema_borrowed_target (Sema *s, uint32_t target, const char *verb)
-{
-	(void)s;
-	(void)target;
-	(void)verb;
-	return 0;
-}
-
 static TypeId target_class (TypeId type, int *is_ptr)
 {
 	TypeId value = type_canon(type_unconst_of(type));
@@ -73,7 +65,6 @@ static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
 	int is_ptr = 0;
 
 	if (type == TYPE_ERROR) return 0;
-	if (sema_borrowed_target(s, t, "drop")) return 0;
 	if (target_const(type)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"the target of 'drop' cannot be const");

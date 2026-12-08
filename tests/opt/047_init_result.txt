@@ -37,8 +37,11 @@ fn main(0 params, 90 regs) : i64
     r87 = const.i64 5
     r26 = const.i64 9
     r28 = ld_ptr.i64 r4
+    arg r4 #0
+    call free
     r29 = add.i64 r28, r26
-    r32 = add.i64 r29, r8
+    r31 = ld_ptr.i64 r7
+    r32 = add.i64 r29, r31
     r35 = add.i64 r32, r87
     r36 = addr_global.C @g
     r37 = ld_ptr.i64 r36
@@ -79,4 +82,6 @@ extern fn exit(1 params, 0 regs) : void
 extern fn abort(0 params, 0 regs) : void
 
 extern fn malloc(1 params, 0 regs) : ptr void
+
+extern fn free(1 params, 0 regs) : void
 

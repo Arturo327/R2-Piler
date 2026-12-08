@@ -1,8 +1,3 @@
-defer 0: fn 2, body 4..5, node 10, block
-defer 1: fn 2, body 11..12, node 17, block
-fn f: defer 1 at +12
-fn f: defer 0 at +13
-fn f: defer 1 at +15
-fn f: defer 0 at +18
-fn f: defer 0 at +20
+defer 0: fn 2, node 10, block
+defer 1: fn 2, node 17, block
 destroy fn: __r2_destroy_

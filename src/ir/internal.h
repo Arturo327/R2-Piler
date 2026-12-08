@@ -7,11 +7,9 @@
 
 uint32_t push_fn (IR *ir, const IRFn *fn);
 uint32_t push_instr_origin (IR *ir, const IRInstr *instr, uint8_t origin, uint32_t id);
-void set_instr_origin (IR *ir, uint32_t idx, uint8_t origin, uint32_t id);
 uint32_t new_reg (IR *ir, TypeId type);
 uint32_t gen_destroy_fn (IR *ir);
 void expand_defer_anchors (IR *ir);
-void dump_destroy (IR *ir, Sema *sema);
 
 void debug_add_inline (IR *ir, const IRDInline *inl);
 uint32_t debug_open_fn (IR *ir, uint32_t fn);
@@ -83,6 +81,7 @@ void gen_struct_into (IR *ir, uint32_t dst, uint32_t expr, TypeId type, int fres
 void gen_struct_init (IR *ir, uint32_t base, ASTNode *init, TypeId type);
 uint32_t gen_slice_desc (IR *ir, uint32_t dst, ASTNode *val, TypeId type);
 int destroy_has_self (IR *ir, uint32_t sym);
+uint32_t ir_libc_fn (IR *ir, int is_free);
 uint32_t gen_new (IR *ir, ASTNode *n);
 uint32_t gen_new_ctor (IR *ir, ASTNode *n);
 uint32_t gen_new_desc (IR *ir, ASTNode *n);
