@@ -216,10 +216,8 @@ void r2i_make_class (R2i *r, ASTNode *n)
 		if (member->type == NODE_FIELD_DEC) r2i_make_field(r, member, 1);
 		else if (member->type == NODE_STRUCT_DEC) r2i_make_nested(r, member, 1);
 		else if (member->type == NODE_FN_DEC
-				&& !(member->flags & NODE_FLAG_PRIV)) {
-			r2i_indent(r, 1);
+				&& !(member->flags & NODE_FLAG_PRIV))
 			r2i_make_method(r, member);
-		}
 	}
 	r2i_printf(r, "};\n\n");
 }

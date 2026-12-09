@@ -1,4 +1,4 @@
-// r2i v1
+// r2i v3
 // source: $ROOT/a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -7,7 +7,9 @@
 // depends:
 // total_imports:
 
+// effects x=none -ret=none
 pub fn _r2_pf_1a_1f_1i64 (x : i64) : i64;
 
+// effects x=none -ret=none
 pub fn _r2_pf_1a_1f_1i32 (x : i32) : i64;
 

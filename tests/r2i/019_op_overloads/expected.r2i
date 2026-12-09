@@ -1,4 +1,4 @@
-// r2i v1
+// r2i v3
 // source: $ROOT/a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -9,11 +9,17 @@
 
 pub class _r2_s_1a_1V {
 	v : i64;
+	// effects self=none -ret=none
 	init (self);
+	// effects self=none v=escape -ret=none
 	init (self, v : i64);
+	// effects self=none b=none -ret=drop
 	op + (self, b : _r2_s_1a_1V) : _r2_s_1a_1V;
+	// effects self=none k=none -ret=drop
 	op + (self, k : i64) : _r2_s_1a_1V;
+	// effects self=none _i=none -ret=none
 	op [] (self, _i : i64) : ptr i64;
+	// effects self=none _i=none _j=none -ret=none
 	op [] (self, _i : i64, _j : i64) : ptr i64;
 };
 

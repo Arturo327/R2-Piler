@@ -627,15 +627,11 @@ static void gen_stmt_inner (IR *ir, ASTNode *n)
 
 static void gen_stmt (IR *ir, ASTNode *n)
 {
-	if (ir->dwarf) {
-		uint16_t prev = ir->cur_line;
+	uint16_t prev = ir->cur_line;
 
-		ir->cur_line = n->line;
-		gen_stmt_inner(ir, n);
-		ir->cur_line = prev;
-	} else {
-		gen_stmt_inner(ir, n);
-	}
+	ir->cur_line = n->line;
+	gen_stmt_inner(ir, n);
+	ir->cur_line = prev;
 	for (uint32_t i = 0; i < ir->temp_count; i++)
 		ir->temps[i].busy = 0;
 }
@@ -825,10 +821,8 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	uint32_t body = ir->ast->nodes[ret].next_bro;
 
 	reset_fn_state(ir, fn_idx, ret);
-	if (ir->dwarf) {
-		ir->fns[fn_idx].line = n->line;
-		ir->cur_line = n->line;
-	}
+	ir->fns[fn_idx].line = n->line;
+	ir->cur_line = n->line;
 	if (fn_uses_sret(ir, ret)) {
 		TypeId ptr = type_ptr_to(ret_buf_type(ir, ret));
 

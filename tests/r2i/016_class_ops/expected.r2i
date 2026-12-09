@@ -1,4 +1,4 @@
-// r2i v1
+// r2i v3
 // source: $ROOT/a.r2
 // target: x86-64-sysv
 // module: 3ops
@@ -9,12 +9,19 @@
 
 pub class _r2_s_3ops_3Acc {
 	x : i64;
+	// effects self=none x=escape -ret=none
 	init (self, x : i64);
+	// effects self=none b=none -ret=none
 	op = (self, b : _r2_s_3ops_3Acc) : void;
+	// effects self=none b=none -ret=none
 	op += (self, b : _r2_s_3ops_3Acc) : void;
+	// effects self=none -ret=none
 	op ++ (self) : void;
+	// effects self=none k=none -ret=drop
 	op + (self, k : i64) : _r2_s_3ops_3Acc;
+	// effects self=none z=none -ret=none
 	op != (self, z : i64) : i64;
+	// effects self=none b=none -ret=drop
 	fn diff (self, b : _r2_s_3ops_3Acc) : _r2_s_3ops_3Acc;
 };
 

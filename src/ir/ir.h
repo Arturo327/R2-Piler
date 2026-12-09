@@ -16,21 +16,19 @@ enum {
 	IR_ORIGIN_DEFER_ANCHOR
 };
 
-/* Per-parameter effect of a call. Effect metadata is declarative: `new` is
- * just a call whose result carries IR_RET_FREE, and `delete`/`drop`/`reset`
- * are calls that mark their argument, so the destroyer never special-cases
- * language constructs. */
 enum {
-	IR_EFFECT_ESCAPE = 0,	/* unknown callee; the value may be retained */
-	IR_EFFECT_NONE,		/* known callee, argument is used and released */
-	IR_EFFECT_FREED,	/* callee frees the storage */
-	IR_EFFECT_DROPPED,	/* callee destroys but keeps the storage */
-	IR_EFFECT_REINIT	/* callee destroys and initializes in place */
+	IR_EFFECT_ESCAPE = 0,
+	IR_EFFECT_NONE,
+	IR_EFFECT_FREED,
+	IR_EFFECT_DROPPED,
+	IR_EFFECT_REINIT
 };
 
 enum {
 	IR_RET_NONE = 0,
-	IR_RET_FREE		/* caller owns the returned value and must free it */
+	IR_RET_FREE,
+	IR_RET_DELETE,
+	IR_RET_DROP
 };
 
 typedef enum {
@@ -92,7 +90,9 @@ typedef struct IRFn {
 	uint32_t effect_count;
 
 	uint8_t *param_effects;
+	uint8_t *ret_effects;
 	uint8_t ret_effect;
+	uint8_t ret_count;
 	uint8_t has_effects;
 
 	uint16_t len;

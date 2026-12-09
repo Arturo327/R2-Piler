@@ -6,7 +6,8 @@
 
 typedef enum {
 	IDENT_HEAP = 0,
-	IDENT_STACK
+	IDENT_STACK,
+	IDENT_PARAM
 } IdentKind;
 
 typedef struct Ident {
@@ -22,12 +23,12 @@ typedef struct Ident {
 	uint8_t dropped;
 	uint8_t escaped;
 	uint8_t released;
+	uint8_t warned;
+
+	const char *by;
+	uint16_t by_len;
 } Ident;
 
-/* One `destroy`/`free` site. `point` is the function-relative instruction
- * index; `before` says whether the call goes before or after it. `cell` marks
- * a handle stored in a local descriptor (slice data pointer at `off`), whose
- * value is reloaded from `reg` instead of read from a register. */
 typedef struct Insertion {
 	uint32_t fn;
 	uint32_t point;
@@ -69,6 +70,10 @@ void run_destroyer (Destroyer *d);
 void dump_destroy (Destroyer *d);
 
 void compute_effects (Destroyer *d);
+void summarize_effects (Destroyer *d);
+void alloc_ident_table (Destroyer *d);
+uint32_t class_destroy_sym (Destroyer *d, TypeId cls);
+int analyze_summary (Destroyer *d, uint32_t f);
 void analyze_all (Destroyer *d);
 void insert_destroyers (Destroyer *d);
 

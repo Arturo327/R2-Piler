@@ -1,3 +1,4 @@
 defer 0: fn 2, node 10, block
 defer 1: fn 2, node 17, block
+effects main: ret=none
 destroy fn: __r2_destroy_

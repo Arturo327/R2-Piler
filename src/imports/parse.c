@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <string.h>
 
 #include "imports/internal.h"
 
@@ -132,6 +133,194 @@ static void record_class_links (ImportLoader *l, ImportModule *m,
 		sema_add_import_link(&l->c->sema, c,
 				method_link(&l->c->arena, mod, name, len, fn));
 	}
+}
+
+static int fx_eff (const char *s, uint16_t len, uint8_t *out)
+{
+	if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_EFFECT_NONE;
+	else if (len == 5 && memcmp(s, "freed", 5) == 0) *out = IR_EFFECT_FREED;
+	else if (len == 7 && memcmp(s, "dropped", 7) == 0) *out = IR_EFFECT_DROPPED;
+	else if (len == 6 && memcmp(s, "escape", 6) == 0) *out = IR_EFFECT_ESCAPE;
+	else if (len == 6 && memcmp(s, "reinit", 6) == 0) *out = IR_EFFECT_REINIT;
+	else return 0;
+	return 1;
+}
+
+static int fx_ret (const char *s, uint16_t len, uint8_t *out)
+{
+	if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_RET_NONE;
+	else if (len == 4 && memcmp(s, "free", 4) == 0) *out = IR_RET_FREE;
+	else if (len == 6 && memcmp(s, "delete", 6) == 0) *out = IR_RET_DELETE;
+	else if (len == 4 && memcmp(s, "drop", 4) == 0) *out = IR_RET_DROP;
+	else return 0;
+	return 1;
+}
+
+static IfaceFxParam *fx_add_param (Arena *a, IfaceFx *fx, const char *name, uint16_t len, uint8_t eff)
+{
+	fx->params = arena_realloc(a, fx->params, sizeof(IfaceFxParam) * fx->param_count,
+			sizeof(IfaceFxParam) * (fx->param_count + 1));
+	IfaceFxParam *p = fx->params + fx->param_count++;
+
+	p->name = name;
+	p->len = len;
+	p->effect = eff;
+	return p;
+}
+
+static int fx_token (Arena *a, IfaceFx *fx, const char *tok, uint16_t len)
+{
+	const char *eq = memchr(tok, '=', len);
+	uint8_t eff;
+
+	if (len == 7 && memcmp(tok, "unknown", 7) == 0) {
+		fx->unknown = 1;
+		return 1;
+	}
+	if (!eq) return 0;
+	uint16_t klen = (uint16_t)(eq - tok);
+	uint16_t vlen = (uint16_t)(len - klen - 1);
+
+	if (klen >= 4 && memcmp(tok, "-ret", 4) == 0) {
+		uint8_t idx = 0;
+
+		if (klen == 5 && tok[4] >= '0' && tok[4] <= '9') idx = (uint8_t)(tok[4] - '0');
+		else if (klen != 4) return 0;
+		if (idx >= IFACE_RET_MAX || !fx_ret(eq + 1, vlen, &eff)) return 0;
+		fx->ret[idx] = eff;
+		if (fx->ret_count <= idx) fx->ret_count = (uint8_t)(idx + 1);
+		return 1;
+	}
+	if (klen == 7 && memcmp(tok, "-vararg", 7) == 0) {
+		if (!fx_eff(eq + 1, vlen, &fx->vararg)) return 0;
+		fx->has_vararg = 1;
+		return 1;
+	}
+	if (!fx_eff(eq + 1, vlen, &eff)) return 0;
+	fx_add_param(a, fx, tok, klen, eff);
+	return 1;
+}
+
+static int fx_line (Arena *a, const char *val, size_t len, IfaceFx *fx)
+{
+	size_t i = 0;
+
+	memset(fx, 0, sizeof(*fx));
+	while (i < len) {
+		size_t j = i;
+
+		while (j < len && val[j] != ' ' && val[j] != '\t') j++;
+		if (j > i && !fx_token(a, fx, val + i, (uint16_t)(j - i))) return 0;
+		i = j + 1;
+	}
+	return 1;
+}
+
+static int fx_take_line (const char **cursor, const char **val, size_t *len)
+{
+	const char *p = *cursor;
+
+	while (*p) {
+		const char *end = strchr(p, '\n');
+		const char *q = p;
+
+		if (!end) end = p + strlen(p);
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+		while (end > q && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) end--;
+		if ((size_t)(end - q) > 10 && memcmp(q, "// effects", 10) == 0 && q[10] == ' ') {
+			*val = q + 11;
+			*len = (size_t)(end - q - 11);
+			*cursor = *end ? end + 1 : end;
+			return 1;
+		}
+		p = *end ? end + 1 : end;
+	}
+	*cursor = p;
+	return 0;
+}
+
+static int fx_scan (ImportLoader *l, const char *src)
+{
+	const char *cursor = src;
+	const char *val;
+	size_t len;
+	uint32_t count = 0;
+	uint32_t cap = 8;
+	IfaceFx *fx = arena_alloc(&l->c->arena, sizeof(IfaceFx) * cap);
+
+	while (fx_take_line(&cursor, &val, &len)) {
+		if (count == cap) {
+			fx = arena_realloc(&l->c->arena, fx, sizeof(IfaceFx) * cap,
+					sizeof(IfaceFx) * (cap * 2));
+			cap *= 2;
+		}
+		if (!fx_line(&l->c->arena, val, len, fx + count)) {
+			fprintf(stderr, "Error: invalid .r2i effects comment\n");
+			l->failed = 1;
+			return 1;
+		}
+		count++;
+	}
+	l->fx = fx;
+	l->fx_count = count;
+	return 0;
+}
+
+static uint32_t fx_next_fn (AST *ast, uint32_t *top, uint32_t *child)
+{
+	for (;;) {
+		if (*child != NO_NODE) {
+			uint32_t c = *child;
+
+			*child = ast->nodes[c].next_bro;
+			if (ast->nodes[c].type == NODE_FN_DEC
+					&& !(ast->nodes[c].flags & NODE_FLAG_PRIV)) return c;
+			continue;
+		}
+		if (*top == NO_NODE) return NO_NODE;
+		ASTNode *n = ast->nodes + *top;
+		uint32_t idx = *top;
+
+		*top = n->next_bro;
+		*child = NO_NODE;
+		if (n->type == NODE_CLASS_DEC) {
+			*child = n->child;
+			continue;
+		}
+		if (n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC) return idx;
+	}
+}
+
+static void fx_attach (ImportLoader *l, uint32_t first)
+{
+	AST *ast = &l->c->parser.ast;
+	Sema *sema = &l->c->sema;
+	uint32_t top = first;
+	uint32_t child = NO_NODE;
+	uint32_t k = 0;
+
+	if (!l->fx_count) return;
+	while (k < l->fx_count) {
+		uint32_t node = fx_next_fn(ast, &top, &child);
+
+		if (node == NO_NODE) break;
+		l->fx[k++].node = node;
+	}
+	if (k != l->fx_count || fx_next_fn(ast, &top, &child) != NO_NODE) {
+		for (uint32_t i = 0; i < l->fx_count; i++) l->fx[i].unknown = 1;
+	}
+	for (uint32_t i = 0; i < l->fx_count; i++) {
+		if (sema->iface_fx_count == sema->iface_fx_cap) {
+			uint32_t cap = sema->iface_fx_cap ? sema->iface_fx_cap * 2 : 8;
+
+			sema->iface_fx = arena_realloc(&l->c->arena, sema->iface_fx,
+					sizeof(IfaceFx) * sema->iface_fx_cap, sizeof(IfaceFx) * cap);
+			sema->iface_fx_cap = cap;
+		}
+		sema->iface_fx[sema->iface_fx_count++] = l->fx[i];
+	}
+	l->fx = NULL;
+	l->fx_count = 0;
 }
 
 void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item)
@@ -296,5 +485,7 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 	uint32_t first = last == NO_NODE ? ast->nodes[0].child
 			: ast->nodes[last].next_bro;
 
+	if (fx_scan(l, src)) return 1;
+	fx_attach(l, first);
 	return collect_body_decls(l, module_idx, first, path);
 }

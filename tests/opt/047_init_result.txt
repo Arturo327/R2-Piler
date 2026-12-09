@@ -41,6 +41,8 @@ fn main(0 params, 90 regs) : i64
     call free
     r29 = add.i64 r28, r26
     r31 = ld_ptr.i64 r7
+    arg r7 #0
+    call free
     r32 = add.i64 r29, r31
     r35 = add.i64 r32, r87
     r36 = addr_global.C @g

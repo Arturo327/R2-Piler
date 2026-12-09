@@ -87,6 +87,9 @@ typedef struct Sema {
 	uint16_t dep_cap;
 
 	ImportModule *modules;
+	IfaceFx *iface_fx;
+	uint32_t iface_fx_count;
+	uint32_t iface_fx_cap;
 	uint32_t module_count;
 	uint32_t module_cap;
 	NameIndex module_index;

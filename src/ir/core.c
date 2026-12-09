@@ -22,7 +22,7 @@ static uint32_t push_instr (IR *ir, const IRInstr *instr)
 
 	uint32_t idx = ir->instr_count++;
 	ir->instrs[idx] = *instr;
-	if (ir->dwarf) ir->instrs[idx].line = ir->cur_line;
+	ir->instrs[idx].line = ir->cur_line;
 	ir->origins[idx] = IR_ORIGIN_NONE;
 	ir->origin_ids[idx] = NO_REG;
 	return idx;

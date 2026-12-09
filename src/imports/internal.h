@@ -46,6 +46,8 @@ typedef struct ImportLoader {
 	uint32_t dir_count;
 	char *path_buf;
 	uint32_t path_cap;
+	IfaceFx *fx;
+	uint32_t fx_count;
 } ImportLoader;
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);

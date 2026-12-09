@@ -1,4 +1,4 @@
-// r2i v1
+// r2i v3
 // source: $ROOT/a.r2
 // target: x86-64-sysv
 // module: 4caja
@@ -10,18 +10,27 @@
 pub class _r2_s_4caja_4Caja {
 	x : i64;
 	y : i64;
+	// effects self=reinit x=escape y=escape -ret=none
 	init (self, x : i64, y : i64 = 0);
+	// effects self=none -ret=none
 	fn get (self) : i64;
+	// effects -ret=drop
 	fn origen () : _r2_s_4caja_4Caja;
+	// effects self=none o=none -ret=drop
 	op + (self, o : _r2_s_4caja_4Caja) : _r2_s_4caja_4Caja;
+	// effects self=none -ret=drop
 	op - (self) : _r2_s_4caja_4Caja;
+	// effects self=none i=none -ret=none
 	op [] (self, i : i64) : ptr i64;
+	// effects self=dropped -ret=none
 	destroy (self);
 };
 
 export class Punto {
 	x : i64;
+	// effects self=none x=escape -ret=none
 	init (self, x : i64);
+	// effects -ret=drop
 	fn cero () : Punto;
 };
 

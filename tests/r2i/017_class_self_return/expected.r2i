@@ -1,4 +1,4 @@
-// r2i v1
+// r2i v3
 // source: $ROOT/a.r2
 // target: x86-64-sysv
 // module: 5chain
@@ -9,7 +9,9 @@
 
 export class C {
 	x : i64;
+	// effects self=none x=escape -ret=none
 	init (self, x : i64);
+	// effects self=none v=none -ret=none
 	fn set (self, v : i64) : ptr C;
 };
 

@@ -1,3 +1,8 @@
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects body: 0=none ret=none
+effects exits: 0=none ret=none
+effects main: ret=none
 ident 0: fn 3, heap free+destroy, birth +4, death +34
 ident 1: fn 3, heap free+destroy, birth +13, death +20
 ident 2: fn 4, heap free+destroy, birth +7, death +14

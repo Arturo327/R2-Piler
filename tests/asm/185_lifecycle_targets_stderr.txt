@@ -1,4 +1,7 @@
 tests/asm/185_lifecycle_targets_src.r2:6:11: WARNING: unused parameter 'self'
       6 |         destroy (self) { }
         |                  ^~~~
-0 errors, 1 warning
+tests/asm/185_lifecycle_targets_src.r2:29:1: WARNING: 'p' was freed by 'C::destroy'; use after freeing
+     29 |         var px : i64 = p.x;
+        | ^~~~~~~~
+0 errors, 2 warnings

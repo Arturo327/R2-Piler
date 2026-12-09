@@ -349,11 +349,9 @@ void r2i_make_c_namespaces (R2i *r)
 
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
-	int version = sema->cimport && sema->cimport->ns_count ? 2 : 1;
-
-	r2i_printf(r, "// r2i v%d\n// source: %s\n// target: %s\n// module: %s\n"
+	r2i_printf(r, "// r2i v3\n// source: %s\n// target: %s\n// module: %s\n"
 			"// has_dynamic_init: %d\n// imports:",
-			version, r->canon, ir->target, ir->mod, r2i_has_init(ir));
+			r->canon, ir->target, ir->mod, r2i_has_init(ir));
 	int first = 1;
 
 	for (uint32_t i = 0; i < sema->module_count; i++) {

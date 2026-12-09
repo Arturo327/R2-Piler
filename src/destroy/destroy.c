@@ -15,11 +15,13 @@ void init_destroyer (Destroyer *d, IR *ir, Sema *sema)
 void clean_defer (Destroyer *d)
 {
 	expand_defer_anchors(d->ir);
+	summarize_effects(d);
 }
 
 void run_destroyer (Destroyer *d)
 {
 	expand_defer_anchors(d->ir);
+	summarize_effects(d);
 	analyze_all(d);
 	insert_destroyers(d);
 }
