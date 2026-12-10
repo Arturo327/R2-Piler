@@ -93,6 +93,8 @@ typedef struct IRFn {
 	uint8_t *ret_effects;
 	uint8_t ret_effect;
 	uint8_t ret_count;
+	uint8_t vararg_effect;
+	uint8_t has_vararg_effect;
 	uint8_t has_effects;
 
 	uint16_t len;
@@ -132,6 +134,8 @@ typedef struct IRGlobal {
 	uint8_t init_kind;
 	uint8_t is_extern;
 	uint8_t is_pub;
+	uint8_t is_const;
+	uint8_t owns_heap;
 	uint32_t init_ref;
 	uint8_t *image;
 } IRGlobal;
@@ -271,6 +275,9 @@ typedef struct IR {
 
 	uint32_t *init_deps;
 	uint32_t init_dep_count;
+	uint32_t *destroy_deps;
+	uint32_t destroy_dep_count;
+	uint32_t destroy_globs_point;
 
 	uint32_t *init_order;
 	uint32_t init_order_count;

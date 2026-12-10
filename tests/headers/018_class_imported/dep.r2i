@@ -3,6 +3,7 @@
 // target: x86-64-sysv
 // module: 3dep
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:

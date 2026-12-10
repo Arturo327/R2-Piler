@@ -1,0 +1,13 @@
+a.r2:2:12: WARNING: public global 'fn1' is not const; it is not destroyed at module exit
+      2 | export var fn1 : ptr fn(i32) : i32;
+        |            ^~~
+a.r2:3:12: WARNING: public global 'fn2' is not const; it is not destroyed at module exit
+      3 | export var fn2 : ptr fn(i64, i32) : i64;
+        |            ^~~
+a.r2:4:12: WARNING: public global 'nums' is not const; it is not destroyed at module exit
+      4 | export var nums : i32[];
+        |            ^~~~
+a.r2:5:12: WARNING: public global 'grid' is not const; it is not destroyed at module exit
+      5 | export var grid : i32[][];
+        |            ^~~~
+0 errors, 4 warnings

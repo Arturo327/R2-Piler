@@ -1,8 +1,9 @@
 // r2i v3
-// source: $ROOT/a.r2
+// source: a.r2
 // target: x86-64-sysv
 // module: 1a
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:
@@ -19,7 +20,7 @@ pub enum _r2_e_1a_1E : u32 {
 	Two = 2,
 };
 
-// effects unknown
+// effects x=none -ret=none
 pub extern fn abs (x : i64) : i64;
 
 // effects a=none b=none -ret0=none -ret1=none

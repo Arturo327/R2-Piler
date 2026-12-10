@@ -222,8 +222,11 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	}
 	if (c->ir.dwarf) debug_build(&c->ir, &c->sema);
 
-	if (!opts->dump_ir) return -1;
-
+	if (!opts->dump_ir) {
+		if (!c->err.err_count) return -1;
+		print_err_count(c);
+		return 1;
+	}
 	dump_ir(&c->ir);
 	print_err_count(c);
 	return c->err.err_count ? 1 : 0;

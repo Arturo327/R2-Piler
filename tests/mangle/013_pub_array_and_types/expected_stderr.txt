@@ -1,0 +1,4 @@
+p.r2:1:9: WARNING: public global 'nums' is not const; it is not destroyed at module exit
+      1 | pub arr nums : i64[3] = {1, 2, 3};
+        |         ^~~~
+0 errors, 1 warning

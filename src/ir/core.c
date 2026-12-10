@@ -146,6 +146,20 @@ static void init_dep_list (IR *ir, Sema *sema, Arena *arena)
 	}
 }
 
+static void destroy_dep_list (IR *ir, Sema *sema, Arena *arena)
+{
+	ir->destroy_dep_count = 0;
+	ir->destroy_deps = arena_alloc(arena, sizeof(uint32_t) * ((size_t)sema->module_count + 1u));
+	for (uint32_t i = sema->module_count; i > 0; i--) {
+		ImportModule *m = sema->modules + i - 1;
+
+		if (!m->direct || !m->has_destroy || m->destroy_node == NO_NODE) continue;
+		uint32_t sym = sema->ast->nodes[m->destroy_node].sym;
+
+		if (sym != NO_SYMBOL) ir->destroy_deps[ir->destroy_dep_count++] = sym;
+	}
+}
+
 static void init_buffers (IR *ir, Arena *arena)
 {
 	uint32_t nodes = ir->ast->count ? ir->ast->count : 1;
@@ -213,6 +227,8 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->fn_malloc = 0;
 	ir->fn_free = 0;
 	init_dep_list(ir, sema, arena);
+	destroy_dep_list(ir, sema, arena);
+	ir->destroy_globs_point = 0;
 	ir->reg_count = 0;
 	ir->label_count = 0;
 	ir->loops = NULL;
@@ -501,6 +517,8 @@ static uint32_t declare_global (IR *ir, ASTNode *n, Symbol *sym)
 	global.is_extern = n->type == NODE_EXTERN_VAR_DEC
 			|| (n->flags & NODE_FLAG_IMPORTED);
 	global.is_pub = (n->flags & NODE_FLAG_PUB) != 0;
+	global.is_const = type_is_const(sym->type);
+	global.owns_heap = n->op == 1;
 	global.sym = sym->link ? (char *)sym->link
 			: decl_symbol(ir, n, global.is_extern, "pv", "v");
 	return push_global(ir, &global);

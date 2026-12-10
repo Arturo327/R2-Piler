@@ -83,11 +83,8 @@ static void r2i_make_effects (R2i *r, IRFn *fn, ASTNode *args, ASTNode *ret, int
 	int typed = (args->flags & NODE_FLAG_VARARG_TYPED) != 0;
 	uint32_t slot = (uint32_t)fn_uses_sret(r->ir, (uint32_t)(ret - r->ir->ast->nodes));
 
+	if (!fn->has_effects) return;
 	r2i_indent(r, depth);
-	if (!fn->has_effects) {
-		r2i_printf(r, "// effects unknown\n");
-		return;
-	}
 	r2i_printf(r, "// effects");
 	for (uint32_t p = args->child; p != NO_NODE; p = r->ir->ast->nodes[p].next_bro) {
 		ASTNode *n = r->ir->ast->nodes + p;
@@ -99,7 +96,11 @@ static void r2i_make_effects (R2i *r, IRFn *fn, ASTNode *args, ASTNode *ret, int
 		slot += struct_eightbytes(n->data_type) ? struct_eightbytes(n->data_type)
 				: 1u + (uint32_t)type_dyn_rank(n->data_type);
 	}
-	if ((args->flags & NODE_FLAG_VARARG) && !typed) r2i_printf(r, " -vararg=unknown");
+	if ((args->flags & NODE_FLAG_VARARG) && !typed) {
+		if (fn->has_vararg_effect)
+			r2i_printf(r, " -vararg=%s", eff_name(fn->vararg_effect));
+		else r2i_printf(r, " -vararg=unknown");
+	}
 	if (fn->ret_count > 1) {
 		for (uint32_t i = 0; i < fn->ret_count; i++)
 			r2i_printf(r, " -ret%u=%s", i, ret_name(fn->ret_effects[i]));
@@ -134,6 +135,7 @@ void r2i_make_global (R2i *r, ASTNode *n, int is_extern)
 	IRGlobal *g = r->ir->globals + sym->ir_id;
 	const char *kind = n->type == NODE_ARR_DEC ? "arr" : "var";
 
+	if (g->owns_heap) r2i_printf(r, "// owns-heap: %s\n", g->sym);
 	if (n->flags & NODE_FLAG_EXPORT)
 		r2i_printf(r, "export %s %s : ", kind, g->sym);
 	else if (is_extern)
@@ -218,7 +220,10 @@ void r2i_make_decls (R2i *r)
 
 void r2i_make_init (R2i *r)
 {
-	if (!r2i_has_init(r->ir)) return;
+	if (r2i_has_init(r->ir))
+		r2i_printf(r, "// effects -ret=none\npub fn %s () : void;\n",
+				r->ir->fns[r->ir->init_fn].sym);
+	if (r->ir->destroy_fn == NO_REG) return;
 	r2i_printf(r, "// effects -ret=none\npub fn %s () : void;\n",
-			r->ir->fns[r->ir->init_fn].sym);
+			r->ir->fns[r->ir->destroy_fn].sym);
 }

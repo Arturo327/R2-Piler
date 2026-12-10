@@ -1,19 +1,25 @@
-// r2i v1
-// source: /home/artu/Documentos/Proyectos/opencode/std/math.r2
+// r2i v3
+// source: math.r2
 // target: x86-64-sysv
 // module: 4math
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:
 
+// effects x=none -ret=none
 pub extern fn abs (x : i32) : i32;
 
+// effects x=none -ret=none
 pub extern fn labs (x : i64) : i64;
 
+// effects x=none -ret=none
 pub extern fn llabs (x : i64) : i64;
 
+// effects -ret=none
 pub extern fn rand () : i32;
 
+// effects seed=none -ret=none
 pub extern fn srand (seed : u32) : void;
 

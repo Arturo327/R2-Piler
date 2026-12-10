@@ -24,7 +24,7 @@ PLUGIN_OBJ := $(patsubst src/%.c,$(BUILD_DIR)/plugin/%.o,$(PLUGIN_SRC))
 PLUGIN_LIB := $(BUILD_DIR)/libcimport.so
 DEP := $(OBJ:.o=.d) $(PLUGIN_OBJ:.o=.d)
 
-.PHONY: all clean test test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport bench
+.PHONY: all clean test test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport test_destroy bench
 
 all: $(TARGET)
 
@@ -43,7 +43,7 @@ $(BUILD_DIR)/plugin/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPP_FLAGS) $(CFLAGS) -fPIC -MMD -MP -c $< -o $@
 
-test: test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport
+test: test_lexer test_parser test_sema test_ir test_opt test_mangle test_r2i test_headers test_import test_dwarf test_cimport test_destroy
 
 test_lexer: $(TARGET)
 	@tests/run_suite.sh $(TARGET) --dump-tokens tests/lexer
@@ -59,6 +59,9 @@ test_ir: $(TARGET)
 
 test_opt: $(TARGET)
 	@tests/run_suite.sh $(TARGET) --dump-opt tests/opt
+
+test_destroy: $(TARGET)
+	@tests/run_suite.sh $(TARGET) --dump-destroy tests/destroy
 
 test_mangle: $(TARGET)
 	@tests/run_mangle.sh $(TARGET) tests/mangle

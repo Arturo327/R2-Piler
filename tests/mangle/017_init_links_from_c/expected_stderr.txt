@@ -1,0 +1,4 @@
+src/init.r2:2:12: WARNING: public global 'a' is not const; it is not destroyed at module exit
+      2 | export var a : i64 = getpid();
+        |            ^
+0 errors, 1 warning

@@ -2,5 +2,6 @@
 // source: /some/old/checkout/a.r2
 // module: 1a
 // has_dynamic_init: 0
+// has_destroy: 0
 
 pub fn _r2_pf_1a_1f () : i64;

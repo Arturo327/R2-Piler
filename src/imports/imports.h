@@ -29,6 +29,7 @@ typedef struct IfaceFxParam {
 
 typedef struct IfaceFx {
 	uint32_t node;
+	uint32_t line;
 	IfaceFxParam *params;
 	uint16_t param_count;
 	uint8_t ret[IFACE_RET_MAX];
@@ -46,11 +47,13 @@ typedef struct ImportModule {
 	uint16_t mod_len;
 	char *source;
 	uint32_t init_node;
+	uint32_t destroy_node;
 	ImportedDecl *items;
 	uint16_t item_count;
 	uint16_t item_cap;
 	NameIndex item_index;
 	uint8_t has_init;
+	uint8_t has_destroy;
 	uint8_t direct;
 	uint8_t loading;
 	uint8_t c_namespace;

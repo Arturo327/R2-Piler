@@ -1,0 +1,10 @@
+a.r2:5:12: WARNING: public global 'greeting' is not const; it is not destroyed at module exit
+      5 | export var greeting : ptr const i8 = NULL;
+        |            ^~~~~~~~
+a.r2:7:12: WARNING: public global 'bytes' is not const; it is not destroyed at module exit
+      7 | export arr bytes : i8[8];
+        |            ^~~~~
+a.r2:9:12: WARNING: public global 'slice' is not const; it is not destroyed at module exit
+      9 | export var slice : i8[];
+        |            ^~~~~
+0 errors, 3 warnings

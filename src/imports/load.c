@@ -8,6 +8,7 @@
 
 #include "imports/internal.h"
 #include "sema/common.h"
+#include "util/paths.h"
 
 typedef struct TextLine {
 	const char *str;
@@ -18,6 +19,7 @@ typedef struct HeaderScan {
 	int version;
 	int module;
 	int init;
+	int destroy;
 	int imports;
 } HeaderScan;
 
@@ -337,19 +339,6 @@ static int header_error (const char *path, const char *msg)
 	return 1;
 }
 
-static int valid_module_name (const char *s, size_t len)
-{
-	size_t seg = 0;
-
-	if (!len) return 0;
-	for (size_t i = 0; i < len; i++) {
-		if (s[i] != '/') continue;
-		if (i == seg || !r2i_valid_name(s + seg, i - seg)) return 0;
-		seg = i + 1;
-	}
-	return seg < len && r2i_valid_name(s + seg, len - seg);
-}
-
 static int parse_deps (ImportLoader *l, const char *path, const char *val, size_t len, R2iHeader *h)
 {
 	size_t seg = 0;
@@ -438,6 +427,13 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 		scan->init = 1;
 		return 0;
 	}
+	if (line_value(line, "// has_destroy:", &val, &len)) {
+		if (len != 1 || (val[0] != '0' && val[0] != '1'))
+			return header_error(path, "invalid 'has_destroy' value");
+		h->has_destroy = (uint16_t)(val[0] - '0');
+		scan->destroy = 1;
+		return 0;
+	}
 	if (line_value(line, "// decl-pos:", &val, &len))
 		return parse_decl_pos(l, path, val, len, h);
 	if (line_value(line, "// imports:", &val, &len)) {
@@ -471,6 +467,7 @@ static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader
 	if (!scan.version) return header_error(path, "missing '// r2i v3' header");
 	if (!scan.module) return header_error(path, "missing '// module:' header");
 	if (!scan.init) return header_error(path, "missing '// has_dynamic_init:' header");
+	if (!scan.destroy) return header_error(path, "missing '// has_destroy:' header");
 	return 0;
 }
 
@@ -534,6 +531,7 @@ static uint32_t module_new (Sema *s, const char *name, uint16_t len)
 	m->name = name;
 	m->name_len = len;
 	m->init_node = NO_NODE;
+	m->destroy_node = NO_NODE;
 	return idx;
 }
 
@@ -909,6 +907,7 @@ static void module_set (ImportLoader *l, uint32_t idx, const ImportRequest *req,
 	if (l->c->codegen.dwarf && h->source)
 		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
 	m->has_init = (uint8_t)h->has_init;
+	m->has_destroy = (uint8_t)h->has_destroy;
 	m->direct = (uint8_t)req->direct;
 }
 

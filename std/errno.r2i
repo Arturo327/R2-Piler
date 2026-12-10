@@ -1,11 +1,13 @@
-// r2i v1
-// source: /home/artu/Documentos/Proyectos/opencode/std/errno.r2
+// r2i v3
+// source: errno.r2
 // target: x86-64-sysv
 // module: 5errno
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:
 
+// effects -ret=none
 pub extern fn __errno_location () : ptr i32;
 

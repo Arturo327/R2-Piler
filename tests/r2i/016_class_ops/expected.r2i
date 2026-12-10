@@ -1,8 +1,9 @@
 // r2i v3
-// source: $ROOT/a.r2
+// source: a.r2
 // target: x86-64-sysv
 // module: 3ops
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:

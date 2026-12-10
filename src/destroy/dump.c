@@ -2,15 +2,27 @@
 
 #include <stdio.h>
 
+static const char *ident_kind (const Ident *id)
+{
+	switch (id->kind)
+	{
+	case IDENT_STACK: return "stack";
+	case IDENT_GLOBAL: return "global";
+	case IDENT_PARAM: return "param";
+	default: return "heap";
+	}
+}
+
 static void ident_action (const Ident *id, char *out, size_t cap)
 {
-	const char *kind = id->kind == IDENT_STACK ? "stack" : "heap";
+	const char *kind = ident_kind(id);
 
 	if (id->escaped) snprintf(out, cap, "%s escaped", kind);
 	else if (id->released) snprintf(out, cap, "%s released", kind);
 	else if (ident_free(id) && ident_destroy(id)) snprintf(out, cap, "%s free+destroy", kind);
 	else if (ident_free(id)) snprintf(out, cap, "%s free", kind);
-	else snprintf(out, cap, "%s destroy", kind);
+	else if (ident_destroy(id)) snprintf(out, cap, "%s destroy", kind);
+	else snprintf(out, cap, "%s", kind);
 }
 
 static const char *param_effect_name (uint8_t e)
@@ -58,7 +70,13 @@ static void dump_idents (Destroyer *d)
 		char act[32];
 
 		ident_action(id, act, sizeof(act));
-		printf("ident %u: fn %u, %s, birth +%u, death +%u\n", i, id->fn, act, id->birth, id->last_use);
+		if (id->global && id->root < d->ir->global_count) {
+			IRGlobal *g = d->ir->globals + id->root;
+
+			printf("ident %u: fn %u, %s '%.*s', birth +%u, death +%u\n", i, id->fn,
+					act, (int)g->len, g->name, id->birth, id->last_use);
+		} else
+			printf("ident %u: fn %u, %s, birth +%u, death +%u\n", i, id->fn, act, id->birth, id->last_use);
 	}
 }
 
@@ -77,6 +95,16 @@ static void dump_inserts (Destroyer *d)
 	}
 }
 
+static void dump_owns_heap (Destroyer *d)
+{
+	for (uint32_t g = 0; g < d->ir->global_count; g++) {
+		IRGlobal *gl = d->ir->globals + g;
+
+		if (!gl->owns_heap) continue;
+		printf("owns-heap: %.*s\n", (int)gl->len, gl->name);
+	}
+}
+
 void dump_destroy (Destroyer *d)
 {
 	IR *ir = d->ir;
@@ -89,6 +117,7 @@ void dump_destroy (Destroyer *d)
 	dump_effects(d);
 	dump_idents(d);
 	dump_inserts(d);
+	dump_owns_heap(d);
 	if (ir->destroy_fn != NO_REG)
 		printf("destroy fn: %s\n", ir->fns[ir->destroy_fn].sym);
 }

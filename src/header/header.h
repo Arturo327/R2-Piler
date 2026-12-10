@@ -14,6 +14,7 @@ typedef struct CHeader {
 	const char *source;
 	const char *dir;
 	char *canon;
+	const char *source_rel;
 	char *path;
 	char *guard;
 	char *init_macro;

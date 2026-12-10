@@ -1,0 +1,4 @@
+a.r2:3:12: WARNING: public global 'answer' is not const; it is not destroyed at module exit
+      3 | export var answer : i64 = 42;
+        |            ^~~~~~
+0 errors, 1 warning

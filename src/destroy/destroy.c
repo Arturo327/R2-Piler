@@ -16,6 +16,7 @@ void clean_defer (Destroyer *d)
 {
 	expand_defer_anchors(d->ir);
 	summarize_effects(d);
+	drop_empty_destroy(d);
 }
 
 void run_destroyer (Destroyer *d)

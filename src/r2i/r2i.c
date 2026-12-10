@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 
 #include "mangle/mangle.h"
+#include "util/paths.h"
 #include "util/strbuf.h"
 
 #define R2I_PATH_MAX 4096
@@ -26,27 +27,12 @@ void r2i_indent (R2i *r, int depth)
 	sb_indent(&r->code, &r->len, &r->cap, depth);
 }
 
-int r2i_valid_name (const char *name, size_t len)
-{
-	if (!len) return 0;
-	if ((len == 1 && name[0] == '.')
-			|| (len == 2 && name[0] == '.' && name[1] == '.')) return 0;
-	for (size_t i = 0; i < len; i++) {
-		unsigned char c = (unsigned char)name[i];
-
-		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-				|| (c >= '0' && c <= '9') || c == '_' || c == '-'))
-			return 0;
-	}
-	return 1;
-}
-
 static int module_file_name (Sema *sema, const char *source, const char **name, size_t *len)
 {
 	if (sema->mod_seen) {
-		if (!r2i_valid_name(sema->mod_name, sema->mod_len)) {
-			fprintf(stderr, "Error: module name '%.*s' may only contain letters, digits, '_' and '-'\n",
-					(int)sema->mod_len, sema->mod_name);
+		if (!valid_module_name(sema->mod_name, sema->mod_len)) {
+			fprintf(stderr, "Error: module name '%.*s' may only contain letters, digits, '_', '-'"
+					" and '/' between names\n", (int)sema->mod_len, sema->mod_name);
 			return 1;
 		}
 		*name = sema->mod_name;
@@ -63,7 +49,7 @@ static int module_file_name (Sema *sema, const char *source, const char **name, 
 	}
 	*name = base;
 	*len = base_len - 3;
-	if (!r2i_valid_name(*name, *len)) {
+	if (!valid_module_name(*name, *len)) {
 		fprintf(stderr, "Error: source file name '%.*s' is not a valid module id;"
 				" add module \"foo\"; to the source file\n", (int)*len, *name);
 		return 1;
@@ -350,8 +336,9 @@ void r2i_make_c_namespaces (R2i *r)
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
 	r2i_printf(r, "// r2i v3\n// source: %s\n// target: %s\n// module: %s\n"
-			"// has_dynamic_init: %d\n// imports:",
-			r->canon, ir->target, ir->mod, r2i_has_init(ir));
+			"// has_dynamic_init: %d\n// has_destroy: %d\n// imports:",
+			r->source_rel, ir->target, ir->mod, r2i_has_init(ir),
+			ir->destroy_fn != NO_REG);
 	int first = 1;
 
 	for (uint32_t i = 0; i < sema->module_count; i++) {
@@ -378,6 +365,7 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 
 	if (r2i_canon_path(source, &r->canon) || r2i_output_path(sema, source, dir, ".r2i", &r->path))
 		return 1;
+	r->source_rel = relative_source_path(sema->arena, source, r->canon);
 	r2i_build_types(r);
 	r2i_collect_imports(r);
 	r->cap = 1024;

@@ -1,0 +1,12 @@
+// r2i v3
+// source: lib.r2
+// target: x86-64-sysv
+// module: 3lib
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+
+// effects p=freed -ret=none
+export fn take (p : ptr void) : void;
+
+export fn keep (p : ptr void) : void;

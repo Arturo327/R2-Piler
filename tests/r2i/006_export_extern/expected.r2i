@@ -1,8 +1,9 @@
 // r2i v3
-// source: $ROOT/a.r2
+// source: a.r2
 // target: x86-64-sysv
 // module: 1a
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:
@@ -14,7 +15,7 @@ export var c_count : i64;
 
 export arr c_table : i64[2];
 
-// effects unknown
+// effects s=none -ret=none
 pub extern fn puts (s : ptr i8) : i32;
 
 pub extern var errno : i32;

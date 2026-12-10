@@ -21,6 +21,7 @@ typedef struct R2i {
 	int32_t *node_mod;
 
 	char *canon;
+	const char *source_rel;
 	char *path;
 
 	char *code;
@@ -32,7 +33,6 @@ typedef struct R2i {
 	uint8_t dwarf;
 } R2i;
 
-int r2i_valid_name (const char *name, size_t len);
 int r2i_has_init (IR *ir);
 int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *dir);
 int r2i_write (R2i *r);

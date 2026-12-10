@@ -61,6 +61,16 @@ static int is_init_name (ImportModule *m, const char *name, uint16_t len)
 	return memcmp(name + plen, m->mod, m->mod_len) == 0;
 }
 
+static int is_destroy_name (ImportModule *m, const char *name, uint16_t len)
+{
+	static const char prefix[] = "__r2_destroy_";
+	size_t plen = sizeof(prefix) - 1;
+
+	if (len != plen + m->mod_len) return 0;
+	if (memcmp(name, prefix, plen) != 0) return 0;
+	return memcmp(name + plen, m->mod, m->mod_len) == 0;
+}
+
 static int plain_name (ASTNode *n, const char **name, uint16_t *len)
 {
 	if (n->flags & NODE_FLAG_EXPORT) {
@@ -137,7 +147,8 @@ static void record_class_links (ImportLoader *l, ImportModule *m,
 
 static int fx_eff (const char *s, uint16_t len, uint8_t *out)
 {
-	if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_EFFECT_NONE;
+	if (len == 7 && memcmp(s, "unknown", 7) == 0) *out = IR_EFFECT_ESCAPE;
+	else if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_EFFECT_NONE;
 	else if (len == 5 && memcmp(s, "freed", 5) == 0) *out = IR_EFFECT_FREED;
 	else if (len == 7 && memcmp(s, "dropped", 7) == 0) *out = IR_EFFECT_DROPPED;
 	else if (len == 6 && memcmp(s, "escape", 6) == 0) *out = IR_EFFECT_ESCAPE;
@@ -206,6 +217,7 @@ static int fx_line (Arena *a, const char *val, size_t len, IfaceFx *fx)
 	size_t i = 0;
 
 	memset(fx, 0, sizeof(*fx));
+	fx->node = NO_NODE;
 	while (i < len) {
 		size_t j = i;
 
@@ -216,50 +228,38 @@ static int fx_line (Arena *a, const char *val, size_t len, IfaceFx *fx)
 	return 1;
 }
 
-static int fx_take_line (const char **cursor, const char **val, size_t *len)
-{
-	const char *p = *cursor;
-
-	while (*p) {
-		const char *end = strchr(p, '\n');
-		const char *q = p;
-
-		if (!end) end = p + strlen(p);
-		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
-		while (end > q && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) end--;
-		if ((size_t)(end - q) > 10 && memcmp(q, "// effects", 10) == 0 && q[10] == ' ') {
-			*val = q + 11;
-			*len = (size_t)(end - q - 11);
-			*cursor = *end ? end + 1 : end;
-			return 1;
-		}
-		p = *end ? end + 1 : end;
-	}
-	*cursor = p;
-	return 0;
-}
-
 static int fx_scan (ImportLoader *l, const char *src)
 {
-	const char *cursor = src;
-	const char *val;
-	size_t len;
+	const char *p = src;
+	uint32_t line_no = 0;
 	uint32_t count = 0;
 	uint32_t cap = 8;
 	IfaceFx *fx = arena_alloc(&l->c->arena, sizeof(IfaceFx) * cap);
 
-	while (fx_take_line(&cursor, &val, &len)) {
-		if (count == cap) {
-			fx = arena_realloc(&l->c->arena, fx, sizeof(IfaceFx) * cap,
-					sizeof(IfaceFx) * (cap * 2));
-			cap *= 2;
+	while (*p) {
+		const char *nl = strchr(p, '\n');
+		const char *end = nl ? nl : p + strlen(p);
+		const char *q = p;
+
+		line_no++;
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+		while (end > q && (end[-1] == ' ' || end[-1] == '\t'
+				|| end[-1] == '\r')) end--;
+		if ((size_t)(end - q) > 10 && memcmp(q, "// effects", 10) == 0 && q[10] == ' ') {
+			if (count == cap) {
+				fx = arena_realloc(&l->c->arena, fx, sizeof(IfaceFx) * cap,
+						sizeof(IfaceFx) * (cap * 2));
+				cap *= 2;
+			}
+			if (!fx_line(&l->c->arena, q + 11, (size_t)(end - q - 11), fx + count)) {
+				fprintf(stderr, "Error: invalid .r2i effects comment\n");
+				l->failed = 1;
+				return 1;
+			}
+			fx[count].line = line_no;
+			count++;
 		}
-		if (!fx_line(&l->c->arena, val, len, fx + count)) {
-			fprintf(stderr, "Error: invalid .r2i effects comment\n");
-			l->failed = 1;
-			return 1;
-		}
-		count++;
+		p = nl ? nl + 1 : end;
 	}
 	l->fx = fx;
 	l->fx_count = count;
@@ -297,19 +297,21 @@ static void fx_attach (ImportLoader *l, uint32_t first)
 	Sema *sema = &l->c->sema;
 	uint32_t top = first;
 	uint32_t child = NO_NODE;
-	uint32_t k = 0;
+	uint32_t j = 0;
+	uint32_t node;
 
 	if (!l->fx_count) return;
-	while (k < l->fx_count) {
-		uint32_t node = fx_next_fn(ast, &top, &child);
+	while ((node = fx_next_fn(ast, &top, &child)) != NO_NODE) {
+		uint32_t line = ast->nodes[node].line;
+		uint32_t m = j;
 
-		if (node == NO_NODE) break;
-		l->fx[k++].node = node;
-	}
-	if (k != l->fx_count || fx_next_fn(ast, &top, &child) != NO_NODE) {
-		for (uint32_t i = 0; i < l->fx_count; i++) l->fx[i].unknown = 1;
+		while (m < l->fx_count && l->fx[m].line < line) m++;
+		if (m == j) continue;
+		l->fx[m - 1].node = node;
+		j = m;
 	}
 	for (uint32_t i = 0; i < l->fx_count; i++) {
+		if (l->fx[i].node == NO_NODE) continue;
 		if (sema->iface_fx_count == sema->iface_fx_cap) {
 			uint32_t cap = sema->iface_fx_cap ? sema->iface_fx_cap * 2 : 8;
 
@@ -369,12 +371,48 @@ static void add_decl (ImportLoader *l, ImportModule *m, uint32_t node)
 		m->init_node = node;
 		return;
 	}
+	if (n->type == NODE_FN_DEC && n->str && is_destroy_name(m, n->str, n->len)) {
+		m->destroy_node = node;
+		return;
+	}
 	if (!decl_source_name(l, m, n, &name, &len)) return;
 	ImportedDecl item = { .name = name, .len = len, .node = node };
 
 	decl_position(l, name, len, &item.line, &item.col);
 	imports_add_item(&l->c->arena, m, item);
 	if (n->type == NODE_CLASS_DEC) record_class_links(l, m, node, name, len);
+}
+
+static void heap_attach (ImportLoader *l, const char *src, uint32_t first)
+{
+	AST *ast = &l->c->parser.ast;
+	const char *p = src;
+
+	while (*p) {
+		const char *end = strchr(p, '\n');
+		const char *q = p;
+
+		if (!end) end = p + strlen(p);
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+		if ((size_t)(end - q) > 14 && memcmp(q, "// owns-heap: ", 14) == 0) {
+			const char *name = q + 14;
+			size_t nlen = (size_t)(end - name);
+
+			while (nlen && (name[nlen - 1] == ' ' || name[nlen - 1] == '\t'
+					|| name[nlen - 1] == '\r')) nlen--;
+			for (uint32_t node = first; node != NO_NODE;
+					node = ast->nodes[node].next_bro) {
+				ASTNode *decl = ast->nodes + node;
+
+				if (decl->type != NODE_VAR_DEC && decl->type != NODE_ARR_DEC) continue;
+				if (decl->len == nlen && memcmp(decl->str, name, nlen) == 0) {
+					decl->op = 1;
+					break;
+				}
+			}
+		}
+		p = *end ? end + 1 : end;
+	}
 }
 
 static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
@@ -389,6 +427,12 @@ static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
 	}
 	if (m->has_init && m->init_node == NO_NODE) {
 		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_init prototype\n",
+				path);
+		l->failed = 1;
+		return 1;
+	}
+	if (m->has_destroy && m->destroy_node == NO_NODE) {
+		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_destroy prototype\n",
 				path);
 		l->failed = 1;
 		return 1;
@@ -481,11 +525,12 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 		return 1;
 	}
 
-	rewrite_positions(ast, start, use);
 	uint32_t first = last == NO_NODE ? ast->nodes[0].child
 			: ast->nodes[last].next_bro;
 
 	if (fx_scan(l, src)) return 1;
 	fx_attach(l, first);
+	heap_attach(l, src, first);
+	rewrite_positions(ast, start, use);
 	return collect_body_decls(l, module_idx, first, path);
 }

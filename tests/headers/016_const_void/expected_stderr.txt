@@ -1,0 +1,4 @@
+a.r2:5:12: WARNING: public global 'ro' is not const; it is not destroyed at module exit
+      5 | export var ro : ptr const void = NULL;
+        |            ^~
+0 errors, 1 warning

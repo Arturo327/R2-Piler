@@ -107,21 +107,84 @@ static void apply_iface (Destroyer *d, IRFn *fn, ASTNode *n)
 		fn->ret_count = fx->ret_count;
 	}
 	if (fx->ret_count) fn->ret_effect = fx->ret[0];
+	if (!fx->has_vararg) return;
+	fn->vararg_effect = fx->vararg;
+	fn->has_vararg_effect = 1;
 }
 
-static int as_c_libc (Destroyer *d, IRFn *fn)
-{
-	int free_fn;
+enum {
+	C_FX_NONE = 0,
+	C_FX_FREE,
+	C_FX_ALLOC,
+	C_FX_REALLOC,
+	C_FX_RETAIN
+};
 
-	if (!fn->is_extern || !fn->sym || fn->param_count != 1) return 0;
-	if (strcmp(fn->sym, "free") == 0) free_fn = 1;
-	else if (strcmp(fn->sym, "malloc") == 0) free_fn = 0;
-	else return 0;
+typedef struct CFx {
+	const char *name;
+	uint8_t kind;
+} CFx;
+
+static const CFx c_fx[] = {
+	{ "free", C_FX_FREE }, { "fclose", C_FX_FREE },
+	{ "malloc", C_FX_ALLOC }, { "calloc", C_FX_ALLOC },
+	{ "realloc", C_FX_REALLOC }, { "strtok", C_FX_RETAIN },
+	{ "abort", C_FX_NONE }, { "abs", C_FX_NONE }, { "atoi", C_FX_NONE },
+	{ "atol", C_FX_NONE }, { "bsearch", C_FX_NONE }, { "clock", C_FX_NONE },
+	{ "close", C_FX_NONE }, { "__errno_location", C_FX_NONE },
+	{ "exit", C_FX_NONE }, { "feof", C_FX_NONE }, { "fflush", C_FX_NONE },
+	{ "fgets", C_FX_NONE }, { "fopen", C_FX_NONE }, { "fprintf", C_FX_NONE },
+	{ "fputs", C_FX_NONE }, { "fread", C_FX_NONE }, { "fscanf", C_FX_NONE },
+	{ "fseek", C_FX_NONE }, { "ftell", C_FX_NONE }, { "fwrite", C_FX_NONE },
+	{ "getchar", C_FX_NONE }, { "getenv", C_FX_NONE },
+	{ "gettimeofday", C_FX_NONE }, { "isalnum", C_FX_NONE },
+	{ "isalpha", C_FX_NONE }, { "isblank", C_FX_NONE },
+	{ "iscntrl", C_FX_NONE }, { "isdigit", C_FX_NONE }, { "isgraph", C_FX_NONE },
+	{ "islower", C_FX_NONE }, { "isprint", C_FX_NONE }, { "ispunct", C_FX_NONE },
+	{ "isspace", C_FX_NONE }, { "isupper", C_FX_NONE }, { "isxdigit", C_FX_NONE },
+	{ "labs", C_FX_NONE }, { "llabs", C_FX_NONE }, { "memchr", C_FX_NONE },
+	{ "memcmp", C_FX_NONE }, { "memcpy", C_FX_NONE }, { "memmove", C_FX_NONE },
+	{ "memset", C_FX_NONE }, { "mktime", C_FX_NONE }, { "nanosleep", C_FX_NONE },
+	{ "open", C_FX_NONE }, { "perror", C_FX_NONE }, { "printf", C_FX_NONE },
+	{ "putchar", C_FX_NONE }, { "puts", C_FX_NONE }, { "qsort", C_FX_NONE },
+	{ "rand", C_FX_NONE }, { "read", C_FX_NONE }, { "rewind", C_FX_NONE },
+	{ "scanf", C_FX_NONE }, { "sleep", C_FX_NONE }, { "snprintf", C_FX_NONE },
+	{ "sprintf", C_FX_NONE }, { "srand", C_FX_NONE }, { "sscanf", C_FX_NONE },
+	{ "strcat", C_FX_NONE }, { "strchr", C_FX_NONE }, { "strcmp", C_FX_NONE },
+	{ "strcpy", C_FX_NONE }, { "strerror", C_FX_NONE }, { "strftime", C_FX_NONE },
+	{ "strlen", C_FX_NONE }, { "strncat", C_FX_NONE }, { "strncmp", C_FX_NONE },
+	{ "strncpy", C_FX_NONE }, { "strrchr", C_FX_NONE }, { "strstr", C_FX_NONE },
+	{ "strtol", C_FX_NONE }, { "strtoll", C_FX_NONE }, { "strtoul", C_FX_NONE },
+	{ "strtoull", C_FX_NONE }, { "system", C_FX_NONE }, { "time", C_FX_NONE },
+	{ "tolower", C_FX_NONE }, { "toupper", C_FX_NONE }, { "write", C_FX_NONE }
+};
+
+static uint8_t c_fx_kind (const char *sym)
+{
+	for (uint32_t i = 0; i < sizeof(c_fx) / sizeof(c_fx[0]); i++)
+		if (strcmp(c_fx[i].name, sym) == 0) return c_fx[i].kind;
+	return 0xFF;
+}
+
+static int c_fx_apply (IR *ir, IRFn *fn)
+{
+	if (!fn->is_extern || !fn->sym) return 0;
+	uint8_t kind = c_fx_kind(fn->sym);
+
+	if (kind == 0xFF) return 0;
 	fn->has_effects = 1;
-	fn->effect_count = 1;
-	fn->param_effects = arena_alloc(d->ir->arena, 1);
-	fn->param_effects[0] = free_fn ? IR_EFFECT_FREED : IR_EFFECT_ESCAPE;
-	fn->ret_effect = free_fn ? IR_RET_NONE : IR_RET_FREE;
+	fn->effect_count = fn->param_count;
+	fn->param_effects = arena_alloc(ir->arena, fn->effect_count ? fn->effect_count : 1);
+	for (uint32_t i = 0; i < fn->effect_count; i++)
+		fn->param_effects[i] = IR_EFFECT_NONE;
+	if (fn->effect_count && (kind == C_FX_FREE || kind == C_FX_REALLOC))
+		fn->param_effects[0] = IR_EFFECT_FREED;
+	if (fn->effect_count && kind == C_FX_RETAIN)
+		fn->param_effects[0] = IR_EFFECT_ESCAPE;
+	fn->ret_effect = kind == C_FX_ALLOC || kind == C_FX_REALLOC
+			? IR_RET_FREE : IR_RET_NONE;
+	fn->vararg_effect = IR_EFFECT_NONE;
+	fn->has_vararg_effect = 1;
 	return 1;
 }
 
@@ -132,12 +195,13 @@ void compute_effects (Destroyer *d)
 	for (uint32_t f = 0; f < ir->fn_count; f++) {
 		IRFn *fn = ir->fns + f;
 
+		if (c_fx_apply(ir, fn)) continue;
 		if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) continue;
 		ASTNode *n = ir->ast->nodes + fn->decl;
 
 		if (n->type == NODE_FN_DEC && (n->flags & NODE_FLAG_METHOD))
 			set_self_effect(d, fn, n);
-		if ((n->flags & NODE_FLAG_IMPORTED) && !as_c_libc(d, fn))
+		if (n->flags & NODE_FLAG_IMPORTED)
 			apply_iface(d, fn, n);
 	}
 }

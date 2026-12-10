@@ -1,0 +1,4 @@
+a.r2:10:2: ERROR: the target of 'drop' cannot be const
+     10 |         drop g;
+        |         ^~~~
+1 error, 0 warnings

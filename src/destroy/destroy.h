@@ -7,13 +7,15 @@
 typedef enum {
 	IDENT_HEAP = 0,
 	IDENT_STACK,
-	IDENT_PARAM
+	IDENT_PARAM,
+	IDENT_GLOBAL
 } IdentKind;
 
 typedef struct Ident {
 	uint32_t fn;
 	uint32_t birth;
 	uint32_t last_use;
+	uint32_t last_fn;
 	uint32_t destroy_sym;
 	uint32_t root;
 
@@ -24,6 +26,13 @@ typedef struct Ident {
 	uint8_t escaped;
 	uint8_t released;
 	uint8_t warned;
+	uint8_t global;
+	uint8_t is_const;
+	uint8_t pub;
+	uint8_t foreign;
+	uint8_t multi;
+	uint8_t stored;
+	uint8_t module_end;
 
 	const char *by;
 	uint16_t by_len;
@@ -39,6 +48,7 @@ typedef struct Insertion {
 
 	uint8_t before;
 	uint8_t cell;
+	uint8_t global;
 } Insertion;
 
 typedef struct Destroyer {
@@ -51,6 +61,8 @@ typedef struct Destroyer {
 	uint32_t insert_count;
 	uint32_t insert_cap;
 	uint32_t free_fn;
+	int32_t *global_ids;
+	uint32_t global_count;
 } Destroyer;
 
 static inline int ident_free (const Ident *id)
@@ -76,5 +88,6 @@ uint32_t class_destroy_sym (Destroyer *d, TypeId cls);
 int analyze_summary (Destroyer *d, uint32_t f);
 void analyze_all (Destroyer *d);
 void insert_destroyers (Destroyer *d);
+void drop_empty_destroy (Destroyer *d);
 
 #endif

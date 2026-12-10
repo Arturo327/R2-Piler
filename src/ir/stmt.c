@@ -949,12 +949,19 @@ static uint32_t collect_top_defers (IR *ir, uint32_t **out)
 	return count;
 }
 
+static int has_module_globals (IR *ir)
+{
+	for (uint32_t i = 0; i < ir->global_count; i++)
+		if (!ir->globals[i].is_extern) return 1;
+	return 0;
+}
+
 uint32_t gen_destroy_fn (IR *ir)
 {
 	uint32_t *nodes;
 	uint32_t count = collect_top_defers(ir, &nodes);
 
-	if (!count) return NO_REG;
+	if (!count && !ir->destroy_dep_count && !has_module_globals(ir)) return NO_REG;
 	IRFn fn = {0};
 
 	fn.sym = mangle_destroy(ir->arena, ir->mod);
@@ -969,8 +976,11 @@ uint32_t gen_destroy_fn (IR *ir)
 	reset_fn_state(ir, fidx, NO_NODE);
 	for (uint32_t i = count; i > 0; i--)
 		gen_stmt(ir, ir->ast->nodes + (uint32_t)ir->ast->nodes[nodes[i - 1]].u64);
+	ir->destroy_globs_point = ir->instr_count - ir->fns[fidx].start;
+	for (uint32_t i = ir->destroy_dep_count; i > 0; i--)
+		make_call(ir, ir->symtab->symbols[ir->destroy_deps[i - 1]].ir_id, 0, TYPE_VOID);
 	fn_end(ir, fidx);
-	if (ir->fns[fidx].count <= 1) {
+	if (count && ir->fns[fidx].count <= 1) {
 		ir->fn_count--;
 		return NO_REG;
 	}

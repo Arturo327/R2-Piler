@@ -1,37 +1,52 @@
-// r2i v1
-// source: /home/artu/Documentos/Proyectos/opencode/std/ctype.r2
+// r2i v3
+// source: ctype.r2
 // target: x86-64-sysv
 // module: 5ctype
 // has_dynamic_init: 0
+// has_destroy: 0
 // imports:
 // depends:
 // total_imports:
 
+// effects c=none -ret=none
 pub extern fn isalpha (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isdigit (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isalnum (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isupper (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn islower (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isspace (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isblank (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn iscntrl (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isgraph (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isprint (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn ispunct (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn isxdigit (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn toupper (c : i32) : i32;
 
+// effects c=none -ret=none
 pub extern fn tolower (c : i32) : i32;
 

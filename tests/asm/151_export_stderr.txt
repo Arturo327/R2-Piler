@@ -1,0 +1,4 @@
+tests/asm/151_export_src.r2:2:12: WARNING: public global 'base' is not const; it is not destroyed at module exit
+      2 | export var base : i64 = 10;
+        |            ^~~~
+0 errors, 1 warning

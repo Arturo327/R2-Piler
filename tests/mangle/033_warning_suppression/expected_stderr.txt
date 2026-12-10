@@ -7,4 +7,16 @@ warn.r2:6:5: WARNING: unused variable 'pvv'
 warn.r2:9:5: WARNING: unused variable 'pva'
       9 | arr pva : i64[2] = {5, 6};
         |     ^~~
-0 errors, 3 warnings
+warn.r2:4:9: WARNING: public global 'pv' is not const; it is not destroyed at module exit
+      4 | pub var pv : i64 = 1;
+        |         ^~
+warn.r2:5:12: WARNING: public global 'ev' is not const; it is not destroyed at module exit
+      5 | export var ev : i64 = 2;
+        |            ^~
+warn.r2:7:9: WARNING: public global 'pa' is not const; it is not destroyed at module exit
+      7 | pub arr pa : i64[2] = {1, 2};
+        |         ^~
+warn.r2:8:12: WARNING: public global 'ea' is not const; it is not destroyed at module exit
+      8 | export arr ea : i64[2] = {3, 4};
+        |            ^~
+0 errors, 7 warnings

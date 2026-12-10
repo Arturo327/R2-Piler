@@ -17,6 +17,7 @@
 #   copy <src> <dst>      copy a workspace file (parents are created)
 #   status <n>            expected status of the LAST build (default 0)
 #   stderr <file>         expected stderr of the LAST build, case-relative
+#   stderrN <file>        expected stderr of build N (1-based), case-relative
 #   contains <text>       last assembly must contain this literal (repeatable)
 #   absent <text>         last assembly must not contain this literal (repeatable)
 #   file_contains <file> <text>
@@ -124,6 +125,7 @@ run_case() { # conf
 		};;
 		status) want=$val;;
 		stderr) stderr_exp="$case_dir/$val";;
+		stderr[0-9]*) printf '%s\n' "$case_dir/$val" >"$root/$name.ex${key#stderr}";;
 		contains) printf '1 %s\n' "$val" >>"$checks";;
 		absent) printf '0 %s\n' "$val" >>"$checks";;
 		file_contains) {
@@ -147,10 +149,14 @@ run_case() { # conf
 		n=1
 		while [ "$n" -lt "$build_count" ]; do
 			code=$(cat "$root/build$n.st" 2>/dev/null)
-			if [ "$code" != 0 ] || [ -s "$root/build$n.err" ]; then
+			exp=
+			[ -f "$root/$name.ex$n" ] && exp=$(cat "$root/$name.ex$n")
+			if [ "$code" != 0 ] || { [ -z "$exp" ] && [ -s "$root/build$n.err" ]; }; then
 				echo "  earlier build $n failed or warned:"
 				show "$root/build$n.err"
 				ok=0
+			elif [ -n "$exp" ]; then
+				check_err "$exp" "$root/build$n.err" "build $n stderr" || ok=0
 			fi
 			n=$((n + 1))
 		done

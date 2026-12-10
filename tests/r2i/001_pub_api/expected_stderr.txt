@@ -1,0 +1,7 @@
+a.r2:20:9: WARNING: public global 'counter' is not const; it is not destroyed at module exit
+     20 | pub var counter : i64 = 1;
+        |         ^~~~~~~
+a.r2:21:9: WARNING: public global 'table' is not const; it is not destroyed at module exit
+     21 | pub arr table : i64[2] = {1, 2};
+        |         ^~~~~
+0 errors, 2 warnings

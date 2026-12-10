@@ -29,6 +29,7 @@ typedef struct R2iHeader {
 	const char *mod;
 	size_t mod_len;
 	uint16_t has_init;
+	uint16_t has_destroy;
 	const char **deps;
 	uint16_t *dep_lens;
 	uint16_t dep_count;
