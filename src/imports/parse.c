@@ -73,6 +73,11 @@ static int is_destroy_name (ImportModule *m, const char *name, uint16_t len)
 
 static int plain_name (ASTNode *n, const char **name, uint16_t *len)
 {
+	if (n->type == NODE_FN_DEC && n->len >= 6 && memcmp(n->str, "_r2_d_", 6) == 0) {
+		*name = n->str;
+		*len = n->len;
+		return 1;
+	}
 	if (n->flags & NODE_FLAG_EXPORT) {
 		*name = n->str;
 		*len = n->len;

@@ -9,7 +9,7 @@ uint32_t push_fn (IR *ir, const IRFn *fn);
 uint32_t push_instr_origin (IR *ir, const IRInstr *instr, uint8_t origin, uint32_t id);
 uint32_t new_reg (IR *ir, TypeId type);
 uint32_t gen_destroy_fn (IR *ir);
-void expand_defer_anchors (IR *ir);
+void expand_defer_anchors (IR *ir, int tracked);
 
 void debug_add_inline (IR *ir, const IRDInline *inl);
 uint32_t debug_open_fn (IR *ir, uint32_t fn);

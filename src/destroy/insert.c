@@ -217,13 +217,72 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	make_release(d, b, val, id->release_sym);
 }
 
+static uint32_t make_defer_value (Destroyer *d, IRBuf *b, Insertion *ins, IRDefer *df)
+{
+	IR *ir = d->ir;
+	uint32_t val = new_reg(ir, df->var_type);
+	IRInstr i = blank(IR_LD_PTR);
+
+	if (ins->space == 1) {
+		i.dst = val;
+		i.src1 = ins->reg;
+		i.imm64 = ins->off;
+		i.data_type = df->var_type;
+		buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+		return val;
+	}
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	i.dst = val;
+	i.src1 = addr;
+	i.imm64 = ins->off;
+	i.data_type = df->var_type;
+	buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	return val;
+}
+
+static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+	IRDefer *df = ir->defers + ins->defer;
+	uint32_t holder = ins->cell ? make_defer_value(d, b, ins, df) : ins->reg;
+	uint32_t map_count = ir->label_count;
+	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
+
+	for (uint32_t i = 0; i < map_count; i++) map[i] = NO_LABEL;
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		IRInstr *in = ir->instrs + df->body_start + k;
+
+		if (in->op == IR_LABEL && in->target < map_count && map[in->target] == NO_LABEL)
+			map[in->target] = ir->label_count++;
+	}
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		uint32_t at = df->body_start + k;
+		IRInstr c = ir->instrs[at];
+
+		if (c.op == IR_LABEL) c.target = map[c.target];
+		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
+				&& c.target < map_count && map[c.target] != NO_LABEL)
+			c.target = map[c.target];
+		if (c.dst == df->var_reg) c.dst = holder;
+		if (c.src1 == df->var_reg) c.src1 = holder;
+		if (c.src2 == df->var_reg) c.src2 = holder;
+		if (c.op == IR_SELECT && c.cond == df->var_reg) c.cond = holder;
+		buf_push(ir, b, &c, ir->origins[at], ir->origin_ids[at]);
+	}
+}
+
 static void make_point (Destroyer *d, IRBuf *b, uint32_t f, uint32_t k, uint32_t *pos, int *touched, int before)
 {
 	while (*pos < d->insert_count && d->inserts[*pos].fn == f
 			&& d->inserts[*pos].point == k && d->inserts[*pos].before == before) {
 		Ident *p = d->idents + d->inserts[*pos].ident;
 
-		if (d->inserts[*pos].global) {
+		if (d->inserts[*pos].defer != NO_DEFER) {
+			make_defer_body(d, b, d->inserts + *pos);
+			*touched = 1;
+		} else if (d->inserts[*pos].global) {
 			make_global_ident(d, b, d->inserts + *pos);
 			*touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)

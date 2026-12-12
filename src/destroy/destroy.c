@@ -10,16 +10,35 @@ void init_destroyer (Destroyer *d, IR *ir, Sema *sema)
 	d->sema = sema;
 }
 
+static void warn_degraded (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *defer = ir->defers + i;
+
+		if (!defer->smart || defer->warned) continue;
+		defer->warned = 1;
+		if (defer->var_name && defer->var_name[0] == '_') continue;
+		error_report(d->sema->err, ERR_WARNING,
+				(ErrorLoc){ defer->line, defer->col, defer->var_len },
+				"'defer (%.*s)' degraded to a plain 'defer' by -X",
+				(int)defer->var_len, defer->var_name);
+	}
+}
+
 void clean_defer (Destroyer *d)
 {
-	expand_defer_anchors(d->ir);
+	d->defer_mode = DESTROY_BLOCK;
+	warn_degraded(d);
+	expand_defer_anchors(d->ir, 0);
 	summarize_effects(d);
 	drop_empty_destroy(d);
 }
 
 void run_destroyer (Destroyer *d)
 {
-	expand_defer_anchors(d->ir);
+	expand_defer_anchors(d->ir, 1);
 	summarize_effects(d);
 	analyze_all(d);
 	insert_destroyers(d);

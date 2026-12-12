@@ -270,6 +270,15 @@ void r2i_make_decls (R2i *r)
 				&& !(ast->nodes[idx].flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT)))
 			r2i_make_decl(r, ast->nodes + idx);
 	}
+	for (uint32_t i = 0; i < r->ir->defer_count; i++) {
+		IRDefer *df = r->ir->defers + i;
+
+		if (!df->smart || df->syn_fn == NO_REG) continue;
+		r2i_printf(r, "pub fn %s (%.*s : ", r->ir->fns[df->syn_fn].sym,
+				(int)df->var_len, df->var_name);
+		r2i_print_type(r, df->var_type);
+		r2i_printf(r, ") : void;\n\n");
+	}
 }
 
 void r2i_make_init (R2i *r)

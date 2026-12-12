@@ -845,22 +845,85 @@ static int defer_forbidden (Sema *s, uint32_t idx)
 	return 0;
 }
 
+typedef struct DeferWalk {
+	uint32_t xsym;
+	int reported;
+	int assigned;
+} DeferWalk;
+
+static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	Symbol *xs = s->table.symbols + w->xsym;
+
+	if (n->type == NODE_ID && n->sym != NO_SYMBOL && n->sym != w->xsym && !w->reported) {
+		Symbol *sp = s->table.symbols + n->sym;
+
+		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0) {
+			w->reported = 1;
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"a 'defer (%.*s)' body cannot use local '%.*s'",
+					(int)xs->len, xs->name, (int)n->len, n->str);
+		}
+	}
+	if (((n->type >= NODE_ASSIGN && n->type <= NODE_RS_ASSIGN)
+			|| n->type == NODE_INC || n->type == NODE_DEC)
+			&& n->child != NO_NODE && !w->assigned) {
+		ASTNode *c = s->ast->nodes + n->child;
+
+		if (c->type == NODE_ID && c->sym == w->xsym) {
+			w->assigned = 1;
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"a 'defer (%.*s)' body cannot assign to '%.*s'",
+					(int)xs->len, xs->name, (int)xs->len, xs->name);
+		}
+	}
+	for (uint32_t k = n->child; k != NO_NODE; k = s->ast->nodes[k].next_bro)
+		defer_walk_node(s, w, k);
+}
+
+static uint32_t defer_target_sym (Sema *s, uint32_t target)
+{
+	ASTNode *n = s->ast->nodes + target;
+	Symbol *sp;
+
+	finalize_type(s, target, check_expr(s, target));
+	n = s->ast->nodes + target;
+	if (n->type != NODE_ID || n->sym == NO_SYMBOL) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"the target of 'defer (x)' must be a local variable");
+		return NO_SYMBOL;
+	}
+	sp = s->table.symbols + n->sym;
+	if ((sp->kind != SYMBOL_VAR && sp->kind != SYMBOL_PARAM) || sp->depth == 0) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"the target '%.*s' of 'defer (x)' is not a local variable",
+				(int)n->len, n->str);
+		return NO_SYMBOL;
+	}
+	return n->sym;
+}
+
 void check_defer (Sema *s, uint32_t idx, int top)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t body = (uint32_t)n->u64;
+	uint32_t xsym = NO_SYMBOL;
 
 	n->data_type = TYPE_VOID;
 	if (body == NO_NODE) return;
-	if (n->child != NO_NODE)
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"'defer (x)' is not available until the lifetime analysis is implemented; use 'defer <statement>'");
+	if (n->child != NO_NODE) xsym = defer_target_sym(s, n->child);
 	if (top && (s->ast->nodes[body].type == NODE_VAR_DEC
 			|| s->ast->nodes[body].type == NODE_ARR_DEC))
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + body),
 				"a top-level 'defer' body cannot declare variables");
 	defer_forbidden(s, body);
 	check_statement(s, body);
+	if (xsym != NO_SYMBOL) {
+		DeferWalk w = { xsym, 0, 0 };
+
+		defer_walk_node(s, &w, body);
+	}
 }
 
 static void check_statement (Sema *s, uint32_t idx)

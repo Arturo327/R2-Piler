@@ -34,6 +34,7 @@ typedef struct Ident {
 	uint8_t stored;
 	uint8_t module_end;
 	uint8_t exit_scheduled;
+	uint8_t defer_only;
 
 	const char *by;
 	const char *release_sym;
@@ -55,7 +56,16 @@ typedef struct Insertion {
 	uint8_t global;
 	uint8_t space;
 	uint8_t edge;
+	uint32_t defer;
 } Insertion;
+
+#define NO_DEFER 0xFFFFFFFFu
+
+enum {
+	DESTROY_TRACKED = 0,
+	DESTROY_BLOCK = 1,
+	DESTROY_DEFER_ONLY = 2
+};
 
 typedef struct Destroyer {
 	IR *ir;
@@ -70,6 +80,8 @@ typedef struct Destroyer {
 	uint32_t global_count;
 	uint32_t ret_stride_max;
 	uint8_t *cap_warned;
+	uint32_t cap_warned_n;
+	uint8_t defer_mode;
 	int check_contracts;
 } Destroyer;
 
@@ -94,6 +106,8 @@ void clean_defer (Destroyer *d);
 void run_destroyer (Destroyer *d);
 void dump_destroy (Destroyer *d);
 
+const char *defer_release_name (Destroyer *d, uint32_t idx);
+char *defer_syn_name (Destroyer *d, uint32_t idx, IRDefer *df);
 void compute_effects (Destroyer *d);
 void summarize_effects (Destroyer *d);
 void alloc_ident_table (Destroyer *d);

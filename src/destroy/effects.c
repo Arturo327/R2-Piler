@@ -2,6 +2,7 @@
 #include "ir/internal.h"
 #include "sema/common.h"
 
+#include <stdio.h>
 #include <string.h>
 
 uint32_t class_destroy_sym (Destroyer *d, TypeId cls)
@@ -649,6 +650,168 @@ void compute_effects (Destroyer *d)
 	resolve_global_releases(d);
 }
 
+const char *defer_release_name (Destroyer *d, uint32_t idx)
+{
+	IRDefer *df = d->ir->defers + idx;
+
+	if (df->direct_release) return df->direct_release;
+	if (df->syn_fn != NO_REG) return d->ir->fns[df->syn_fn].sym;
+	return NULL;
+}
+
+char *defer_syn_name (Destroyer *d, uint32_t idx, IRDefer *df)
+{
+	IR *ir = d->ir;
+	IRFn *src = ir->fns + df->fn;
+	const char *mod = ir->mod ? ir->mod : "m";
+	const char *fmt = "_r2_d_%s_%u%.*s_%u%.*s_%u";
+	int n = snprintf(NULL, 0, fmt, mod, (unsigned)src->len,
+			(int)src->len, src->name, (unsigned)df->var_len,
+			(int)df->var_len, df->var_name, (unsigned)idx);
+	char *name = arena_alloc(ir->arena, (size_t)n + 1);
+
+	snprintf(name, (size_t)n + 1, fmt, mod, (unsigned)src->len,
+			(int)src->len, src->name, (unsigned)df->var_len,
+			(int)df->var_len, df->var_name, (unsigned)idx);
+	return name;
+}
+
+static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs,
+		TypeId *src_types, uint8_t *src_addr, int32_t *map, uint32_t param)
+{
+	IR *ir = d->ir;
+	uint32_t lcount0 = ir->label_count;
+	uint32_t *lmap = arena_alloc(ir->arena, sizeof(uint32_t) * (lcount0 ? lcount0 : 1));
+
+	memset(lmap, 0xFF, sizeof(uint32_t) * (lcount0 ? lcount0 : 1));
+	if (df->var_reg < src_regs) map[df->var_reg] = (int32_t)param;
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		IRInstr *in = ir->instrs + df->body_start + k;
+
+		if (in->op == IR_LABEL && in->target < lcount0 && lmap[in->target] == NO_LABEL)
+			lmap[in->target] = ir->label_count++;
+	}
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		uint32_t at = df->body_start + k;
+		IRInstr c = ir->instrs[at];
+		uint32_t *fp[3] = { &c.dst, &c.src1, &c.src2 };
+
+		if (c.op == IR_LABEL) c.target = lmap[c.target];
+		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
+				&& c.target < lcount0 && lmap[c.target] != NO_LABEL)
+			c.target = lmap[c.target];
+		for (uint32_t j = 0; j < 3; j++) {
+			uint32_t old = *fp[j];
+
+			if (old == NO_REG || old >= src_regs) continue;
+			if (map[old] < 0) map[old] = (int32_t)new_reg(ir, src_types[old]);
+			*fp[j] = (uint32_t)map[old];
+		}
+		if (c.op == IR_SELECT && c.cond != NO_REG && c.cond < src_regs) {
+			if (map[c.cond] < 0) map[c.cond] = (int32_t)new_reg(ir, src_types[c.cond]);
+			c.cond = (uint32_t)map[c.cond];
+		}
+		push_instr_origin(ir, &c, ir->origins[at], ir->origin_ids[at]);
+	}
+	if (!ir->addressed || !src_addr) return;
+	for (uint32_t r = 0; r < src_regs; r++)
+		if (map[r] >= 0 && src_addr[r]) ir->addressed[map[r]] = 1;
+}
+
+static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
+{
+	IR *ir = d->ir;
+	IRDefer *df = ir->defers + idx;
+	IRFn *src = ir->fns + df->fn;
+	uint32_t src_regs = src->reg_count;
+	TypeId *src_types = src->reg_types;
+	uint8_t *src_addr = src->addressed;
+	char *name = defer_syn_name(d, idx, df);
+	IRFn fn = {0};
+	IRInstr pi = {0};
+	int32_t *map = arena_alloc(ir->arena, sizeof(int32_t) * (src_regs ? src_regs : 1));
+	uint32_t param;
+
+	for (uint32_t i = 0; i < src_regs; i++) map[i] = -1;
+	fn.name = name;
+	fn.sym = name;
+	fn.len = (uint16_t)strlen(name);
+	fn.ret_type = TYPE_VOID;
+	fn.param_count = 1;
+	fn.is_pub = 1;
+	fn.no_tail = 1;
+	fn.decl = NO_NODE;
+	fn.destroy_sym = NO_SYMBOL;
+	fn.sret = NO_REG;
+	uint32_t fidx = push_fn(ir, &fn);
+
+	ir->reg_count = 0;
+	ir->reg_types = NULL;
+	ir->reg_type_cap = 0;
+	ir->addressed = NULL;
+	ir->addressed_cap = 0;
+	ir->no_tail = 0;
+	ir->temp_count = 0;
+	ir->loop_count = 0;
+	ir->defer_depth = 0;
+	ir->cur_fn = fidx;
+	ir->sret = NO_REG;
+	ir->desc_epoch++;
+	ir->cur_line = df->line;
+	ir->fns[fidx].start = ir->instr_count;
+	param = new_reg(ir, df->var_type);
+	pi.op = IR_PARAM;
+	pi.dst = param;
+	pi.src1 = NO_REG;
+	pi.src2 = NO_REG;
+	pi.target = 0;
+	pi.data_type = df->var_type;
+	push_instr_origin(ir, &pi, IR_ORIGIN_NONE, NO_REG);
+	syn_copy_body(d, df, src_regs, src_types, src_addr, map, param);
+	IRInstr ri = {0};
+	IRFn *nf = ir->fns + fidx;
+
+	ri.op = IR_RET;
+	ri.dst = NO_REG;
+	ri.src1 = NO_REG;
+	ri.src2 = NO_REG;
+	ri.data_type = TYPE_VOID;
+	push_instr_origin(ir, &ri, IR_ORIGIN_NONE, NO_REG);
+	nf->count = ir->instr_count - nf->start;
+	nf->reg_count = ir->reg_count;
+	nf->reg_cap = ir->reg_type_cap;
+	nf->addressed_cap = ir->addressed_cap;
+	nf->reg_types = ir->reg_types;
+	nf->addressed = ir->addressed;
+	ir->defers[idx].syn_fn = fidx;
+	return fidx;
+}
+
+static int create_syn_defers (Destroyer *d)
+{
+	IR *ir = d->ir;
+	int created = 0;
+
+	if (d->defer_mode == DESTROY_BLOCK) return 0;
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (!df->smart || !df->returns_value || df->direct_release) continue;
+		if (df->syn_fn != NO_REG || !ir->fns[df->fn].is_pub) continue;
+		IRFn *fn = ir->fns + df->fn;
+
+		if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
+				&& fn->ret_annot[df->ret_slot])
+			continue;
+		TypeKind k = type_kind(type_repr(df->var_type));
+		if (types[df->var_type].size > 8 || type_is_struct_like(df->var_type)) continue;
+		if (k == TK_SLICE || k == TK_ARRAY) continue;
+		create_syn_fn(d, i);
+		created = 1;
+	}
+	return created;
+}
+
 static int summarizable (Destroyer *d, uint32_t f)
 {
 	IR *ir = d->ir;
@@ -660,8 +823,9 @@ static int summarizable (Destroyer *d, uint32_t f)
 	n = ir->ast->nodes + fn->decl;
 	if (n->type != NODE_FN_DEC || (n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
 		return 0;
-	for (uint32_t i = 0; i < ir->defer_count; i++)
-		if (ir->defers[i].fn == f) return 0;
+	if (d->defer_mode == DESTROY_BLOCK)
+		for (uint32_t i = 0; i < ir->defer_count; i++)
+			if (ir->defers[i].fn == f) return 0;
 	return 1;
 }
 
@@ -678,6 +842,7 @@ void summarize_effects (Destroyer *d)
 		d->insert_count = 0;
 		for (uint32_t f = 0; f < d->ir->fn_count; f++)
 			if (summarizable(d, f)) changed |= analyze_summary(d, f);
+		changed |= create_syn_defers(d);
 		if (!changed) break;
 	}
 	d->check_contracts = 1;

@@ -1,0 +1,4 @@
+tests/destroy/013_defer_conflict_src.r2:8:2: WARNING: return of 'make' is declared 'own(free)' but a 'defer (p)' releases it with '_r2_d__4make_1p_0'
+      8 |         defer (p) {
+        |         ^
+0 errors, 1 warning

@@ -1,0 +1,4 @@
+app.r2:6:2: WARNING: 'defer (n)' degraded to a plain 'defer' by -X
+      6 |         defer (n) add(n);
+        |         ^
+0 errors, 1 warning

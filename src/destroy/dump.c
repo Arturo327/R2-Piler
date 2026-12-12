@@ -90,9 +90,12 @@ static void dump_inserts (Destroyer *d)
 		Ident *id = d->idents + in->ident;
 		char act[32];
 
-		if (!ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
+		if (in->defer == NO_DEFER && !ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
 		ident_action(id, act, sizeof(act));
-		printf("insert %u: fn %u, %s id %u %s+%u\n", n++, in->fn, act, in->ident, in->before ? "before " : "at ", in->point);
+		if (in->defer != NO_DEFER)
+			printf("insert %u: fn %u, %s id %u defer %u %s+%u\n", n++, in->fn, act, in->ident,
+					in->defer, in->before ? "before " : "at ", in->point);
+		else printf("insert %u: fn %u, %s id %u %s+%u\n", n++, in->fn, act, in->ident, in->before ? "before " : "at ", in->point);
 	}
 }
 
@@ -113,7 +116,13 @@ void dump_destroy (Destroyer *d)
 	for (uint32_t i = 0; i < ir->defer_count; i++) {
 		IRDefer *defer = ir->defers + i;
 
-		printf("defer %u: fn %u, node %u, %s\n", i, defer->fn, defer->node, defer->smart ? "tracked" : "block");
+		printf("defer %u: fn %u, node %u, %s", i, defer->fn, defer->node, defer->smart ? "tracked" : "block");
+		if (defer->smart) {
+			printf(" '%.*s'", (int)defer->var_len, defer->var_name);
+			if (defer->direct_release) printf(" release %s", defer->direct_release);
+			if (defer->syn_fn != NO_REG) printf(" syn %s", ir->fns[defer->syn_fn].sym);
+		}
+		printf("\n");
 	}
 	dump_effects(d);
 	dump_idents(d);

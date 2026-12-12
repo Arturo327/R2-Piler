@@ -31,6 +31,34 @@ static void defer_anchor (IR *ir, uint32_t id)
 	push_instr_origin(ir, &i, IR_ORIGIN_DEFER_ANCHOR, id);
 }
 
+static const char *defer_direct_release (IR *ir, ASTNode *n, uint32_t xsym)
+{
+	uint32_t body = (uint32_t)n->u64;
+	ASTNode *b;
+
+	if (body == NO_NODE) return NULL;
+	b = ir->ast->nodes + body;
+	if (b->type == NODE_BLOCK) {
+		uint32_t only = b->child;
+
+		if (only == NO_NODE || ir->ast->nodes[only].next_bro != NO_NODE) return NULL;
+		body = only;
+		b = ir->ast->nodes + body;
+	}
+	if (b->type != NODE_FN_CALL || (b->flags & NODE_FLAG_INDIRECT)) return NULL;
+	if (b->sym == NO_SYMBOL || b->child == NO_NODE) return NULL;
+	if (ir->ast->nodes[b->child].next_bro != NO_NODE) return NULL;
+	ASTNode *arg = ir->ast->nodes + b->child;
+
+	while (arg->type == NODE_CAST && arg->child != NO_NODE)
+		arg = ir->ast->nodes + arg->child;
+	if (arg->type != NODE_ID || arg->sym != xsym) return NULL;
+	Symbol *cs = ir->symtab->symbols + b->sym;
+
+	if (cs->kind != SYMBOL_FN || cs->ir_id >= ir->fn_count) return NULL;
+	return ir->fns[cs->ir_id].sym;
+}
+
 static void defer_register (IR *ir, ASTNode *n)
 {
 	if (ir->defer_count == ir->defer_cap) {
@@ -47,6 +75,30 @@ static void defer_register (IR *ir, ASTNode *n)
 	d->fn = ir->cur_fn;
 	d->node = (uint32_t)(n - ir->ast->nodes);
 	d->smart = n->child != NO_NODE;
+	d->var_reg = NO_REG;
+	d->syn_fn = NO_REG;
+	d->var_name = NULL;
+	d->direct_release = NULL;
+	d->var_type = TYPE_VOID;
+	d->var_len = 0;
+	d->line = n->line;
+	d->col = n->col;
+	d->ret_slot = 0;
+	d->returns_value = 0;
+	d->body_releases = 0;
+	d->body_drops = 0;
+	d->body_escapes = 0;
+	d->warned = 0;
+	if (d->smart) {
+		ASTNode *t = ir->ast->nodes + n->child;
+		Symbol *s = ir->symtab->symbols + t->sym;
+
+		d->var_reg = s->ir_id;
+		d->var_name = s->name;
+		d->var_len = s->len;
+		d->var_type = s->type;
+		d->direct_release = defer_direct_release(ir, n, t->sym);
+	}
 	make_jump(ir, IR_JMP, NO_REG, after);
 	d->body_start = ir->instr_count;
 	gen_stmt(ir, ir->ast->nodes + (uint32_t)n->u64);

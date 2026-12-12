@@ -1,0 +1,13 @@
+tests/sema/222_defer_x_errors_src.r2:10:16: ERROR: a 'defer (n)' body cannot use local 'm'
+     10 |         defer (n) log(m);
+        |                       ^
+tests/sema/222_defer_x_errors_src.r2:11:9: ERROR: the target 'g' of 'defer (x)' is not a local variable
+     11 |         defer (g) log(n);
+        |                ^
+tests/sema/222_defer_x_errors_src.r2:12:14: ERROR: a 'defer (n)' body cannot assign to 'n'
+     12 |         defer (n) n = 5;
+        |                     ^
+tests/sema/222_defer_x_errors_src.r2:12:14: WARNING: value assigned to 'n' is not used
+     12 |         defer (n) n = 5;
+        |                     ^
+3 errors, 1 warning

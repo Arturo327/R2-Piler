@@ -13,7 +13,8 @@
 
 enum {
 	IR_ORIGIN_NONE = 0,
-	IR_ORIGIN_DEFER_ANCHOR
+	IR_ORIGIN_DEFER_ANCHOR,
+	IR_ORIGIN_DEFER_CLONE
 };
 
 enum {
@@ -259,7 +260,21 @@ typedef struct IRDefer {
 	uint32_t body_start;
 	uint32_t body_count;
 	uint32_t node;
+	uint32_t var_reg;
+	uint32_t syn_fn;
+	const char *var_name;
+	const char *direct_release;
+	TypeId var_type;
+	uint16_t var_len;
+	uint16_t line;
+	uint16_t col;
+	uint32_t ret_slot;
 	uint8_t smart;
+	uint8_t returns_value;
+	uint8_t body_releases;
+	uint8_t body_drops;
+	uint8_t body_escapes;
+	uint8_t warned;
 } IRDefer;
 
 typedef struct IR {
