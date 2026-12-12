@@ -33,6 +33,11 @@ void clean_defer (Destroyer *d)
 	warn_degraded(d);
 	expand_defer_anchors(d->ir, 0);
 	summarize_effects(d);
+	d->defer_mode = DESTROY_DEFER_ONLY;
+	d->diag_globals = 1;
+	analyze_all(d);
+	d->diag_globals = 0;
+	d->defer_mode = DESTROY_BLOCK;
 	drop_empty_destroy(d);
 }
 

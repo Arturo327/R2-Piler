@@ -1,0 +1,12 @@
+// r2i v4
+// source: app.r2
+// target: x86-64-sysv
+// module: 3app
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// depends:
+// total_imports:
+
+pub fn _r2_pf_3app_4main_0 () : i64;
+

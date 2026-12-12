@@ -215,6 +215,7 @@ static int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 	Ident *p = d->idents + id;
 
 	memset(p, 0, sizeof(*p));
+	p->alias_of = -1;
 	p->fn = st->fidx;
 	p->kind = kind;
 	p->birth = k;
@@ -359,6 +360,7 @@ static int cell_space (FnState *st, uint32_t root, int local)
 
 	if (type_kind(t) == TK_PTR) return local;
 	if (type_kind(t) == TK_SLICE) return 1;
+	if (type_kind(t) == TK_STRUCT) return 1;
 	return type_kind(t) == TK_ARRAY && types[t].base == TYPE_u64;
 }
 
@@ -436,29 +438,51 @@ static int defer_row_exists (FnState *st, uint32_t idx, int32_t id, uint32_t poi
 	return 0;
 }
 
+static int has_live_alias (FnState *st, int32_t id)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t j = 0; j < d->ident_count; j++) {
+		Ident *c = d->idents + j;
+
+		if (c->fn == st->fidx && c->alias_of == id && !c->dropped && !c->exit_scheduled)
+			return 1;
+	}
+	return 0;
+}
+
 static int add_defer_rows (FnState *st, int32_t id, uint32_t reg, uint8_t cell, int64_t off,
 		uint32_t point, uint8_t before, uint8_t space, uint8_t edge)
 {
 	Destroyer *d = st->d;
 	Ident *p = d->idents + id;
 	uint32_t bc = d->insert_count;
+	int32_t aid = id;
 	int releases = 0;
 	int escapes = 0;
 	int added = 0;
 
 	if (p->escaped || p->released) return 0;
+	while (d->idents[aid].alias_of >= 0 && aid != d->idents[aid].alias_of)
+		aid = d->idents[aid].alias_of;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		uint32_t idx = st->defer_list[s];
 		IRDefer *df = st->ir->defers + idx;
 
-		if (!df->smart || st->snap_ident[s] != id) continue;
-		if (df->var_reg < st->nn && st->snap_gen[s] != st->root_gen[df->var_reg]) continue;
+		if (!df->smart) continue;
+		if (st->snap_ident[s] != id && st->snap_ident[s] != aid) continue;
+		if (aid == id && st->snap_ident[s] == id && has_live_alias(st, id)) continue;
+		if (aid != id) {
+			if (st->snap_gen[s] != p->alias_gen) continue;
+		} else if (df->var_reg < st->nn && st->snap_gen[s] != st->root_gen[df->var_reg])
+			continue;
 		if (cell && type_kind(type_repr(df->var_type)) == TK_CLASS) continue;
 		if (defer_row_exists(st, idx, id, point, before)) continue;
 		add_row(st, id, reg, cell, off, point, before, space);
 		if (d->insert_count == bc) continue;
 		d->inserts[d->insert_count - 1].defer = idx;
 		d->inserts[d->insert_count - 1].edge = edge;
+		df->fired = 1;
 		if (df->body_releases) releases = 1;
 		if (df->body_escapes) escapes = 1;
 		added++;
@@ -489,6 +513,7 @@ static void add_insert (FnState *st, Death *dth)
 
 
 	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	if (has_live_alias(st, dth->ident)) return;
 	add_row(st, dth->ident, dth->reg, dth->cell, dth->off, point, before, dth->space);
 	if (dth->force && st->d->insert_count > bc)
 		st->d->inserts[st->d->insert_count - 1].edge = 1;
@@ -517,6 +542,8 @@ static void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 	}
 }
 
+static void mark_dead (FnState *st, int32_t id);
+
 static void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t space)
 {
 	int32_t at = find_cell(st, root, off, space);
@@ -530,9 +557,10 @@ static void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint
 
 	st->ncell--;
 	st->cells[at] = st->cells[st->ncell];
-	if (!has_holder(st, dth.ident)) {
+	if (!has_holder(st, dth.ident) || types[st->fn->reg_types[root]].size > 8) {
 		st->d->idents[dth.ident].exit_scheduled = 1;
 		add_insert(st, &dth);
+		mark_dead(st, dth.ident);
 	}
 }
 
@@ -543,6 +571,7 @@ static void put_cell (FnState *st, uint32_t root, int64_t off, uint32_t ident, u
 	if (at < 0) {
 		if (st->ncell >= CELL_CAP) {
 			st->d->idents[ident].escaped = 1;
+			st->d->idents[ident].unproven = 1;
 			return;
 		}
 		at = (int32_t)st->ncell++;
@@ -640,7 +669,8 @@ static void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t
 	int32_t id = st->root_ids[root];
 	int32_t old = st->root_init[root];
 
-	if (old >= 0 && !st->d->idents[old].dropped && !st->d->idents[old].escaped) {
+	if (old >= 0 && !st->d->idents[old].dropped && !st->d->idents[old].escaped
+			&& !has_live_alias(st, old)) {
 		if (st->record) {
 			Death dth = {
 				.ident = old, .reg = root, .off = 0, .use_k = k, .at = k,
@@ -650,8 +680,8 @@ static void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t
 			st->d->idents[old].exit_scheduled = 1;
 			add_insert(st, &dth);
 		}
-		st->root_gen[root]++;
 	}
+	if (old >= 0) st->root_gen[root]++;
 	if (sym == 0) sym = NO_SYMBOL;
 
 	if (id < 0) {
@@ -663,6 +693,8 @@ static void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t
 
 	p->inited = 1;
 	p->dropped = 0;
+	p->exit_scheduled = 0;
+	p->alias_of = -1;
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
 	st->root_init[root] = id;
 	touch_ident(st, id, k);
@@ -692,6 +724,8 @@ static void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t s
 
 	p->inited = 1;
 	p->dropped = 0;
+	p->exit_scheduled = 0;
+	p->alias_of = -1;
 	p->destroy_sym = sym;
 	touch_ident(st, id, k);
 	int32_t at = find_cell(st, root, off, 0);
@@ -762,7 +796,8 @@ static void global_diag (FnState *st, int32_t id, uint32_t k)
 	Ident *p = st->d->idents + id;
 	IRInstr *in = st->ir->instrs + st->start + k;
 
-	if (!st->record || st->d->defer_mode == DESTROY_DEFER_ONLY || p->warned || !in->line) return;
+	if (!st->record || (st->d->defer_mode == DESTROY_DEFER_ONLY && !st->d->diag_globals)
+			|| p->warned || !in->line) return;
 	if (!((p->foreign && p->owned)
 			|| (p->pub && p->is_const && (p->owned || p->inited))))
 		return;
@@ -1173,8 +1208,14 @@ static void handle_load (FnState *st, IRInstr *in, uint32_t k)
 	int32_t at = find_cell(st, (uint32_t)root, off, space);
 
 	if (at >= 0 && in->dst < st->nn) {
+		TypeKind dk = type_kind(type_repr(st->fn->reg_types[in->dst]));
+
 		st->cells[at].use_k = k;
-		st->regs[in->dst].prov = (int32_t)st->cells[at].ident;
+		if (space != 0 || st->fn->reg_types[in->dst] == st->fn->reg_types[root]
+				|| dk == TK_PTR || dk == TK_CLASS)
+			st->regs[in->dst].prov = (int32_t)st->cells[at].ident;
+		st->regs[in->dst].load_root = root;
+		st->regs[in->dst].load_off = off;
 		touch_ident(st, (int32_t)st->cells[at].ident, k);
 	} else if (at < 0 && space == 1 && in->dst < st->nn
 			&& param_pointee_lazy(st, (uint32_t)root, off, in->dst, k)) {
@@ -1187,10 +1228,53 @@ static void handle_load (FnState *st, IRInstr *in, uint32_t k)
 		st->regs[in->dst].load_off = off;
 		if (type_kind(t) == TK_PTR || type_is_aggregate(t))
 			st->d->idents[st->root_init[root]].escaped = 1;
+	} else if (at < 0 && in->dst < st->nn && type_is_aggregate(st->fn->reg_types[root])) {
+		st->regs[in->dst].load_root = root;
+		st->regs[in->dst].load_off = off;
 	}
 }
 
-static void handle_store_ident (FnState *st, int32_t root, int64_t off, uint32_t k, int32_t id, int local, uint8_t space)
+static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k, int32_t id)
+{
+	int32_t srcroot;
+	int32_t cid;
+	Ident *cp;
+	Ident *sp;
+
+	if (root < 0 || !(src < st->nn)) return 0;
+	srcroot = st->regs[src].load_root;
+	if (srcroot < 0 || srcroot == root) return 0;
+	if (type_kind(st->fn->reg_types[root]) != TK_CLASS) return 0;
+	if (type_kind(st->fn->reg_types[srcroot]) != TK_CLASS) return 0;
+	if (st->fn->reg_types[root] != st->fn->reg_types[srcroot]) return 0;
+	if (st->root_init[srcroot] < 0) return 0;
+	if (id < 0) id = st->root_init[srcroot];
+	cid = st->root_ids[root];
+	if (cid >= 0 && st->d->idents[cid].alias_of < 0 && st->root_init[root] == cid)
+		return 0;
+	if (cid < 0) {
+		cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
+		if (cid < 0) return 0;
+		st->root_ids[root] = cid;
+	}
+	cp = st->d->idents + cid;
+	sp = st->d->idents + id;
+	cp->alias_of = id;
+	cp->alias_gen = st->root_gen[srcroot];
+	cp->destroy_sym = sp->destroy_sym;
+	cp->inited = 1;
+	cp->dropped = 0;
+	cp->escaped = 0;
+	cp->released = 0;
+	cp->exit_scheduled = 0;
+	st->root_init[root] = cid;
+	put_cell(st, (uint32_t)root, 0, (uint32_t)cid, k, 0);
+	st->regs[root].prov = cid;
+	touch_ident(st, cid, k);
+	return 1;
+}
+
+static void handle_store_ident (FnState *st, int32_t root, int64_t off, uint32_t k, int32_t id, int local, uint8_t space, uint32_t src)
 {
 	if (space == 1 && root >= 0) {
 		kill_cell(st, (uint32_t)root, off, k, 1);
@@ -1199,6 +1283,7 @@ static void handle_store_ident (FnState *st, int32_t root, int64_t off, uint32_t
 		touch_ident(st, id, k);
 		return;
 	}
+	if (off == 0 && class_copy_child(st, root, src, k, id)) return;
 	if (root >= 0 && off == 0 && cell_space(st, (uint32_t)root, local)) {
 		kill_cell(st, (uint32_t)root, off, k, 0);
 		put_cell(st, (uint32_t)root, off, (uint32_t)id, k, 0);
@@ -1210,14 +1295,24 @@ static void handle_store_ident (FnState *st, int32_t root, int64_t off, uint32_t
 		return;
 	}
 	if (st->summary && root == ALIAS_SRET) return;
+	if (root >= 0 && off > 0 && cell_space(st, (uint32_t)root, local)) {
+		int32_t at = find_cell(st, (uint32_t)root, 0, space);
+
+		if (at >= 0 && (int32_t)st->cells[at].ident == id) {
+			touch_ident(st, id, k);
+			return;
+		}
+	}
 	st->d->idents[id].escaped = 1;
 }
 
-static void handle_store_copy (FnState *st, IRInstr *in, int32_t root)
+static void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root)
 {
-	if (root < 0 || !(in->src2 < st->nn)) return;
-	int32_t srcroot = st->regs[in->src2].load_root;
+	int32_t srcroot;
 
+	if (root < 0 || !(in->src2 < st->nn)) return;
+	if (class_copy_child(st, root, in->src2, k, -1)) return;
+	srcroot = st->regs[in->src2].load_root;
 	if (srcroot < 0 || srcroot == root) return;
 	if (type_kind(st->fn->reg_types[root]) != TK_CLASS) return;
 	if (type_kind(st->fn->reg_types[srcroot]) != TK_CLASS) return;
@@ -1250,6 +1345,37 @@ static void ret_track_pointee (FnState *st, uint32_t i, int32_t id)
 	else if (st->ret_pointee_ids[i] != id) st->ret_pointee_ids[i] = -2;
 }
 
+static int32_t defer_snap_by_root (FnState *st, int32_t root);
+static int32_t defer_snap_by_reg (FnState *st, uint32_t reg);
+
+static void defer_slot_store (FnState *st, IRInstr *in, int32_t root, int64_t off, uint8_t space, uint32_t k)
+{
+	if (!st->record || root < 0 || space != 0 || off != 0) return;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+		TypeKind tk;
+		int whole;
+
+		if (!df->smart || (int32_t)df->var_reg != root) continue;
+		if (st->snap_ident[s] < 0) continue;
+		if (df->var_reg >= st->nn || st->regs[df->var_reg].prov != st->snap_ident[s])
+			continue;
+		if (st->snap_gen[s] != st->root_gen[df->var_reg]) continue;
+		tk = type_kind(type_repr(df->var_type));
+		if (tk == TK_CLASS) continue;
+		if (!(types[df->var_type].size > 8 || type_is_struct_like(df->var_type)
+				|| tk == TK_ARRAY))
+			continue;
+		if (type_dyn_rank(df->var_type) > 0 || tk == TK_SLICE) whole = 1;
+		else
+			whole = in->src2 < st->nn && (st->regs[in->src2].load_root >= 0
+					|| st->regs[in->src2].alias >= 0);
+		if (!whole) continue;
+		add_defer_rows(st, st->snap_ident[s], (uint32_t)root, 1, 0, k, 1, 0, 0);
+		st->root_gen[df->var_reg]++;
+	}
+}
+
 static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 {
 	int64_t off = in->imm64;
@@ -1279,6 +1405,7 @@ static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 		}
 	}
 	if (root >= 0) touch_root(st, (uint32_t)root, k);
+	defer_slot_store(st, in, root, off, space, k);
 	if (in->src2 < st->nn && st->regs[in->src2].class_ret >= 0 && root >= 0
 			&& type_kind(st->fn->reg_types[root]) == TK_CLASS && off == 0) {
 		root_stack_ident(st, (uint32_t)root,
@@ -1291,11 +1418,12 @@ static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 				(uint32_t)st->regs[in->src2].class_ret, k);
 		return;
 	}
-	if (st->record && root >= 0 && space == 0 && off == 0 && st->root_init[root] >= 0) {
+	if (root >= 0 && space == 0 && off == 0 && st->root_init[root] >= 0) {
 		int32_t old = st->root_init[root];
 		Ident *op = st->d->idents + old;
 
-		if (!op->dropped && !op->escaped && !op->exit_scheduled) {
+		if (st->record && !op->dropped && !op->escaped && !op->exit_scheduled
+				&& !has_live_alias(st, old)) {
 			Death dth = {
 				.ident = old, .reg = (uint32_t)root, .off = 0, .use_k = k, .at = k,
 				.cell = 0, .before = 1, .owns = 1, .space = 0, .force = 0
@@ -1303,13 +1431,19 @@ static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 
 			op->exit_scheduled = 1;
 			add_insert(st, &dth);
-			st->root_gen[root]++;
 		}
+		st->root_gen[root]++;
 	}
 	if (in->src2 < st->nn && st->regs[in->src2].alias >= 0)
 		escape_root(st, (uint32_t)st->regs[in->src2].alias);
 	if (root == ALIAS_SRET && in->src2 < st->nn && st->summary) {
 		int32_t rid = value_ident(st, in->src2);
+
+		{
+			int32_t did = defer_snap_by_reg(st, in->src2);
+
+			if (did >= 0) rid = did;
+		}
 
 		for (uint32_t i = 0; i < st->ret_n; i++) {
 			if ((int64_t)st->ret_offs[i] != off) continue;
@@ -1321,12 +1455,26 @@ static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 	} else if (root == ALIAS_SRET && in->src2 < st->nn
 			&& st->regs[in->src2].load_root >= 0
 			&& st->root_init[st->regs[in->src2].load_root] >= 0) {
+		int32_t did = defer_snap_by_root(st, st->regs[in->src2].load_root);
+
 		st->d->idents[st->root_init[st->regs[in->src2].load_root]].escaped = 1;
+		if (did >= 0) st->d->idents[did].escaped = 1;
+	}
+	if (root == ALIAS_SRET && in->src2 < st->nn) {
+		int32_t did = defer_snap_by_reg(st, in->src2);
+
+		if (did >= 0) st->d->idents[did].escaped = 1;
 	}
 	int32_t id = value_ident(st, in->src2);
 
+	if (id < 0 && in->src2 < st->nn && st->regs[in->src2].load_root >= 0) {
+		int32_t at = find_cell(st, (uint32_t)st->regs[in->src2].load_root,
+				st->regs[in->src2].load_off, 0);
+
+		if (at >= 0) id = (int32_t)st->cells[at].ident;
+	}
 	if (id >= 0) {
-		handle_store_ident(st, root, off, k, id, local, space);
+		handle_store_ident(st, root, off, k, id, local, space, in->src2);
 		return;
 	}
 	if (space == 1 && root >= 0) {
@@ -1339,7 +1487,7 @@ static void handle_store (FnState *st, IRInstr *in, uint32_t k)
 		}
 	} else if (root >= 0 && cell_space(st, (uint32_t)root, local))
 		kill_cell(st, (uint32_t)root, off, k, 0);
-	handle_store_copy(st, in, root);
+	handle_store_copy(st, in, k, root);
 }
 
 static void handle_misc (FnState *st, IRInstr *in, uint32_t k)
@@ -1389,12 +1537,17 @@ static void escape_value_cells (FnState *st, uint32_t reg)
 
 static void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
+	int32_t did = -1;
+
 	touch_reg(st, in->src1, k);
 	touch_reg(st, in->src2, k);
+	if (in->src1 < st->nn) did = defer_snap_by_reg(st, in->src1);
+	if (did < 0 && in->src2 < st->nn) did = defer_snap_by_reg(st, in->src2);
 	if (st->summary) {
 		int32_t id = in->src1 < st->nn && st->regs[in->src1].prov >= 0
 				? st->regs[in->src1].prov : RET_NONE;
 
+		if (did >= 0 && id == RET_NONE) id = did;
 		if (in->src1 != NO_REG) {
 			int32_t pid = cell_at_value(st, in->src1);
 
@@ -1403,6 +1556,7 @@ static void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 		}
 		return;
 	}
+	if (did >= 0) st->d->idents[did].escaped = 1;
 	if (in->src1 < st->nn) escape_repr(st, st->regs + in->src1, st->root_init);
 	if (in->src2 < st->nn) escape_repr(st, st->regs + in->src2, st->root_init);
 	escape_return_load(st, in->src1);
@@ -1682,6 +1836,10 @@ static void defer_register_point (FnState *st, uint32_t slot, uint32_t k)
 	IRDefer *df = st->ir->defers + st->defer_list[slot];
 
 	st->snap_ident[slot] = df->smart ? defer_snapshot_ident(st, df, k) : -1;
+	if (!st->summary) {
+		df->snap_seen = 1;
+		df->snap_id = (uint32_t)st->snap_ident[slot];
+	}
 	st->snap_gen[slot] = df->var_reg < st->nn ? st->root_gen[df->var_reg] : 0;
 	memcpy(st->snap_regs[slot], st->regs, sizeof(Repr) * st->nn);
 	memcpy(st->snap_use[slot], st->use_k, sizeof(uint32_t) * st->nn);
@@ -1689,6 +1847,75 @@ static void defer_register_point (FnState *st, uint32_t slot, uint32_t k)
 	memcpy(st->snap_cells[slot], st->cells, sizeof(Cell) * st->ncell);
 	st->snap_ncell[slot] = st->ncell;
 	st->snap_done[slot] = 1;
+}
+
+static int32_t defer_snap_by_root (FnState *st, int32_t root)
+{
+	if (root < 0) return -1;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (df->smart && (int32_t)df->var_reg == root && st->snap_ident[s] >= 0)
+			return st->snap_ident[s];
+	}
+	return -1;
+}
+
+static int32_t defer_snap_by_reg (FnState *st, uint32_t reg)
+{
+	int32_t id;
+	int32_t o;
+	uint32_t hops = 0;
+
+	if (reg >= st->nn || st->regs[reg].dead) return -1;
+	id = defer_snap_by_root(st, st->regs[reg].load_root);
+	if (id >= 0) return id;
+	o = st->regs[reg].origin;
+	while (o >= 0 && (uint32_t)o < st->nn && hops++ < 16) {
+		if (st->regs[o].dead) break;
+		id = defer_snap_by_root(st, st->regs[o].load_root);
+		if (id >= 0) return id;
+		id = defer_snap_by_root(st, o);
+		if (id >= 0) return id;
+		o = st->regs[o].origin;
+	}
+	return -1;
+}
+
+static uint32_t agg_root_reg (FnState *st, int32_t id, uint32_t reg)
+{
+	Ident *p = st->d->idents + id;
+
+	if (p->root < st->nn && types[st->fn->reg_types[p->root]].size > 8) return p->root;
+	return reg;
+}
+
+static void agg_prefer_cell (FnState *st, int32_t id, uint32_t *reg, uint8_t *cell,
+		int64_t *off, uint8_t *cspace)
+{
+	if (*cell) return;
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+
+		if (c->dead || (int32_t)c->ident != id) continue;
+		if (types[st->fn->reg_types[c->root]].size > 8) {
+			*reg = c->root;
+			*cell = 1;
+			*off = c->off;
+			*cspace = c->space;
+			return;
+		}
+	}
+}
+
+static int defer_snap_id (FnState *st, int32_t id)
+{
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (df->smart && st->snap_ident[s] == id) return 1;
+	}
+	return 0;
 }
 
 static int defer_home_reg (FnState *st, uint32_t reg)
@@ -1816,6 +2043,7 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 		if (!st->summary) st->d->idents[id].escaped = 1;
 		return;
 	}
+	if (has_live_alias(st, id)) return;
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *rp = st->regs + r;
 
@@ -1857,6 +2085,8 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 			cspace = c->space;
 		}
 	}
+	agg_prefer_cell(st, id, &reg, &cell, &off, &cspace);
+	if (!cell && reg != NO_REG) reg = agg_root_reg(st, id, reg);
 	if (!cell && reg != NO_REG && defer_ident_redefined(st, id, st->bend, reg))
 		return;
 	mark_dead(st, id);
@@ -1865,7 +2095,10 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 		exit_death(st, id, reg, cell, off, use, 1, cspace,
 				st->d->idents[id].released
 						&& st->pred_start[b + 1] - st->pred_start[b] <= 1);
-	} else st->d->idents[id].escaped = 1;
+	} else {
+		st->d->idents[id].escaped = 1;
+		st->d->idents[id].unproven = 1;
+	}
 }
 
 static int ident_cell_alive (FnState *st, uint32_t b, int32_t id)
@@ -1906,6 +2139,14 @@ static int root_alias_live (FnState *st, uint32_t root)
 	return 0;
 }
 
+static int ident_row_exists (FnState *st, int32_t id)
+{
+	for (uint32_t i = 0; i < st->d->insert_count; i++)
+		if (st->d->inserts[i].fn == st->fidx && (int32_t)st->d->inserts[i].ident == id)
+			return 1;
+	return 0;
+}
+
 static void clear_dead_roots (FnState *st, uint32_t b)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
@@ -1915,7 +2156,8 @@ static void clear_dead_roots (FnState *st, uint32_t b)
 		if (reg_live_out(st, b, r) && reach_use(st, b, init, r)) continue;
 		if (defer_ident_redefined(st, st->root_init[r], st->bend, r))
 			continue;
-		exit_death(st, st->root_init[r], r, 0, 0, st->use_k[r], 1, 0, 0);
+		if (!ident_row_exists(st, st->root_init[r]))
+			exit_death(st, st->root_init[r], r, 0, 0, st->use_k[r], 1, 0, 0);
 		st->root_init[r] = -1;
 	}
 }
@@ -1988,15 +2230,16 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 			if (er->prov == id && !er->dead
 					&& !(li[r >> 6] & (1ull << (r & 63)))) {
 				uint32_t bc = st->d->insert_count;
+				uint32_t areg = agg_root_reg(st, id, r);
 
 				if (!defer_ident_redefined(st, id, hi, r)) {
 					if (st->d->defer_mode != DESTROY_DEFER_ONLY)
-						add_row(st, id, r, 0, 0, hi - 1, 1, 0);
+						add_row(st, id, areg, 0, 0, hi - 1, 1, 0);
 					if (st->d->insert_count > bc) {
 						st->d->inserts[st->d->insert_count - 1].edge = 1;
 						added++;
 					}
-					if (add_defer_rows(st, id, r, 0, 0, hi - 1, 1, 0, 1)) added++;
+					if (add_defer_rows(st, id, areg, 0, 0, hi - 1, 1, 0, 1)) added++;
 				}
 				done = 1;
 			}
@@ -2027,9 +2270,59 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 
 /* The value is live out of some predecessor but not live in here: it dies on
  * entry to this block, so the call goes right after the block's label. */
+static int pred_block (FnState *st, uint32_t b, uint32_t p)
+{
+	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++)
+		if (st->preds[pi] == p) return 1;
+	return 0;
+}
+
+static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
+{
+	uint32_t j = 0;
+	int added = edge_inserts(st, b, id);
+	int multi = 0;
+
+	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
+		CfgBlock *blk = st->cfg.blocks + st->preds[pi];
+
+		if (blk->succ_count != 1 || blk->succ[0] != b) multi = 1;
+	}
+	if (!defer_snap_id(st, id)) {
+		if (multi && !added) st->d->idents[id].unproven = 1;
+		return 1;
+	}
+	if (!multi && added) return 1;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (!df->smart || st->snap_ident[s] != id) continue;
+		for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
+			CfgBlock *blk = st->cfg.blocks + st->preds[pi];
+
+			for (uint32_t at = blk->start; at < blk->start + blk->count; at++)
+				if (at > df->body_start - 1 && st->ir->instrs[at].dst == df->var_reg) {
+					st->d->idents[id].unproven = 1;
+					return 1;
+				}
+		}
+	}
+	for (uint32_t i = 0; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn == st->fidx && (int32_t)in->ident == id && in->point < st->count
+				&& pred_block(st, b, st->block_of[in->point]))
+			continue;
+		st->d->inserts[j++] = *in;
+	}
+	st->d->insert_count = j;
+	return 0;
+}
+
 static void entry_ident (FnState *st, uint32_t b, int32_t id)
 {
 	if (holder_live_in(st, b, id)) return;
+	if (has_live_alias(st, id)) return;
 	uint32_t reg = NO_REG;
 	uint32_t best = 0;
 
@@ -2058,19 +2351,22 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 			cspace = c->space;
 		}
 	}
+	agg_prefer_cell(st, id, &reg, &cell, &off, &cspace);
+	if (!cell && reg != NO_REG) reg = agg_root_reg(st, id, reg);
 	mark_dead(st, id);
 	if (!st->record) return;
 	if (reg == NO_REG) {
-		if (!edge_inserts(st, b, id)) st->d->idents[id].escaped = 1;
+		if (!edge_inserts(st, b, id)) {
+			st->d->idents[id].escaped = 1;
+			st->d->idents[id].unproven = 1;
+		}
 		return;
 	}
 	if (!cell && st->regs[reg].may_dead) {
-		edge_inserts(st, b, id);
-		return;
+		if (entry_edge_fallback(st, b, id)) return;
 	}
 	if (st->d->idents[id].exit_scheduled) {
-		edge_inserts(st, b, id);
-		return;
+		if (entry_edge_fallback(st, b, id)) return;
 	}
 	uint32_t bstart = st->cfg.blocks[b].start - st->start;
 	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
@@ -2112,8 +2408,14 @@ static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 			st->root_init[r] = -1;
 			continue;
 		}
-		if (st->root_init[r] >= 0) st->d->idents[st->root_init[r]].escaped = 1;
-		if (other[r] >= 0) st->d->idents[other[r]].escaped = 1;
+		if (st->root_init[r] >= 0) {
+			st->d->idents[st->root_init[r]].escaped = 1;
+			st->d->idents[st->root_init[r]].unproven = 1;
+		}
+		if (other[r] >= 0) {
+			st->d->idents[other[r]].escaped = 1;
+			st->d->idents[other[r]].unproven = 1;
+		}
 		st->root_init[r] = -1;
 	}
 }
@@ -2130,8 +2432,10 @@ static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 				|| other[j].ident != c->ident || other[j].birth != c->birth
 				|| other[j].dead != c->dead || other[j].space != c->space)) j++;
 		if (!c->dead && (li[c->root >> 6] & (1ull << (c->root & 63)))
-				&& j == other_n)
+				&& j == other_n) {
 			st->d->idents[c->ident].escaped = 1;
+			st->d->idents[c->ident].unproven = 1;
+		}
 		if (c->dead || !(li[c->root >> 6] & (1ull << (c->root & 63)))
 				|| j == other_n) {
 			st->ncell--;
@@ -2147,8 +2451,10 @@ static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 				|| st->cells[j].birth != c->birth || st->cells[j].dead != c->dead
 					|| st->cells[j].space != c->space)) j++;
 		if (!c->dead && (li[c->root >> 6] & (1ull << (c->root & 63)))
-				&& j == st->ncell)
+				&& j == st->ncell) {
 			st->d->idents[c->ident].escaped = 1;
+			st->d->idents[c->ident].unproven = 1;
+		}
 	}
 }
 
@@ -2169,10 +2475,26 @@ static void merge_pred (FnState *st, uint32_t b, uint32_t p)
 			if (pid >= 0 && pid == xid && a->dead != x->dead) a->may_dead = 1;
 			continue;
 		}
-		escape_repr(st, a, st->root_init);
-		escape_repr(st, x, ps->out_root);
-		repr_clear(a);
-		st->use_k[r] = 0;
+		{
+			int32_t pid = a->prov >= 0 ? a->prov : a->derived;
+			int32_t xid = x->prov >= 0 ? x->prov : x->derived;
+			int32_t keep = -1;
+
+			if (pid >= 0 && defer_snap_id(st, pid) && !st->d->idents[pid].escaped)
+				keep = pid;
+			else if (xid >= 0 && defer_snap_id(st, xid) && !st->d->idents[xid].escaped)
+				keep = xid;
+			escape_repr(st, a, st->root_init);
+			escape_repr(st, x, ps->out_root);
+			repr_clear(a);
+			st->use_k[r] = 0;
+			if (pid >= 0 && pid != keep) st->d->idents[pid].unproven = 1;
+			if (xid >= 0 && xid != keep) st->d->idents[xid].unproven = 1;
+			if (keep >= 0) {
+				st->d->idents[keep].escaped = 0;
+				a->prov = keep;
+			}
+		}
 	}
 	merge_roots(st, b, ps->out_root);
 	merge_cells(st, b, ps->out_cells, ps->out_ncell);
@@ -3071,6 +3393,13 @@ static int analyze_body (Destroyer *d, uint32_t f, int summary)
 	set_ret_class(&st);
 	setup_params(&st, summary);
 	if (summary) setup_ret(&st);
+	if (!summary)
+		for (uint32_t i = 0; i < d->ir->defer_count; i++)
+			if (d->ir->defers[i].fn == f) {
+				d->ir->defers[i].fired = 0;
+				d->ir->defers[i].snap_seen = 0;
+				d->ir->defers[i].snap_id = NO_REG;
+			}
 	solve_fn(&st);
 	analyze_defer_bodies(&st);
 	if (!summary) {
@@ -3228,6 +3557,94 @@ void drop_empty_destroy (Destroyer *d)
 	ir->destroy_globs_point = 0;
 }
 
+static int leak_defer_row (Destroyer *d, uint32_t idx)
+{
+	for (uint32_t i = 0; i < d->insert_count; i++)
+		if (d->inserts[i].defer == idx) return 1;
+	return 0;
+}
+
+static int leak_ident_row (Destroyer *d, int32_t id)
+{
+	for (uint32_t i = 0; i < d->insert_count; i++)
+		if ((int32_t)d->inserts[i].ident == id) return 1;
+	return 0;
+}
+
+static uint16_t leak_ident_line (Destroyer *d, Ident *p)
+{
+	IRFn *fn = d->ir->fns + p->fn;
+
+	if (p->birth < fn->count) {
+		uint16_t line = d->ir->instrs[fn->start + p->birth].line;
+
+		if (line) return line;
+	}
+	if (fn->decl != NO_NODE && fn->decl < d->ir->ast->count)
+		return d->ir->ast->nodes[fn->decl].line;
+	return 1;
+}
+
+static int leak_defer_missed (Destroyer *d, IRDefer *df)
+{
+	return df->smart && df->snap_seen && !df->returns_value
+		&& !leak_defer_row(d, (uint32_t)(df - d->ir->defers));
+}
+
+static int leak_snap_any (Destroyer *d, int32_t id)
+{
+	for (uint32_t i = 0; i < d->ir->defer_count; i++)
+		if (d->ir->defers[i].snap_id == (uint32_t)id) return 1;
+	return 0;
+}
+
+static int leak_snap_missed (Destroyer *d, int32_t id)
+{
+	for (uint32_t i = 0; i < d->ir->defer_count; i++)
+		if (d->ir->defers[i].snap_id == (uint32_t)id && leak_defer_missed(d, d->ir->defers + i))
+			return 1;
+	return 0;
+}
+
+static void leak_report_pass (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	if (!d->leak_report || d->defer_mode != DESTROY_TRACKED) return;
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+		IRFn *fn;
+
+		if (!leak_defer_missed(d, df)) continue;
+		fn = ir->fns + df->fn;
+		error_report(d->sema->err, ERR_WARNING,
+				(ErrorLoc){ df->line, df->col, df->var_len },
+				"leak-report: 'defer (%.*s)' in '%.*s' never releases its value",
+				(int)df->var_len, df->var_name, (int)fn->len, fn->name);
+	}
+	for (uint32_t id = 0; id < d->ident_count; id++) {
+		Ident *p = d->idents + id;
+		IRFn *fn;
+		uint16_t line;
+
+		if (p->global || p->released || p->dropped) continue;
+		fn = ir->fns + p->fn;
+		line = leak_ident_line(d, p);
+		if (p->unproven && (p->escaped || !ident_owned(p)
+				|| !leak_ident_row(d, (int32_t)id) || leak_snap_any(d, (int32_t)id))) {
+			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+					"leak-report: value in '%.*s' could not be proven released"
+					" (analysis gave up); it may leak",
+					(int)fn->len, fn->name);
+		} else if (ident_owned(p) && !leak_ident_row(d, (int32_t)id)
+				&& !leak_snap_missed(d, (int32_t)id)) {
+			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+					"leak-report: owned value in '%.*s' is never released",
+					(int)fn->len, fn->name);
+		}
+	}
+}
+
 void analyze_all (Destroyer *d)
 {
 	alloc_ident_table(d);
@@ -3241,6 +3658,7 @@ void analyze_all (Destroyer *d)
 		finalize_globals(d);
 		warn_public_globals(d);
 	}
+	leak_report_pass(d);
 	if (d->insert_count)
 		qsort(d->inserts, d->insert_count, sizeof(Insertion), insert_cmp);
 	drop_empty_destroy(d);

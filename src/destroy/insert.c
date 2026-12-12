@@ -90,29 +90,111 @@ static uint32_t find_release (IR *ir, const char *sym)
 	return NO_REG;
 }
 
+static uint32_t rel_guard (Destroyer *d, IRBuf *b, uint32_t val, const char *sym)
+{
+	IR *ir = d->ir;
+	uint32_t skip;
+	IRInstr j;
+
+	if (!sym || strcmp(sym, "free") == 0) return NO_LABEL;
+	skip = ir->label_count++;
+	j = blank(IR_JZ);
+	j.src1 = val;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	return skip;
+}
+
+static void rel_label (Destroyer *d, IRBuf *b, uint32_t skip)
+{
+	IRInstr l;
+
+	if (skip == NO_LABEL) return;
+	l = blank(IR_LABEL);
+	l.target = skip;
+	buf_push(d->ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+}
+
+static uint32_t rel_word_load (Destroyer *d, IRBuf *b, uint32_t addr, TypeId wt, uint64_t off)
+{
+	IR *ir = d->ir;
+	uint32_t w = new_reg(ir, wt);
+	IRInstr li = blank(IR_LD_PTR);
+
+	li.dst = w;
+	li.src1 = addr;
+	li.imm64 = (int64_t)off;
+	li.data_type = wt;
+	buf_push(ir, b, &li, IR_ORIGIN_NONE, NO_REG);
+	return w;
+}
+
+static uint32_t rel_addr_value (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId ht)
+{
+	IR *ir = d->ir;
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, addr, ptr, ht);
+	return addr;
+}
+
+static void make_release_wide (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, uint32_t fn)
+{
+	IR *ir = d->ir;
+	IRFn *rf = ir->fns + fn;
+	TypeId ht = ir->reg_types[ptr];
+	uint32_t words = rf->param_count ? rf->param_count : 1;
+	uint32_t *vals = arena_alloc(ir->arena, sizeof(uint32_t) * words);
+	uint32_t addr = rel_addr_value(d, b, ptr, ht);
+	uint32_t skip = NO_LABEL;
+	uint64_t off = 0;
+
+	for (uint32_t i = 0; i < words; i++) {
+		TypeId wt = rf->reg_types ? rf->reg_types[i] : TYPE_i64;
+
+		vals[i] = rel_word_load(d, b, addr, wt, off);
+		off += 8;
+	}
+	if (rf->reg_types && type_kind(type_repr(rf->reg_types[0])) == TK_PTR)
+		skip = rel_guard(d, b, vals[0], sym);
+	for (uint32_t i = 0; i < words; i++) make_arg_ins(ir, b, vals[i], i);
+	make_call_ins(ir, b, fn, words);
+	rel_label(d, b, skip);
+}
+
 static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
 {
 	IR *ir = d->ir;
 	uint32_t fn = find_release(ir, sym);
+	IRFn *rf;
+	TypeId ht;
+	TypeId p0;
+	uint32_t val;
+	uint32_t skip;
 
 	if (fn == NO_REG) return;
-	if (sym && strcmp(sym, "free") != 0) {
-		uint32_t skip = ir->label_count++;
-		IRInstr j = blank(IR_JZ);
-
-		j.src1 = ptr;
-		j.target = skip;
-		buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
-		make_arg_ins(ir, b, ptr, 0);
-		make_call_ins(ir, b, fn, 1);
-		IRInstr l = blank(IR_LABEL);
-
-		l.target = skip;
-		buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+	rf = ir->fns + fn;
+	if (rf->param_count > 1) {
+		make_release_wide(d, b, ptr, sym, fn);
 		return;
 	}
-	make_arg_ins(ir, b, ptr, 0);
+	ht = ir->reg_types[ptr];
+	p0 = rf->reg_types ? rf->reg_types[0] : ht;
+	val = ptr;
+	if (types[ht].size > 8 && type_is_aggregate(ht)
+			&& type_kind(type_repr(ht)) != TK_STRUCT
+			&& (type_kind(type_repr(p0)) == TK_PTR || !rf->reg_types)) {
+		uint32_t addr = rel_addr_value(d, b, ptr, ht);
+
+		val = rel_word_load(d, b, addr, type_ptr_to(type_flat_element(ht)), 0);
+	} else if (type_kind(type_repr(p0)) == TK_PTR && type_is_aggregate(ht)
+			&& type_kind(type_repr(ht)) != TK_SLICE) {
+		val = rel_addr_value(d, b, ptr, ht);
+	}
+	skip = rel_guard(d, b, val, sym);
+	make_arg_ins(ir, b, val, 0);
 	make_call_ins(ir, b, fn, 1);
+	rel_label(d, b, skip);
 }
 
 static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
@@ -173,7 +255,15 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 		make_destroy(d, b, id->destroy_sym, addr);
 		return;
 	}
-	uint32_t ptr = ins->cell ? make_cell_load(d, b, ins) : ins->reg;
+	uint32_t ptr = ins->reg;
+
+	if (ins->cell) {
+		Ident *cid = d->idents + ins->ident;
+		TypeId rt = ir->reg_types[ins->reg];
+
+		if (!(types[rt].size > 8 && ins->off == 0 && !ident_pointee(cid)))
+			ptr = make_cell_load(d, b, ins);
+	}
 
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym);
@@ -246,7 +336,10 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
 	IRDefer *df = ir->defers + ins->defer;
-	uint32_t holder = ins->cell ? make_defer_value(d, b, ins, df) : ins->reg;
+	uint32_t holder = ins->reg;
+
+	if (ins->cell && !(ins->space == 0 && types[df->var_type].size > 8))
+		holder = make_defer_value(d, b, ins, df);
 	uint32_t map_count = ir->label_count;
 	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
 

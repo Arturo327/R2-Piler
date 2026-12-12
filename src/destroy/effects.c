@@ -63,6 +63,13 @@ static int type_ptr_like (TypeId t)
 	}
 }
 
+static uint32_t type_param_slots (TypeId t)
+{
+	uint32_t e = struct_eightbytes(t);
+
+	return e ? e : 1u + (uint32_t)type_dyn_rank(t);
+}
+
 static TypeId fn_first_param (Destroyer *d, IRFn *fn, int *known)
 {
 	IR *ir = d->ir;
@@ -81,7 +88,7 @@ static int fn_param_ptr_like (Destroyer *d, IRFn *fn)
 	int known;
 	TypeId t = fn_first_param(d, fn, &known);
 
-	return !known || type_ptr_like(t);
+	return !known || type_ptr_like(t) || type_is_struct_like(t);
 }
 
 static int fn_param_int_like (Destroyer *d, IRFn *fn)
@@ -116,7 +123,10 @@ static const char *resolve_iface_sym (Destroyer *d, const char *s, uint16_t len,
 		IRFn *fn = ir->fns + i;
 
 		if (strlen(fn->sym) == len && memcmp(fn->sym, s, len) == 0) {
-			if (fn->param_count != 1) {
+			int known;
+			TypeId t = fn_first_param(d, fn, &known);
+
+			if (known && fn->param_count != type_param_slots(t)) {
 				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
 						"release function '%.*s' in interface must take exactly one argument",
 						(int)len, s);
@@ -165,7 +175,10 @@ static void try_cand (Destroyer *d, uint32_t node, uint32_t *found, uint32_t *co
 			&& n->type != NODE_EXTERN_FN_DEC) return;
 	Symbol *s = d->ir->symtab->symbols + n->sym;
 	if (s->ir_id == NO_REG || s->ir_id >= d->ir->fn_count) return;
-	if (d->ir->fns[s->ir_id].param_count != 1) return;
+	int known;
+	TypeId t = fn_first_param(d, d->ir->fns + s->ir_id, &known);
+
+	if (known && d->ir->fns[s->ir_id].param_count != type_param_slots(t)) return;
 	if (!fn_param_ptr_like(d, d->ir->fns + s->ir_id)) return;
 	*found = node;
 	(*count)++;
@@ -396,7 +409,7 @@ static void apply_one_param (Destroyer *d, IRFn *fn, ASTNode *pn, uint32_t slot)
 			fn->param_releases[slot] = marker_release(d, fn, fx, pn->line, pn->col);
 		}
 	}
-	if (fx && !type_ptr_like(pn->data_type))
+	if (fx && !type_ptr_like(pn->data_type) && !type_is_struct_like(type_repr(pn->data_type)))
 		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
 				"ownership marker on non-pointer parameter '%.*s'",
 				(int)pn->len, pn->str);
@@ -440,9 +453,12 @@ static void ret_marker (Destroyer *d, IRFn *fn, ASTNode *rn, TypeFx *fx, uint8_t
 		else *eff = IR_RET_DROP;
 	} else if (cls) {
 		*eff = IR_RET_DROP;
-	} else if (!ptr) {
+	} else if (!ptr && !type_is_struct_like(canon)) {
 		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
 				"'own' requires a pointer or class return type");
+	} else if (type_is_struct_like(canon) && !fx->fn) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"'own' on a struct return requires a release function");
 	} else {
 		*rel = marker_release(d, fn, fx, rn->line, rn->col);
 		*eff = cls_ptr ? IR_RET_DELETE : IR_RET_RELEASE;
@@ -676,6 +692,75 @@ char *defer_syn_name (Destroyer *d, uint32_t idx, IRDefer *df)
 	return name;
 }
 
+static TypeId syn_word_type (TypeId t, uint32_t i)
+{
+	TypeKind k = type_kind(type_repr(t));
+
+	if (k == TK_STRUCT && struct_eightbytes(t)) return TYPE_u64;
+	if (type_dyn_rank(t) > 0) return i == 0 ? type_ptr_to(type_flat_element(t)) : TYPE_i64;
+	if (k == TK_STRUCT) return type_ptr_to(t);
+	if (k == TK_ARRAY) return type_ptr_to(type_flat_element(t));
+	return t;
+}
+
+static int syn_slot_style (IR *ir, IRDefer *df)
+{
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		IRInstr *in = ir->instrs + df->body_start + k;
+
+		if (in->op == IR_ADDR_LOCAL && in->src1 == df->var_reg) return 1;
+	}
+	return 0;
+}
+
+static uint32_t syn_emit_params (Destroyer *d, IRDefer *df, IRFn *src, int32_t *map, uint32_t src_regs)
+{
+	IR *ir = d->ir;
+	uint32_t words = type_param_slots(df->var_type);
+	uint32_t *pregs = arena_alloc(ir->arena, sizeof(uint32_t) * (words ? words : 1));
+	uint32_t at;
+	uint32_t pos = NO_REG;
+	uint32_t pi = 0;
+
+	for (uint32_t i = 0; i < words; i++) {
+		IRInstr in = {0};
+
+		pregs[i] = new_reg(ir, syn_word_type(df->var_type, i));
+		in.op = IR_PARAM;
+		in.dst = pregs[i];
+		in.src1 = NO_REG;
+		in.src2 = NO_REG;
+		in.target = i;
+		in.data_type = syn_word_type(df->var_type, i);
+		push_instr_origin(ir, &in, IR_ORIGIN_NONE, NO_REG);
+	}
+	if (syn_slot_style(ir, df)) {
+		uint32_t slot = new_reg(ir, df->var_type);
+		uint32_t addr = new_reg(ir, TYPE_i64);
+		TypeId wt0 = syn_word_type(df->var_type, 0);
+
+		make_addr_local(ir, addr, slot, df->var_type);
+		if (words == 1 && type_kind(type_repr(wt0)) == TK_PTR && type_is_aggregate(df->var_type)) {
+			gen_copy(ir, addr, pregs[0], df->var_type);
+		} else {
+			uint64_t off = 0;
+
+			for (uint32_t i = 0; i < words; i++) {
+				make_str_ptr(ir, add_offset(ir, addr, off), pregs[i], syn_word_type(df->var_type, i));
+				off += 8;
+			}
+		}
+		return slot;
+	}
+	for (at = src->start; at < src->start + src->count && ir->instrs[at].op == IR_PARAM; at++) {
+		if (ir->instrs[at].dst == df->var_reg) pos = pi;
+		if (pos != NO_REG && pi - pos < words && ir->instrs[at].dst < src_regs)
+			map[ir->instrs[at].dst] = (int32_t)pregs[pi - pos];
+		pi++;
+	}
+	return pregs[0];
+}
+
 static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs,
 		TypeId *src_types, uint8_t *src_addr, int32_t *map, uint32_t param)
 {
@@ -684,7 +769,7 @@ static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs,
 	uint32_t *lmap = arena_alloc(ir->arena, sizeof(uint32_t) * (lcount0 ? lcount0 : 1));
 
 	memset(lmap, 0xFF, sizeof(uint32_t) * (lcount0 ? lcount0 : 1));
-	if (df->var_reg < src_regs) map[df->var_reg] = (int32_t)param;
+	if (df->var_reg < src_regs && map[df->var_reg] < 0) map[df->var_reg] = (int32_t)param;
 	for (uint32_t k = 0; k < df->body_count; k++) {
 		IRInstr *in = ir->instrs + df->body_start + k;
 
@@ -728,7 +813,6 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	uint8_t *src_addr = src->addressed;
 	char *name = defer_syn_name(d, idx, df);
 	IRFn fn = {0};
-	IRInstr pi = {0};
 	int32_t *map = arena_alloc(ir->arena, sizeof(int32_t) * (src_regs ? src_regs : 1));
 	uint32_t param;
 
@@ -737,7 +821,7 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	fn.sym = name;
 	fn.len = (uint16_t)strlen(name);
 	fn.ret_type = TYPE_VOID;
-	fn.param_count = 1;
+	fn.param_count = type_param_slots(df->var_type);
 	fn.is_pub = 1;
 	fn.no_tail = 1;
 	fn.decl = NO_NODE;
@@ -759,14 +843,7 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	ir->desc_epoch++;
 	ir->cur_line = df->line;
 	ir->fns[fidx].start = ir->instr_count;
-	param = new_reg(ir, df->var_type);
-	pi.op = IR_PARAM;
-	pi.dst = param;
-	pi.src1 = NO_REG;
-	pi.src2 = NO_REG;
-	pi.target = 0;
-	pi.data_type = df->var_type;
-	push_instr_origin(ir, &pi, IR_ORIGIN_NONE, NO_REG);
+	param = syn_emit_params(d, df, src, map, src_regs);
 	syn_copy_body(d, df, src_regs, src_types, src_addr, map, param);
 	IRInstr ri = {0};
 	IRFn *nf = ir->fns + fidx;
@@ -803,9 +880,6 @@ static int create_syn_defers (Destroyer *d)
 		if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
 				&& fn->ret_annot[df->ret_slot])
 			continue;
-		TypeKind k = type_kind(type_repr(df->var_type));
-		if (types[df->var_type].size > 8 || type_is_struct_like(df->var_type)) continue;
-		if (k == TK_SLICE || k == TK_ARRAY) continue;
 		create_syn_fn(d, i);
 		created = 1;
 	}

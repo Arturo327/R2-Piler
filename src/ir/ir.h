@@ -275,6 +275,9 @@ typedef struct IRDefer {
 	uint8_t body_drops;
 	uint8_t body_escapes;
 	uint8_t warned;
+	uint8_t fired;
+	uint8_t snap_seen;
+	uint32_t snap_id;
 } IRDefer;
 
 typedef struct IR {

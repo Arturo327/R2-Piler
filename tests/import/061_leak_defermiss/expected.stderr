@@ -1,0 +1,4 @@
+app.r2:6:1: WARNING: leak-report: value in 'main' could not be proven released (analysis gave up); it may leak
+      6 |         defer (n) add(n);
+        | ^~~~~~~~
+0 errors, 1 warning

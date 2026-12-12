@@ -18,6 +18,8 @@ typedef struct Ident {
 	uint32_t last_fn;
 	uint32_t destroy_sym;
 	uint32_t root;
+	int32_t alias_of;
+	uint32_t alias_gen;
 
 	uint8_t kind;
 	uint8_t owned;
@@ -35,6 +37,7 @@ typedef struct Ident {
 	uint8_t module_end;
 	uint8_t exit_scheduled;
 	uint8_t defer_only;
+	uint8_t unproven;
 
 	const char *by;
 	const char *release_sym;
@@ -83,6 +86,8 @@ typedef struct Destroyer {
 	uint32_t cap_warned_n;
 	uint8_t defer_mode;
 	int check_contracts;
+	int diag_globals;
+	int leak_report;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)
