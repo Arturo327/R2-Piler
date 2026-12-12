@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: a.r2
 // target: x86-64-sysv
 // module: 4depa
@@ -8,6 +8,5 @@
 // depends: m, z
 // total_imports: b
 
-// effects -ret=none
 pub fn _r2_pf_4depa_4main_0 () : i64;
 

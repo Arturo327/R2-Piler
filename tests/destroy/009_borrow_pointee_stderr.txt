@@ -1,0 +1,4 @@
+tests/destroy/009_borrow_pointee_src.r2:3:16: WARNING: parameter 'pp' of 'bad_borrow' is declared 'ptr borrow' but the body releases the pointee
+      3 | fn bad_borrow (pp : ptr borrow ptr i64) : void {
+        |                ^
+0 errors, 1 warning

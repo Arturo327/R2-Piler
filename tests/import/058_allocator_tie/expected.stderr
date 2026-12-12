@@ -1,0 +1,4 @@
+app.r2:7:20: WARNING: multiple allocator/deallocator pairs imported; using 'liba'
+      7 |         var p : ptr i64 = new i64;
+        |                           ^~~
+0 errors, 1 warning

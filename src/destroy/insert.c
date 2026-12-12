@@ -2,6 +2,8 @@
 #include "destroy/buf.h"
 #include "ir/internal.h"
 
+#include <string.h>
+
 static IRInstr blank (uint8_t op)
 {
 	IRInstr i = { .dst = NO_REG, .src1 = NO_REG, .src2 = NO_REG };
@@ -56,12 +58,21 @@ static void make_destroy (Destroyer *d, IRBuf *b, uint32_t sym, uint32_t ptr)
 static uint32_t make_cell_load (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
+	Ident *id = d->idents + ins->ident;
 	TypeId root_t = ir->reg_types[ins->reg];
-	TypeId ptr_t = type_ptr_to(types[root_t].base);
+	TypeId ptr_t = id->cell_type ? id->cell_type : type_ptr_to(types[root_t].base);
 	uint32_t addr = new_reg(ir, TYPE_i64);
 	uint32_t val = new_reg(ir, ptr_t);
 	IRInstr i = blank(IR_LD_PTR);
 
+	if (ins->space == 1) {
+		i.dst = val;
+		i.src1 = ins->reg;
+		i.imm64 = ins->off;
+		i.data_type = ptr_t;
+		buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+		return val;
+	}
 	make_addr_ins(ir, b, addr, ins->reg, root_t);
 	i.dst = val;
 	i.src1 = addr;
@@ -69,6 +80,68 @@ static uint32_t make_cell_load (Destroyer *d, IRBuf *b, Insertion *ins)
 	i.data_type = ptr_t;
 	buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
 	return val;
+}
+
+static uint32_t find_release (IR *ir, const char *sym)
+{
+	if (!sym || strcmp(sym, "free") == 0) return ir_libc_fn(ir, 1);
+	for (uint32_t i = 0; i < ir->fn_count; i++)
+		if (strcmp(ir->fns[i].sym, sym) == 0) return i;
+	return NO_REG;
+}
+
+static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
+{
+	IR *ir = d->ir;
+	uint32_t fn = find_release(ir, sym);
+
+	if (fn == NO_REG) return;
+	if (sym && strcmp(sym, "free") != 0) {
+		uint32_t skip = ir->label_count++;
+		IRInstr j = blank(IR_JZ);
+
+		j.src1 = ptr;
+		j.target = skip;
+		buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+		make_arg_ins(ir, b, ptr, 0);
+		make_call_ins(ir, b, fn, 1);
+		IRInstr l = blank(IR_LABEL);
+
+		l.target = skip;
+		buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+		return;
+	}
+	make_arg_ins(ir, b, ptr, 0);
+	make_call_ins(ir, b, fn, 1);
+}
+
+static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
+{
+	IR *ir = d->ir;
+	uint32_t fn = find_release(ir, sym);
+
+	if (fn == NO_REG) return;
+	TypeId pt = type_repr(ir->reg_types[ptr]);
+	TypeId pointee = type_kind(pt) == TK_PTR ? types[pt].base : TYPE_i64;
+	uint32_t skip = ir->label_count++;
+	uint32_t val = new_reg(ir, pointee);
+	IRInstr i = blank(IR_LD_PTR);
+
+	i.dst = val;
+	i.src1 = ptr;
+	i.data_type = pointee;
+	IRInstr j = blank(IR_JZ);
+
+	j.src1 = ptr;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	make_arg_ins(ir, b, val, 0);
+	make_call_ins(ir, b, fn, 1);
+	IRInstr l = blank(IR_LABEL);
+
+	l.target = skip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
 static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
@@ -80,15 +153,36 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 		uint32_t addr = new_reg(ir, TYPE_i64);
 
 		make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+		if (ins->off) {
+			uint32_t c = new_reg(ir, TYPE_i64);
+			uint32_t sum = new_reg(ir, TYPE_i64);
+			IRInstr ci = blank(IR_CONST);
+			IRInstr ai = blank(IR_ADD);
+
+			ci.dst = c;
+			ci.imm64 = ins->off;
+			ci.data_type = TYPE_i64;
+			buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
+			ai.dst = sum;
+			ai.src1 = addr;
+			ai.src2 = c;
+			ai.data_type = TYPE_i64;
+			buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
+			addr = sum;
+		}
 		make_destroy(d, b, id->destroy_sym, addr);
 		return;
 	}
 	uint32_t ptr = ins->cell ? make_cell_load(d, b, ins) : ins->reg;
-	if (ident_destroy(id)) make_destroy(d, b, id->destroy_sym, ptr);
-	if (ident_free(id)) {
-		make_arg_ins(ir, b, ptr, 0);
-		make_call_ins(ir, b, d->free_fn, 1);
+
+	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
+		make_pointee_release(d, b, ptr, id->release_sym);
+		return;
 	}
+	if (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited))
+		make_destroy(d, b, id->destroy_sym, ptr);
+	if (ident_owned(id) || (ins->edge && id->owned))
+		make_release(d, b, ptr, id->release_sym);
 }
 
 static void make_global_ins (IR *ir, IRBuf *b, uint8_t op, uint32_t dst, uint32_t g, TypeId type)
@@ -119,16 +213,8 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 
 	make_global_ins(ir, b, IR_LD_GLOBAL, val, ins->reg, t);
 	if (ident_destroy(id)) make_destroy(d, b, id->destroy_sym, val);
-	if (!ident_free(id)) return;
-	make_arg_ins(ir, b, val, 0);
-	make_call_ins(ir, b, d->free_fn, 1);
-}
-
-static int needs_free_fn (Destroyer *d)
-{
-	for (uint32_t i = 0; i < d->insert_count; i++)
-		if (ident_free(d->idents + d->inserts[i].ident)) return 1;
-	return 0;
+	if (!ident_owned(id)) return;
+	make_release(d, b, val, id->release_sym);
 }
 
 static void make_point (Destroyer *d, IRBuf *b, uint32_t f, uint32_t k, uint32_t *pos, int *touched, int before)
@@ -140,7 +226,8 @@ static void make_point (Destroyer *d, IRBuf *b, uint32_t f, uint32_t k, uint32_t
 		if (d->inserts[*pos].global) {
 			make_global_ident(d, b, d->inserts + *pos);
 			*touched = 1;
-		} else if (ident_free(p) || ident_destroy(p)) {
+		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
+				|| d->inserts[*pos].edge) {
 			make_ident(d, b, d->inserts + *pos);
 			*touched = 1;
 		}
@@ -181,7 +268,6 @@ void insert_destroyers (Destroyer *d)
 	IR *ir = d->ir;
 
 	if (!d->insert_count) return;
-	d->free_fn = needs_free_fn(d) ? ir_libc_fn(ir, 1) : NO_REG;
 	uint32_t pos = 0;
 	IRBuf b;
 

@@ -112,6 +112,8 @@ static const char *node_names[NODE_COUNT] = {
 	[NODE_DROP] = "NODE_DROP",
 	[NODE_RESET] = "NODE_RESET",
 	[NODE_DEFER] = "NODE_DEFER",
+	[NODE_ALLOCATOR_DEC] = "NODE_ALLOCATOR_DEC",
+	[NODE_DEALLOCATOR_DEC] = "NODE_DEALLOCATOR_DEC",
 };
 
 static void dump_decl_flags (ASTNode *n)
@@ -219,6 +221,7 @@ static void dump_node_value (ASTNode *n)
 	case NODE_MODULE_DEC:
 	case NODE_DEPENDS_DEC: case NODE_RET_DEC: case NODE_RET_ITEM:
 	case NODE_IMPORT_DEC: case NODE_FROM_DEC:
+	case NODE_ALLOCATOR_DEC: case NODE_DEALLOCATOR_DEC:
 		dump_decl_flags(n);
 		break;
 	default:

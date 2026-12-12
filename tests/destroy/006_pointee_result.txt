@@ -1,0 +1,7 @@
+effects main: ret=none
+ident 0: fn 5, heap released, birth +2, death +6
+ident 1: fn 5, heap released, birth +11, death +12
+ident 2: fn 5, heap free, birth +18, death +20
+ident 3: fn 5, heap pointee, birth +21, death +24
+insert 0: fn 5, heap free id 2 at +20
+insert 1: fn 5, heap pointee id 3 at +24

@@ -26,6 +26,11 @@ typedef struct ImportLink {
 	const char *sym;
 } ImportLink;
 
+typedef struct GlobalRelease {
+	uint32_t node;
+	const char *sym;
+} GlobalRelease;
+
 typedef struct PreArg {
 	uint32_t node;
 	TypeId type;
@@ -87,9 +92,17 @@ typedef struct Sema {
 	uint16_t dep_cap;
 
 	ImportModule *modules;
-	IfaceFx *iface_fx;
-	uint32_t iface_fx_count;
-	uint32_t iface_fx_cap;
+	GlobalRelease *global_releases;
+	uint32_t global_release_count;
+	uint32_t global_release_cap;
+	TypeFx *type_fx;
+	uint32_t type_fx_count;
+	uint32_t alloc_sym;
+	uint32_t dealloc_sym;
+	const char *alloc_link;
+	const char *dealloc_link;
+	uint32_t alloc_module;
+	uint8_t has_alloc_pair;
 	uint32_t module_count;
 	uint32_t module_cap;
 	NameIndex module_index;

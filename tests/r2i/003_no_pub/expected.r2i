@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -8,6 +8,5 @@
 // depends:
 // total_imports:
 
-// effects -ret=none
 pub fn _r2_pf_1a_4main_0 () : i64;
 

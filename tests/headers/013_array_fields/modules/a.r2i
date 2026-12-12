@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -13,6 +13,5 @@ export struct S {
 	b : i32[2];
 };
 
-// effects s=none -ret=none
-export fn sum (s : ptr S) : i64;
+export fn sum (s : borrow ptr S) : i64;
 

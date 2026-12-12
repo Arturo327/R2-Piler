@@ -50,5 +50,6 @@ uint32_t parse_type_dec (Parser *p, int is_newtype);
 uint32_t parse_struct (Parser *p, int packed);
 uint32_t parse_class (Parser *p);
 uint32_t parse_priv_method (Parser *p);
+uint32_t parse_alloc_decl (Parser *p);
 
 #endif

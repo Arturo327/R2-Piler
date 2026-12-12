@@ -145,186 +145,6 @@ static void record_class_links (ImportLoader *l, ImportModule *m,
 	}
 }
 
-static int fx_eff (const char *s, uint16_t len, uint8_t *out)
-{
-	if (len == 7 && memcmp(s, "unknown", 7) == 0) *out = IR_EFFECT_ESCAPE;
-	else if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_EFFECT_NONE;
-	else if (len == 5 && memcmp(s, "freed", 5) == 0) *out = IR_EFFECT_FREED;
-	else if (len == 7 && memcmp(s, "dropped", 7) == 0) *out = IR_EFFECT_DROPPED;
-	else if (len == 6 && memcmp(s, "escape", 6) == 0) *out = IR_EFFECT_ESCAPE;
-	else if (len == 6 && memcmp(s, "reinit", 6) == 0) *out = IR_EFFECT_REINIT;
-	else return 0;
-	return 1;
-}
-
-static int fx_ret (const char *s, uint16_t len, uint8_t *out)
-{
-	if (len == 4 && memcmp(s, "none", 4) == 0) *out = IR_RET_NONE;
-	else if (len == 4 && memcmp(s, "free", 4) == 0) *out = IR_RET_FREE;
-	else if (len == 6 && memcmp(s, "delete", 6) == 0) *out = IR_RET_DELETE;
-	else if (len == 4 && memcmp(s, "drop", 4) == 0) *out = IR_RET_DROP;
-	else return 0;
-	return 1;
-}
-
-static IfaceFxParam *fx_add_param (Arena *a, IfaceFx *fx, const char *name, uint16_t len, uint8_t eff)
-{
-	fx->params = arena_realloc(a, fx->params, sizeof(IfaceFxParam) * fx->param_count,
-			sizeof(IfaceFxParam) * (fx->param_count + 1));
-	IfaceFxParam *p = fx->params + fx->param_count++;
-
-	p->name = name;
-	p->len = len;
-	p->effect = eff;
-	return p;
-}
-
-static int fx_token (Arena *a, IfaceFx *fx, const char *tok, uint16_t len)
-{
-	const char *eq = memchr(tok, '=', len);
-	uint8_t eff;
-
-	if (len == 7 && memcmp(tok, "unknown", 7) == 0) {
-		fx->unknown = 1;
-		return 1;
-	}
-	if (!eq) return 0;
-	uint16_t klen = (uint16_t)(eq - tok);
-	uint16_t vlen = (uint16_t)(len - klen - 1);
-
-	if (klen >= 4 && memcmp(tok, "-ret", 4) == 0) {
-		uint8_t idx = 0;
-
-		if (klen == 5 && tok[4] >= '0' && tok[4] <= '9') idx = (uint8_t)(tok[4] - '0');
-		else if (klen != 4) return 0;
-		if (idx >= IFACE_RET_MAX || !fx_ret(eq + 1, vlen, &eff)) return 0;
-		fx->ret[idx] = eff;
-		if (fx->ret_count <= idx) fx->ret_count = (uint8_t)(idx + 1);
-		return 1;
-	}
-	if (klen == 7 && memcmp(tok, "-vararg", 7) == 0) {
-		if (!fx_eff(eq + 1, vlen, &fx->vararg)) return 0;
-		fx->has_vararg = 1;
-		return 1;
-	}
-	if (!fx_eff(eq + 1, vlen, &eff)) return 0;
-	fx_add_param(a, fx, tok, klen, eff);
-	return 1;
-}
-
-static int fx_line (Arena *a, const char *val, size_t len, IfaceFx *fx)
-{
-	size_t i = 0;
-
-	memset(fx, 0, sizeof(*fx));
-	fx->node = NO_NODE;
-	while (i < len) {
-		size_t j = i;
-
-		while (j < len && val[j] != ' ' && val[j] != '\t') j++;
-		if (j > i && !fx_token(a, fx, val + i, (uint16_t)(j - i))) return 0;
-		i = j + 1;
-	}
-	return 1;
-}
-
-static int fx_scan (ImportLoader *l, const char *src)
-{
-	const char *p = src;
-	uint32_t line_no = 0;
-	uint32_t count = 0;
-	uint32_t cap = 8;
-	IfaceFx *fx = arena_alloc(&l->c->arena, sizeof(IfaceFx) * cap);
-
-	while (*p) {
-		const char *nl = strchr(p, '\n');
-		const char *end = nl ? nl : p + strlen(p);
-		const char *q = p;
-
-		line_no++;
-		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
-		while (end > q && (end[-1] == ' ' || end[-1] == '\t'
-				|| end[-1] == '\r')) end--;
-		if ((size_t)(end - q) > 10 && memcmp(q, "// effects", 10) == 0 && q[10] == ' ') {
-			if (count == cap) {
-				fx = arena_realloc(&l->c->arena, fx, sizeof(IfaceFx) * cap,
-						sizeof(IfaceFx) * (cap * 2));
-				cap *= 2;
-			}
-			if (!fx_line(&l->c->arena, q + 11, (size_t)(end - q - 11), fx + count)) {
-				fprintf(stderr, "Error: invalid .r2i effects comment\n");
-				l->failed = 1;
-				return 1;
-			}
-			fx[count].line = line_no;
-			count++;
-		}
-		p = nl ? nl + 1 : end;
-	}
-	l->fx = fx;
-	l->fx_count = count;
-	return 0;
-}
-
-static uint32_t fx_next_fn (AST *ast, uint32_t *top, uint32_t *child)
-{
-	for (;;) {
-		if (*child != NO_NODE) {
-			uint32_t c = *child;
-
-			*child = ast->nodes[c].next_bro;
-			if (ast->nodes[c].type == NODE_FN_DEC
-					&& !(ast->nodes[c].flags & NODE_FLAG_PRIV)) return c;
-			continue;
-		}
-		if (*top == NO_NODE) return NO_NODE;
-		ASTNode *n = ast->nodes + *top;
-		uint32_t idx = *top;
-
-		*top = n->next_bro;
-		*child = NO_NODE;
-		if (n->type == NODE_CLASS_DEC) {
-			*child = n->child;
-			continue;
-		}
-		if (n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC) return idx;
-	}
-}
-
-static void fx_attach (ImportLoader *l, uint32_t first)
-{
-	AST *ast = &l->c->parser.ast;
-	Sema *sema = &l->c->sema;
-	uint32_t top = first;
-	uint32_t child = NO_NODE;
-	uint32_t j = 0;
-	uint32_t node;
-
-	if (!l->fx_count) return;
-	while ((node = fx_next_fn(ast, &top, &child)) != NO_NODE) {
-		uint32_t line = ast->nodes[node].line;
-		uint32_t m = j;
-
-		while (m < l->fx_count && l->fx[m].line < line) m++;
-		if (m == j) continue;
-		l->fx[m - 1].node = node;
-		j = m;
-	}
-	for (uint32_t i = 0; i < l->fx_count; i++) {
-		if (l->fx[i].node == NO_NODE) continue;
-		if (sema->iface_fx_count == sema->iface_fx_cap) {
-			uint32_t cap = sema->iface_fx_cap ? sema->iface_fx_cap * 2 : 8;
-
-			sema->iface_fx = arena_realloc(&l->c->arena, sema->iface_fx,
-					sizeof(IfaceFx) * sema->iface_fx_cap, sizeof(IfaceFx) * cap);
-			sema->iface_fx_cap = cap;
-		}
-		sema->iface_fx[sema->iface_fx_count++] = l->fx[i];
-	}
-	l->fx = NULL;
-	l->fx_count = 0;
-}
-
 void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item)
 {
 	if (m->item_count >= UINT16_MAX) {
@@ -415,6 +235,61 @@ static void heap_attach (ImportLoader *l, const char *src, uint32_t first)
 	}
 }
 
+static void add_global_release (Sema *s, uint32_t node, const char *sym, size_t len)
+{
+	if (s->global_release_count == s->global_release_cap) {
+		uint32_t cap = s->global_release_cap ? s->global_release_cap * 2 : 8;
+
+		s->global_releases = arena_realloc(s->arena, s->global_releases,
+				sizeof(GlobalRelease) * s->global_release_cap,
+				sizeof(GlobalRelease) * cap);
+		s->global_release_cap = cap;
+	}
+	char *copy = arena_alloc(s->arena, len + 1);
+
+	memcpy(copy, sym, len);
+	copy[len] = '\0';
+	s->global_releases[s->global_release_count++] = (GlobalRelease){ node, copy };
+}
+
+static void release_attach (ImportLoader *l, const char *src, uint32_t first)
+{
+	AST *ast = &l->c->parser.ast;
+	const char *p = src;
+
+	while (*p) {
+		const char *end = strchr(p, '\n');
+		const char *q = p;
+
+		if (!end) end = p + strlen(p);
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+		if ((size_t)(end - q) > 12 && memcmp(q, "// release: ", 12) == 0) {
+			const char *name = q + 12;
+			const char *sp = memchr(name, ' ', (size_t)(end - name));
+
+			if (sp && sp > name && sp + 1 < end) {
+				size_t nlen = (size_t)(sp - name);
+				const char *sym = sp + 1;
+				size_t slen = (size_t)(end - sym);
+
+				while (slen && (sym[slen - 1] == ' ' || sym[slen - 1] == '\t'
+						|| sym[slen - 1] == '\r')) slen--;
+				for (uint32_t node = first; node != NO_NODE;
+						node = ast->nodes[node].next_bro) {
+					ASTNode *decl = ast->nodes + node;
+
+					if (decl->type != NODE_VAR_DEC && decl->type != NODE_ARR_DEC) continue;
+					if (decl->len == nlen && memcmp(decl->str, name, nlen) == 0) {
+						add_global_release(&l->c->sema, node, sym, slen);
+						break;
+					}
+				}
+			}
+		}
+		p = *end ? end + 1 : end;
+	}
+}
+
 static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
 		uint32_t first, const char *path)
 {
@@ -487,8 +362,14 @@ int import_parse_c_block (ImportLoader *l, uint32_t module_idx, char *src, const
 	uint32_t last = root_last_child(ast);
 
 	init_parser_shared(&p, &lex, c->parser.arena, &er, ast);
+	p.type_fx = c->parser.type_fx;
+	p.type_fx_count = c->parser.type_fx_count;
+	p.type_fx_cap = c->parser.type_fx_cap;
 	parse(&p);
 	c->parser.ast = p.ast;
+	c->parser.type_fx = p.type_fx;
+	c->parser.type_fx_count = p.type_fx_count;
+	c->parser.type_fx_cap = p.type_fx_cap;
 	ast = &c->parser.ast;
 	if (er.err_count) {
 		l->failed = 1;
@@ -517,8 +398,14 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 	uint32_t last = root_last_child(ast);
 
 	init_parser_shared(&p, &lex, c->parser.arena, &er, ast);
+	p.type_fx = c->parser.type_fx;
+	p.type_fx_count = c->parser.type_fx_count;
+	p.type_fx_cap = c->parser.type_fx_cap;
 	parse(&p);
 	c->parser.ast = p.ast;
+	c->parser.type_fx = p.type_fx;
+	c->parser.type_fx_count = p.type_fx_count;
+	c->parser.type_fx_cap = p.type_fx_cap;
 	ast = &c->parser.ast;
 	if (er.err_count) {
 		l->failed = 1;
@@ -528,9 +415,8 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 	uint32_t first = last == NO_NODE ? ast->nodes[0].child
 			: ast->nodes[last].next_bro;
 
-	if (fx_scan(l, src)) return 1;
-	fx_attach(l, first);
 	heap_attach(l, src, first);
+	release_attach(l, src, first);
 	rewrite_positions(ast, start, use);
 	return collect_body_decls(l, module_idx, first, path);
 }

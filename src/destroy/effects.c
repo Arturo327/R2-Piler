@@ -1,5 +1,6 @@
 #include "destroy/destroy.h"
 #include "ir/internal.h"
+#include "sema/common.h"
 
 #include <string.h>
 
@@ -52,140 +53,581 @@ static void set_self_effect (Destroyer *d, IRFn *fn, ASTNode *n)
 	}
 }
 
-static IfaceFx *find_iface (Sema *s, uint32_t node)
+static int type_ptr_like (TypeId t)
 {
-	for (uint32_t i = 0; i < s->iface_fx_count; i++)
-		if (s->iface_fx[i].node == node) return s->iface_fx + i;
+	switch (type_kind(type_repr(t)))
+	{
+	case TK_PTR: case TK_SLICE: case TK_ARRAY: return 1;
+	default: return 0;
+	}
+}
+
+static TypeId fn_first_param (Destroyer *d, IRFn *fn, int *known)
+{
+	IR *ir = d->ir;
+
+	*known = 0;
+	if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) return TYPE_VOID;
+	uint32_t args = ir->ast->nodes[fn->decl].child;
+
+	if (args == NO_NODE || ir->ast->nodes[args].child == NO_NODE) return TYPE_VOID;
+	*known = 1;
+	return ir->ast->nodes[ir->ast->nodes[args].child].data_type;
+}
+
+static int fn_param_ptr_like (Destroyer *d, IRFn *fn)
+{
+	int known;
+	TypeId t = fn_first_param(d, fn, &known);
+
+	return !known || type_ptr_like(t);
+}
+
+static int fn_param_int_like (Destroyer *d, IRFn *fn)
+{
+	int known;
+	TypeId t = fn_first_param(d, fn, &known);
+	TypeKind k = known ? type_kind(type_repr(t)) : TK_VOID;
+
+	return !known || (!type_ptr_like(t) && k != TK_CLASS && k != TK_STRUCT);
+}
+
+static uint16_t fn_line (Destroyer *d, IRFn *fn)
+{
+	if (fn->decl == NO_NODE || fn->decl >= d->ir->ast->count) return 1;
+	return d->ir->ast->nodes[fn->decl].line;
+}
+
+static const char *dup_sym (Arena *a, const char *s, uint16_t len)
+{
+	char *p = arena_alloc(a, (size_t)len + 1);
+
+	memcpy(p, s, len);
+	p[len] = '\0';
+	return p;
+}
+
+static const char *resolve_iface_sym (Destroyer *d, const char *s, uint16_t len, uint16_t line)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t i = 0; i < ir->fn_count; i++) {
+		IRFn *fn = ir->fns + i;
+
+		if (strlen(fn->sym) == len && memcmp(fn->sym, s, len) == 0) {
+			if (fn->param_count != 1) {
+				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
+						"release function '%.*s' in interface must take exactly one argument",
+						(int)len, s);
+				return NULL;
+			}
+			if (!fn_param_ptr_like(d, fn)) {
+				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
+						"release function '%.*s' in interface must take a pointer argument",
+						(int)len, s);
+				return NULL;
+			}
+			return fn->sym;
+		}
+	}
+	if (len >= 4 && memcmp(s, "_r2_", 4) == 0) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
+				"unknown release function '%.*s' in interface", (int)len, s);
+		return NULL;
+	}
+	IRFn nf = {0};
+
+	nf.name = (char *)dup_sym(ir->arena, s, len);
+	nf.sym = nf.name;
+	nf.len = len;
+	nf.ret_type = TYPE_VOID;
+	nf.param_count = 1;
+	nf.is_extern = 1;
+	nf.decl = NO_NODE;
+	uint32_t idx = push_fn(ir, &nf);
+	return ir->fns[idx].sym;
+}
+
+static const char *default_release (IR *ir)
+{
+	if (ir->dealloc_fn != NO_REG) return ir->fns[ir->dealloc_fn].sym;
+	return "free";
+}
+
+static void try_cand (Destroyer *d, uint32_t node, uint32_t *found, uint32_t *count)
+{
+	AST *ast = d->ir->ast;
+	ASTNode *n = ast->nodes + node;
+
+	if (n->sym == NO_SYMBOL) return;
+	if (!(n->flags & (NODE_FLAG_PUB | NODE_FLAG_EXPORT))
+			&& n->type != NODE_EXTERN_FN_DEC) return;
+	Symbol *s = d->ir->symtab->symbols + n->sym;
+	if (s->ir_id == NO_REG || s->ir_id >= d->ir->fn_count) return;
+	if (d->ir->fns[s->ir_id].param_count != 1) return;
+	if (!fn_param_ptr_like(d, d->ir->fns + s->ir_id)) return;
+	*found = node;
+	(*count)++;
+}
+
+static void scan_local (Destroyer *d, const char *name, uint16_t len,
+		uint32_t *found, uint32_t *count)
+{
+	AST *ast = d->ir->ast;
+
+	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
+			idx = ast->nodes[idx].next_bro) {
+		ASTNode *n = ast->nodes + idx;
+
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
+		if (n->flags & NODE_FLAG_IMPORTED) continue;
+		if (!n->str || n->len != len || memcmp(n->str, name, len)) continue;
+		try_cand(d, idx, found, count);
+	}
+}
+
+static void scan_module (Destroyer *d, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *found, uint32_t *count)
+{
+	for (uint16_t i = 0; i < m->item_count; i++) {
+		ImportedDecl *it = m->items + i;
+
+		if (it->len != len || memcmp(it->name, name, len)) continue;
+		ASTNode *n = d->ir->ast->nodes + it->node;
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
+		try_cand(d, it->node, found, count);
+	}
+}
+
+static const char *resolve_source_name (Destroyer *d, const char *name, uint16_t len,
+		uint16_t line, uint16_t col)
+{
+	uint32_t found = NO_NODE;
+	uint32_t count = 0;
+	uint32_t mod = 0;
+	uint16_t sep = 0;
+
+	if (imports_qualified_module(d->sema, name, len, &mod, &sep)) {
+		scan_module(d, d->sema->modules + mod, name + sep + 2,
+				(uint16_t)(len - sep - 2), &found, &count);
+	} else {
+		scan_local(d, name, len, &found, &count);
+		ImportedDecl *item;
+		uint32_t m;
+
+		if (!count && imports_bound_item(d->sema, name, len, &m, &item))
+			scan_module(d, d->sema->modules + m, name, len, &found, &count);
+	}
+	if (count != 1) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, col, 1 },
+				count ? "ambiguous release function '%.*s'"
+				: "unknown release function '%.*s'", (int)len, name);
+		return NULL;
+	}
+	Symbol *s = d->ir->symtab->symbols + d->ir->ast->nodes[found].sym;
+	return d->ir->fns[s->ir_id].sym;
+}
+
+static TypeFx *fx_at (Destroyer *d, uint32_t node, uint16_t level)
+{
+	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
+		if (d->ir->type_fx[i].node == node && d->ir->type_fx[i].level == level)
+			return d->ir->type_fx + i;
 	return NULL;
 }
 
-static uint8_t fx_default (TypeId t)
+static int has_fx (Destroyer *d, uint32_t node)
 {
-	TypeKind k = type_kind(t);
-
-	if (k == TK_PTR || k == TK_SLICE || k == TK_ARRAY) return IR_EFFECT_ESCAPE;
-	return IR_EFFECT_NONE;
+	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
+		if (d->ir->type_fx[i].node == node) return 1;
+	return 0;
 }
 
-static uint8_t fx_param_effect (IfaceFx *fx, ASTNode *pn, int vararg)
+static int bad_level (Destroyer *d, uint32_t node)
 {
-	for (uint16_t i = 0; i < fx->param_count; i++)
-		if (fx->params[i].len == pn->len && pn->str
-				&& memcmp(fx->params[i].name, pn->str, pn->len) == 0)
-			return fx->params[i].effect;
-	if (vararg && fx->has_vararg) return fx->vararg;
-	return fx_default(pn->data_type);
+	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
+		if (d->ir->type_fx[i].node == node && d->ir->type_fx[i].level > 1) return 1;
+	return 0;
 }
 
-static void apply_iface (Destroyer *d, IRFn *fn, ASTNode *n)
+static int decl_marked (Destroyer *d, ASTNode *args, uint32_t ret_idx)
 {
-	IfaceFx *fx = find_iface(d->sema, fn->decl);
+	if (args->fx != FX_MARK_NONE) return 1;
+	for (uint32_t p = args->child; p != NO_NODE; p = d->ir->ast->nodes[p].next_bro)
+		if (has_fx(d, p)) return 1;
+	if (has_fx(d, ret_idx)) return 1;
+	for (uint32_t r = d->ir->ast->nodes[ret_idx].child; r != NO_NODE;
+			r = d->ir->ast->nodes[r].next_bro)
+		if (has_fx(d, r)) return 1;
+	return 0;
+}
+
+static int pointer_base (TypeId t, TypeId *out)
+{
+	t = type_repr(t);
+	if (type_kind(t) != TK_PTR) return 0;
+	*out = types[t].base;
+	return *out != TYPE_VOID;
+}
+
+static void ensure_param_annot (IR *ir, IRFn *fn)
+{
+	if (fn->param_annot) return;
+	uint32_t n = fn->param_count ? fn->param_count : 1;
+
+	fn->param_annot = arena_alloc(ir->arena, n);
+	memset(fn->param_annot, 0, n);
+}
+
+static void ensure_param_releases (IR *ir, IRFn *fn)
+{
+	if (fn->param_releases) return;
+	uint32_t n = fn->param_count ? fn->param_count : 1;
+
+	fn->param_releases = arena_alloc(ir->arena, sizeof(char *) * n);
+	memset(fn->param_releases, 0, sizeof(char *) * n);
+}
+
+static void ensure_param_cells (IR *ir, IRFn *fn)
+{
+	if (fn->param_cell) return;
+	uint32_t n = fn->param_count ? fn->param_count : 1;
+
+	fn->param_cell = arena_alloc(ir->arena, n);
+	fn->param_cell_type = arena_alloc(ir->arena, sizeof(TypeId) * n);
+	fn->param_cell_release = arena_alloc(ir->arena, sizeof(char *) * n);
+	memset(fn->param_cell, 0, n);
+	memset(fn->param_cell_type, 0, sizeof(TypeId) * n);
+	memset(fn->param_cell_release, 0, sizeof(char *) * n);
+}
+
+static void ensure_ret_annot (IR *ir, IRFn *fn, uint32_t n)
+{
+	if (fn->ret_annot) return;
+	fn->ret_annot = arena_alloc(ir->arena, n ? n : 1);
+	memset(fn->ret_annot, 0, n ? n : 1);
+}
+
+static void ensure_ret_cells (IR *ir, IRFn *fn, uint32_t n)
+{
+	if (fn->ret_cell) return;
+	fn->ret_cell = arena_alloc(ir->arena, n);
+	fn->ret_cell_release = arena_alloc(ir->arena, sizeof(char *) * n);
+	memset(fn->ret_cell, 0, n);
+	memset(fn->ret_cell_release, 0, sizeof(char *) * n);
+}
+
+static const char *marker_release (Destroyer *d, IRFn *fn, TypeFx *fx, uint16_t line, uint16_t col)
+{
+	if (!fx->fn) return default_release(d->ir);
+	if (fx->fn_len == 6 && memcmp(fx->fn, "delete", 6) == 0) return NULL;
+	if (fx->fn_len == 4 && memcmp(fx->fn, "drop", 4) == 0) return NULL;
+	int imported = (d->ir->ast->nodes[fn->decl].flags & NODE_FLAG_IMPORTED) != 0;
+
+	return imported ? resolve_iface_sym(d, fx->fn, fx->fn_len, line)
+			: resolve_source_name(d, fx->fn, fx->fn_len, line, col);
+}
+
+static void apply_param_cell (Destroyer *d, IRFn *fn, ASTNode *pn, TypeFx *cell, uint32_t slot)
+{
+	TypeId pointee = TYPE_VOID;
+	int is_del = cell->fn && cell->fn_len == 6 && memcmp(cell->fn, "delete", 6) == 0;
+	int is_drop = cell->fn && cell->fn_len == 4 && memcmp(cell->fn, "drop", 4) == 0;
+
+	if (is_del || is_drop) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"'own(delete)'/'own(drop)' cannot be applied to the pointee");
+		return;
+	}
+	if (!pointer_base(pn->data_type, &pointee)) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"pointee ownership marker requires a pointer parameter");
+		return;
+	}
+	if (cell->mark == FX_MARK_OWNS && !type_ptr_like(pointee)) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"pointee 'own' requires a pointer pointee");
+		return;
+	}
+	ensure_param_cells(d->ir, fn);
+	if (slot >= fn->param_count) return;
+	if (cell->mark == FX_MARK_BORROW) {
+		fn->param_cell[slot] = 3;
+		return;
+	}
+	if (cell->mark == FX_MARK_CONSUME) {
+		fn->param_cell[slot] = 1;
+		return;
+	}
+	fn->param_cell[slot] = 2;
+	fn->param_cell_type[slot] = pointee;
+	fn->param_cell_release[slot] = marker_release(d, fn, cell, pn->line, pn->col);
+}
+
+static void apply_one_param (Destroyer *d, IRFn *fn, ASTNode *pn, uint32_t slot)
+{
+	uint32_t node = (uint32_t)(pn - d->ir->ast->nodes);
+	TypeFx *fx = fx_at(d, node, 0);
+	TypeFx *cell = fx_at(d, node, 1);
+	uint8_t eff;
+
+	if (pn->flags & NODE_FLAG_SELF) return;
+	if (bad_level(d, node))
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"ownership markers only apply to two pointer levels");
+	if ((pn->flags & NODE_FLAG_REF_LOWERED) && fx && !cell
+			&& fx->mark != FX_MARK_BORROW) {
+		cell = fx;
+		fx = NULL;
+	}
+	if (!fx) eff = type_ptr_like(pn->data_type) ? IR_EFFECT_ESCAPE : IR_EFFECT_NONE;
+	else if (fx->mark == FX_MARK_BORROW) eff = IR_EFFECT_NONE;
+	else if (fx->mark == FX_MARK_CONSUME) eff = IR_EFFECT_RELEASED;
+	else if (fx->fn && ((fx->fn_len == 6 && memcmp(fx->fn, "delete", 6) == 0)
+			|| (fx->fn_len == 4 && memcmp(fx->fn, "drop", 4) == 0))) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"'own(delete)'/'own(drop)' is only allowed on return types");
+		eff = type_ptr_like(pn->data_type) ? IR_EFFECT_ESCAPE : IR_EFFECT_NONE;
+	} else {
+		eff = IR_EFFECT_RELEASED;
+		if (slot < fn->param_count) {
+			ensure_param_releases(d->ir, fn);
+			fn->param_releases[slot] = marker_release(d, fn, fx, pn->line, pn->col);
+		}
+	}
+	if (fx && !type_ptr_like(pn->data_type))
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
+				"ownership marker on non-pointer parameter '%.*s'",
+				(int)pn->len, pn->str);
+	if (slot < fn->param_count) {
+		fn->param_effects[slot] = eff;
+		if (fx || cell) {
+			ensure_param_annot(d->ir, fn);
+			if (fx) fn->param_annot[slot] |= IR_PARAM_ANNOTATED;
+			if (cell) fn->param_annot[slot] |= IR_PARAM_CELL;
+		}
+	}
+	if (cell) apply_param_cell(d, fn, pn, cell, slot);
+}
+
+static void ret_marker (Destroyer *d, IRFn *fn, ASTNode *rn, TypeFx *fx, uint8_t *eff, const char **rel)
+{
+	int is_del = fx->fn && fx->fn_len == 6 && memcmp(fx->fn, "delete", 6) == 0;
+	int is_drop = fx->fn && fx->fn_len == 4 && memcmp(fx->fn, "drop", 4) == 0;
+	TypeId canon = type_repr(rn->data_type);
+	int ptr = type_ptr_like(rn->data_type);
+	int cls = type_kind(canon) == TK_CLASS;
+	int cls_ptr = type_kind(canon) == TK_PTR
+			&& type_kind(types[canon].base) == TK_CLASS
+			&& class_destroy_sym(d, types[canon].base) != NO_SYMBOL;
+
+	if (fx->mark != FX_MARK_OWNS) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"only 'own' is allowed on return types");
+	} else if (is_del) {
+		if (!cls_ptr) error_report(d->sema->err, ERR_ERROR,
+				(ErrorLoc){ rn->line, rn->col, 1 },
+				"'own(delete)' requires a pointer to a class with a destructor");
+		else {
+			*eff = IR_RET_DELETE;
+			*rel = default_release(d->ir);
+		}
+	} else if (is_drop) {
+		if (!cls && !cls_ptr) error_report(d->sema->err, ERR_ERROR,
+				(ErrorLoc){ rn->line, rn->col, 1 },
+				"'own(drop)' requires a class return type");
+		else *eff = IR_RET_DROP;
+	} else if (cls) {
+		*eff = IR_RET_DROP;
+	} else if (!ptr) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"'own' requires a pointer or class return type");
+	} else {
+		*rel = marker_release(d, fn, fx, rn->line, rn->col);
+		*eff = cls_ptr ? IR_RET_DELETE : IR_RET_RELEASE;
+	}
+}
+
+static void apply_ret_cell (Destroyer *d, IRFn *fn, ASTNode *rn, TypeFx *cell, uint32_t slot, int n)
+{
+	TypeId pointee = TYPE_VOID;
+	uint8_t eff = IR_RET_NONE;
+
+	if (cell->mark != FX_MARK_OWNS) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"only 'own' is allowed on the pointee");
+		return;
+	}
+	const char *rel = marker_release(d, fn, cell, rn->line, rn->col);
+	if (pointer_base(rn->data_type, &pointee) && type_ptr_like(pointee)) {
+		ensure_ret_cells(d->ir, fn, (uint32_t)n);
+		fn->ret_cell[slot] = 1;
+		fn->ret_cell_release[slot] = rel;
+		ensure_ret_annot(d->ir, fn, (uint32_t)n);
+		fn->ret_annot[slot] = 1;
+		if (n == 1) fn->ret_effect = IR_RET_NONE;
+		else fn->ret_effects[slot] = IR_RET_NONE;
+		return;
+	}
+	if (type_kind(type_repr(pointee)) == TK_CLASS)
+		eff = class_destroy_sym(d, type_repr(pointee)) != NO_SYMBOL
+				? IR_RET_DELETE : IR_RET_RELEASE;
+	else if (type_kind(type_repr(pointee)) == TK_STRUCT)
+		eff = IR_RET_RELEASE;
+	else {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"pointee ownership marker requires a pointer or class pointee");
+		return;
+	}
+	if (n == 1) {
+		fn->ret_effect = eff;
+		fn->ret_release = rel;
+		ensure_ret_annot(d->ir, fn, 1);
+		fn->ret_annot[slot] = 1;
+		return;
+	}
+	fn->ret_effects[slot] = eff;
+	fn->ret_releases[slot] = rel;
+	ensure_ret_annot(d->ir, fn, (uint32_t)n);
+	fn->ret_annot[slot] = 1;
+}
+
+static void apply_one_ret (Destroyer *d, IRFn *fn, uint32_t node, uint32_t slot, int n)
+{
+	ASTNode *rn = d->ir->ast->nodes + node;
+	TypeFx *fx = fx_at(d, node, 0);
+	TypeFx *cell = fx_at(d, node, 1);
+	uint8_t eff = IR_RET_NONE;
+	const char *rel = NULL;
+
+	if (bad_level(d, node))
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"ownership markers only apply to two pointer levels");
+	if (fx && cell) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ rn->line, rn->col, 1 },
+				"a return cannot own both the pointer and its pointee");
+		return;
+	}
+	if (fx) ret_marker(d, fn, rn, fx, &eff, &rel);
+	if (cell) {
+		apply_ret_cell(d, fn, rn, cell, slot, n);
+		return;
+	}
+	if (n == 1) {
+		fn->ret_effect = eff;
+		fn->ret_release = rel;
+		if (fx) {
+			ensure_ret_annot(d->ir, fn, 1);
+			fn->ret_annot[slot] = 1;
+		}
+		return;
+	}
+	fn->ret_effects[slot] = eff;
+	fn->ret_releases[slot] = rel;
+	if (fx) {
+		ensure_ret_annot(d->ir, fn, (uint32_t)n);
+		fn->ret_annot[slot] = 1;
+	}
+}
+
+static void apply_decl_effects (Destroyer *d, IRFn *fn)
+{
 	IR *ir = d->ir;
+	ASTNode *decl = ir->ast->nodes + fn->decl;
+	ASTNode *args = ir->ast->nodes + decl->child;
+	uint32_t ret_idx = args->next_bro;
+	int n = ast_ret_count(ir->ast, ret_idx);
 
-	if (!fx || fx->unknown) return;
-	ASTNode *args = ir->ast->nodes + n->child;
-	uint32_t slot = (uint32_t)fn_uses_sret(ir, args->next_bro);
-	int typed = (args->flags & NODE_FLAG_VARARG_TYPED) != 0;
-	uint32_t count = fn->param_count;
-	uint8_t *eff = arena_alloc(ir->arena, count ? count : 1);
-
-	for (uint32_t i = 0; i < count; i++) eff[i] = IR_EFFECT_NONE;
+	if (!decl_marked(d, args, ret_idx)) return;
+	if (!fn->param_effects) {
+		fn->effect_count = fn->param_count;
+		fn->param_effects = arena_alloc(ir->arena,
+				fn->effect_count ? fn->effect_count : 1);
+		memset(fn->param_effects, IR_EFFECT_NONE,
+				fn->effect_count ? fn->effect_count : 1);
+	}
+	fn->has_effects = 1;
+	uint32_t slot = 0;
 	for (uint32_t p = args->child; p != NO_NODE; p = ir->ast->nodes[p].next_bro) {
 		ASTNode *pn = ir->ast->nodes + p;
-		int vararg = typed && pn->next_bro == NO_NODE;
 
-		if (slot < count) eff[slot] = fx_param_effect(fx, pn, vararg);
-		slot += struct_eightbytes(pn->data_type) ? struct_eightbytes(pn->data_type)
-				: 1u + (uint32_t)type_dyn_rank(pn->data_type);
+		apply_one_param(d, fn, pn, slot);
+		uint32_t eight = struct_eightbytes(pn->data_type);
+
+		slot += eight ? eight : 1u + (uint32_t)type_dyn_rank(pn->data_type);
 	}
-	fn->param_effects = eff;
-	fn->effect_count = count;
-	fn->has_effects = 1;
-	if (fx->ret_count > 1) {
-		fn->ret_effects = arena_alloc(ir->arena, fx->ret_count);
-		memcpy(fn->ret_effects, fx->ret, fx->ret_count);
-		fn->ret_count = fx->ret_count;
+	if (args->flags & NODE_FLAG_VARARG) {
+		fn->vararg_effect = args->fx == FX_MARK_CONSUME ? IR_EFFECT_RELEASED
+				: (args->fx == FX_MARK_BORROW ? IR_EFFECT_NONE : IR_EFFECT_ESCAPE);
+		fn->has_vararg_effect = 1;
+	} else if ((args->flags & NODE_FLAG_VARARG_TYPED) && slot) {
+		fn->vararg_effect = fn->param_effects[slot - 1];
+		fn->has_vararg_effect = 1;
 	}
-	if (fx->ret_count) fn->ret_effect = fx->ret[0];
-	if (!fx->has_vararg) return;
-	fn->vararg_effect = fx->vararg;
-	fn->has_vararg_effect = 1;
+	if (n > 1 && !fn->ret_effects) {
+		fn->ret_effects = arena_alloc(ir->arena, n);
+		memset(fn->ret_effects, IR_RET_NONE, n);
+		fn->ret_releases = arena_alloc(ir->arena, sizeof(char *) * n);
+		fn->ret_count = (uint8_t)n;
+	}
+	for (int i = 0; i < n; i++)
+		apply_one_ret(d, fn, ast_ret_at(ir->ast, ret_idx, i), (uint32_t)i, n);
 }
 
-enum {
-	C_FX_NONE = 0,
-	C_FX_FREE,
-	C_FX_ALLOC,
-	C_FX_REALLOC,
-	C_FX_RETAIN
-};
-
-typedef struct CFx {
-	const char *name;
-	uint8_t kind;
-} CFx;
-
-static const CFx c_fx[] = {
-	{ "free", C_FX_FREE }, { "fclose", C_FX_FREE },
-	{ "malloc", C_FX_ALLOC }, { "calloc", C_FX_ALLOC },
-	{ "realloc", C_FX_REALLOC }, { "strtok", C_FX_RETAIN },
-	{ "abort", C_FX_NONE }, { "abs", C_FX_NONE }, { "atoi", C_FX_NONE },
-	{ "atol", C_FX_NONE }, { "bsearch", C_FX_NONE }, { "clock", C_FX_NONE },
-	{ "close", C_FX_NONE }, { "__errno_location", C_FX_NONE },
-	{ "exit", C_FX_NONE }, { "feof", C_FX_NONE }, { "fflush", C_FX_NONE },
-	{ "fgets", C_FX_NONE }, { "fopen", C_FX_NONE }, { "fprintf", C_FX_NONE },
-	{ "fputs", C_FX_NONE }, { "fread", C_FX_NONE }, { "fscanf", C_FX_NONE },
-	{ "fseek", C_FX_NONE }, { "ftell", C_FX_NONE }, { "fwrite", C_FX_NONE },
-	{ "getchar", C_FX_NONE }, { "getenv", C_FX_NONE },
-	{ "gettimeofday", C_FX_NONE }, { "isalnum", C_FX_NONE },
-	{ "isalpha", C_FX_NONE }, { "isblank", C_FX_NONE },
-	{ "iscntrl", C_FX_NONE }, { "isdigit", C_FX_NONE }, { "isgraph", C_FX_NONE },
-	{ "islower", C_FX_NONE }, { "isprint", C_FX_NONE }, { "ispunct", C_FX_NONE },
-	{ "isspace", C_FX_NONE }, { "isupper", C_FX_NONE }, { "isxdigit", C_FX_NONE },
-	{ "labs", C_FX_NONE }, { "llabs", C_FX_NONE }, { "memchr", C_FX_NONE },
-	{ "memcmp", C_FX_NONE }, { "memcpy", C_FX_NONE }, { "memmove", C_FX_NONE },
-	{ "memset", C_FX_NONE }, { "mktime", C_FX_NONE }, { "nanosleep", C_FX_NONE },
-	{ "open", C_FX_NONE }, { "perror", C_FX_NONE }, { "printf", C_FX_NONE },
-	{ "putchar", C_FX_NONE }, { "puts", C_FX_NONE }, { "qsort", C_FX_NONE },
-	{ "rand", C_FX_NONE }, { "read", C_FX_NONE }, { "rewind", C_FX_NONE },
-	{ "scanf", C_FX_NONE }, { "sleep", C_FX_NONE }, { "snprintf", C_FX_NONE },
-	{ "sprintf", C_FX_NONE }, { "srand", C_FX_NONE }, { "sscanf", C_FX_NONE },
-	{ "strcat", C_FX_NONE }, { "strchr", C_FX_NONE }, { "strcmp", C_FX_NONE },
-	{ "strcpy", C_FX_NONE }, { "strerror", C_FX_NONE }, { "strftime", C_FX_NONE },
-	{ "strlen", C_FX_NONE }, { "strncat", C_FX_NONE }, { "strncmp", C_FX_NONE },
-	{ "strncpy", C_FX_NONE }, { "strrchr", C_FX_NONE }, { "strstr", C_FX_NONE },
-	{ "strtol", C_FX_NONE }, { "strtoll", C_FX_NONE }, { "strtoul", C_FX_NONE },
-	{ "strtoull", C_FX_NONE }, { "system", C_FX_NONE }, { "time", C_FX_NONE },
-	{ "tolower", C_FX_NONE }, { "toupper", C_FX_NONE }, { "write", C_FX_NONE }
-};
-
-static uint8_t c_fx_kind (const char *sym)
+static void set_allocator_roles (Destroyer *d)
 {
-	for (uint32_t i = 0; i < sizeof(c_fx) / sizeof(c_fx[0]); i++)
-		if (strcmp(c_fx[i].name, sym) == 0) return c_fx[i].kind;
-	return 0xFF;
+	IR *ir = d->ir;
+
+	if (ir->alloc_fn == NO_REG) return;
+	IRFn *a = ir->fns + ir->alloc_fn;
+	IRFn *df = ir->fns + ir->dealloc_fn;
+
+	if (a->param_count != 1 || !fn_param_int_like(d, a)
+			|| type_kind(type_repr(a->ret_type)) != TK_PTR) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ fn_line(d, a), 1, 1 },
+				"'allocator' function '%.*s' must take a size argument"
+				" and return a pointer", (int)a->len, a->name);
+		return;
+	}
+	if (df->param_count != 1 || !fn_param_ptr_like(d, df)) {
+		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ fn_line(d, df), 1, 1 },
+				"'deallocator' function '%.*s' must take exactly one"
+				" pointer argument", (int)df->len, df->name);
+		return;
+	}
+
+	a->has_effects = 1;
+	a->effect_count = a->param_count;
+	if (!a->param_effects) {
+		a->param_effects = arena_alloc(ir->arena, a->effect_count ? a->effect_count : 1);
+		memset(a->param_effects, IR_EFFECT_NONE, a->effect_count ? a->effect_count : 1);
+	}
+	a->ret_effect = IR_RET_RELEASE;
+	a->ret_release = df->sym;
+	ensure_ret_annot(ir, a, 1);
+	a->ret_annot[0] = 1;
+	df->has_effects = 1;
+	df->effect_count = df->param_count;
+	if (!df->param_effects) {
+		df->param_effects = arena_alloc(ir->arena,
+				df->effect_count ? df->effect_count : 1);
+		memset(df->param_effects, IR_EFFECT_NONE,
+				df->effect_count ? df->effect_count : 1);
+	}
+	if (df->effect_count) df->param_effects[0] = IR_EFFECT_RELEASED;
 }
 
-static int c_fx_apply (IR *ir, IRFn *fn)
+static void resolve_global_releases (Destroyer *d)
 {
-	if (!fn->is_extern || !fn->sym) return 0;
-	uint8_t kind = c_fx_kind(fn->sym);
+	IR *ir = d->ir;
 
-	if (kind == 0xFF) return 0;
-	fn->has_effects = 1;
-	fn->effect_count = fn->param_count;
-	fn->param_effects = arena_alloc(ir->arena, fn->effect_count ? fn->effect_count : 1);
-	for (uint32_t i = 0; i < fn->effect_count; i++)
-		fn->param_effects[i] = IR_EFFECT_NONE;
-	if (fn->effect_count && (kind == C_FX_FREE || kind == C_FX_REALLOC))
-		fn->param_effects[0] = IR_EFFECT_FREED;
-	if (fn->effect_count && kind == C_FX_RETAIN)
-		fn->param_effects[0] = IR_EFFECT_ESCAPE;
-	fn->ret_effect = kind == C_FX_ALLOC || kind == C_FX_REALLOC
-			? IR_RET_FREE : IR_RET_NONE;
-	fn->vararg_effect = IR_EFFECT_NONE;
-	fn->has_vararg_effect = 1;
-	return 1;
+	for (uint32_t g = 0; g < ir->global_count; g++) {
+		const char *sym = ir->globals[g].release_sym;
+
+		if (!sym) continue;
+		ir->globals[g].release_sym = resolve_iface_sym(d, sym,
+				(uint16_t)strlen(sym), 1);
+	}
 }
 
 void compute_effects (Destroyer *d)
@@ -195,15 +637,16 @@ void compute_effects (Destroyer *d)
 	for (uint32_t f = 0; f < ir->fn_count; f++) {
 		IRFn *fn = ir->fns + f;
 
-		if (c_fx_apply(ir, fn)) continue;
 		if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) continue;
 		ASTNode *n = ir->ast->nodes + fn->decl;
 
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
 		if (n->type == NODE_FN_DEC && (n->flags & NODE_FLAG_METHOD))
 			set_self_effect(d, fn, n);
-		if (n->flags & NODE_FLAG_IMPORTED)
-			apply_iface(d, fn, n);
+		apply_decl_effects(d, fn);
 	}
+	set_allocator_roles(d);
+	resolve_global_releases(d);
 }
 
 static int summarizable (Destroyer *d, uint32_t f)
@@ -237,6 +680,12 @@ void summarize_effects (Destroyer *d)
 			if (summarizable(d, f)) changed |= analyze_summary(d, f);
 		if (!changed) break;
 	}
+	d->check_contracts = 1;
+	d->ident_count = 0;
+	d->insert_count = 0;
+	for (uint32_t f = 0; f < d->ir->fn_count; f++)
+		if (summarizable(d, f)) analyze_summary(d, f);
+	d->check_contracts = 0;
 	d->ident_count = 0;
 	d->insert_count = 0;
 }

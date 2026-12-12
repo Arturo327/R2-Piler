@@ -28,6 +28,10 @@ typedef struct R2iHeader {
 	size_t source_len;
 	const char *mod;
 	size_t mod_len;
+	const char *alloc_link;
+	size_t alloc_link_len;
+	const char *dealloc_link;
+	size_t dealloc_link_len;
 	uint16_t has_init;
 	uint16_t has_destroy;
 	const char **deps;
@@ -47,8 +51,6 @@ typedef struct ImportLoader {
 	uint32_t dir_count;
 	char *path_buf;
 	uint32_t path_cap;
-	IfaceFx *fx;
-	uint32_t fx_count;
 } ImportLoader;
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);

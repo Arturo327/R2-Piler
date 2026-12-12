@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: io.r2
 // target: x86-64-sysv
 // module: 2io
@@ -16,69 +16,47 @@ pub extern var stdout : _r2_n_2io_4FILE;
 
 pub extern var stderr : _r2_n_2io_4FILE;
 
-// effects path=none mode=none -ret=none
-pub extern fn fopen (path : ptr i8, mode : ptr i8) : _r2_n_2io_4FILE;
+pub extern fn fopen (path : borrow ptr i8, mode : borrow ptr i8) : own(fclose) _r2_n_2io_4FILE;
 
-// effects stream=freed -ret=none
-pub extern fn fclose (stream : _r2_n_2io_4FILE) : i32;
+pub extern fn fclose (stream : consume _r2_n_2io_4FILE) : i32;
 
-// effects fmt=none -vararg=none -ret=none
-pub extern fn printf (fmt : ptr i8, ...) : i32;
+pub extern fn printf (fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects stream=none fmt=none -vararg=none -ret=none
-pub extern fn fprintf (stream : _r2_n_2io_4FILE, fmt : ptr i8, ...) : i32;
+pub extern fn fprintf (stream : borrow _r2_n_2io_4FILE, fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects dst=none fmt=none -vararg=none -ret=none
-pub extern fn sprintf (dst : ptr i8, fmt : ptr i8, ...) : i32;
+pub extern fn sprintf (dst : borrow ptr i8, fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects dst=none n=none fmt=none -vararg=none -ret=none
-pub extern fn snprintf (dst : ptr i8, n : u64, fmt : ptr i8, ...) : i32;
+pub extern fn snprintf (dst : borrow ptr i8, n : u64, fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects fmt=none -vararg=none -ret=none
-pub extern fn scanf (fmt : ptr i8, ...) : i32;
+pub extern fn scanf (fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects stream=none fmt=none -vararg=none -ret=none
-pub extern fn fscanf (stream : _r2_n_2io_4FILE, fmt : ptr i8, ...) : i32;
+pub extern fn fscanf (stream : borrow _r2_n_2io_4FILE, fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects s=none fmt=none -vararg=none -ret=none
-pub extern fn sscanf (s : ptr i8, fmt : ptr i8, ...) : i32;
+pub extern fn sscanf (s : borrow ptr i8, fmt : borrow ptr i8, ... borrow) : i32;
 
-// effects s=none -ret=none
-pub extern fn puts (s : ptr i8) : i32;
+pub extern fn puts (s : borrow ptr i8) : i32;
 
-// effects c=none -ret=none
 pub extern fn putchar (c : i32) : i32;
 
-// effects s=none stream=none -ret=none
-pub extern fn fputs (s : ptr i8, stream : _r2_n_2io_4FILE) : i32;
+pub extern fn fputs (s : borrow ptr i8, stream : borrow _r2_n_2io_4FILE) : i32;
 
-// effects stream=none -ret=none
-pub extern fn fflush (stream : _r2_n_2io_4FILE) : i32;
+pub extern fn fflush (stream : borrow _r2_n_2io_4FILE) : i32;
 
-// effects -ret=none
 pub extern fn getchar () : i32;
 
-// effects dst=none n=none stream=none -ret=none
-pub extern fn fgets (dst : ptr i8, n : i32, stream : _r2_n_2io_4FILE) : ptr i8;
+pub extern fn fgets (dst : borrow ptr i8, n : i32, stream : borrow _r2_n_2io_4FILE) : ptr i8;
 
-// effects dst=none size=none n=none stream=none -ret=none
-pub extern fn fread (dst : ptr void, size : u64, n : u64, stream : _r2_n_2io_4FILE) : u64;
+pub extern fn fread (dst : borrow ptr void, size : u64, n : u64, stream : borrow _r2_n_2io_4FILE) : u64;
 
-// effects src=none size=none n=none stream=none -ret=none
-pub extern fn fwrite (src : ptr void, size : u64, n : u64, stream : _r2_n_2io_4FILE) : u64;
+pub extern fn fwrite (src : borrow ptr void, size : u64, n : u64, stream : borrow _r2_n_2io_4FILE) : u64;
 
-// effects stream=none offset=none whence=none -ret=none
-pub extern fn fseek (stream : _r2_n_2io_4FILE, offset : i64, whence : i32) : i32;
+pub extern fn fseek (stream : borrow _r2_n_2io_4FILE, offset : i64, whence : i32) : i32;
 
-// effects stream=none -ret=none
-pub extern fn ftell (stream : _r2_n_2io_4FILE) : i64;
+pub extern fn ftell (stream : borrow _r2_n_2io_4FILE) : i64;
 
-// effects stream=none -ret=none
-pub extern fn rewind (stream : _r2_n_2io_4FILE) : void;
+pub extern fn rewind (stream : borrow _r2_n_2io_4FILE) : void;
 
-// effects stream=none -ret=none
-pub extern fn feof (stream : _r2_n_2io_4FILE) : i32;
+pub extern fn feof (stream : borrow _r2_n_2io_4FILE) : i32;
 
-// effects s=none -ret=none
-pub extern fn perror (s : ptr i8) : void;
+pub extern fn perror (s : borrow ptr i8) : void;
 

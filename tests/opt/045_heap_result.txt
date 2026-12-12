@@ -59,7 +59,3 @@ extern fn exit(1 params, 0 regs) : void
 
 extern fn abort(0 params, 0 regs) : void
 
-extern fn malloc(1 params, 0 regs) : ptr void
-
-extern fn free(1 params, 0 regs) : void
-

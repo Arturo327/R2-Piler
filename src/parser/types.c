@@ -1,5 +1,7 @@
 #include "parser/common.h"
 
+#include <string.h>
+
 #define MAX_TYPE_RANK 16
 
 enum {
@@ -38,11 +40,15 @@ struct TypeSpec {
 		TypeId builtin;
 	};
 
+	const char *fx_fn;
+
 	uint16_t len;
 	uint16_t line;
 	uint16_t col;
+	uint16_t fx_fn_len;
 
 	uint8_t kind;
+	uint8_t fx;
 };
 
 static TypeId tok_to_datatype (TokenType t)
@@ -87,10 +93,13 @@ static TypeSpec *new_spec (Parser *p, uint8_t kind, Token t)
 	ts->base = NULL;
 	ts->str = NULL;
 	ts->dim = NO_NODE;
+	ts->fx_fn = NULL;
 	ts->len = t.len;
 	ts->line = t.line;
 	ts->col = t.col;
+	ts->fx_fn_len = 0;
 	ts->kind = kind;
+	ts->fx = FX_MARK_NONE;
 	ts->builtin = TYPE_VOID;
 	ts->sig = NULL;
 	return ts;
@@ -327,16 +336,69 @@ static TypeSpec *parse_type_suffixes (Parser *p, TypeSpec *ts, int no_suffix)
 	return ts;
 }
 
+static int fx_word (Token t)
+{
+	if (t.type != TOK_ID) return FX_MARK_NONE;
+	if (t.len == 6 && memcmp(t.str, "borrow", 6) == 0) return FX_MARK_BORROW;
+	if (t.len == 7 && memcmp(t.str, "consume", 7) == 0) return FX_MARK_CONSUME;
+	if (t.len == 3 && memcmp(t.str, "own", 3) == 0) return FX_MARK_OWNS;
+	return FX_MARK_NONE;
+}
+
+static int parse_fx_marker (Parser *p, const char **fn, uint16_t *fn_len)
+{
+	int mark = fx_word(p->curr);
+
+	*fn = NULL;
+	*fn_len = 0;
+	if (mark == FX_MARK_NONE) return 0;
+	advance(p);
+	if (mark != FX_MARK_OWNS || p->curr.type != TOK_LPAREN) return mark;
+	advance(p);
+	if (p->curr.type == TOK_DELETE || p->curr.type == TOK_DROP) {
+		*fn = p->curr.type == TOK_DELETE ? "delete" : "drop";
+		*fn_len = p->curr.type == TOK_DELETE ? 6 : 4;
+		advance(p);
+		consume(p, TOK_RPAREN, "expected ')' after 'own(...)'");
+		return mark;
+	}
+	if (!consume(p, TOK_ID, "expected a release function after 'own('")) return mark;
+	Token first = p->prev;
+	int ok;
+
+	*fn = qualify_name(p, first, fn_len, &ok);
+	consume(p, TOK_RPAREN, "expected ')' after the release function");
+	return mark;
+}
+
 static TypeSpec *parse_type_spec (Parser *p, int allow_void, int bare_fn, int no_suffix)
 {
 	TypeSpec *ts;
+	Token mark_tok = p->curr;
+	int mark = fx_word(mark_tok);
+	const char *fn = NULL;
+	uint16_t fn_len = 0;
+
 	if (!enter_depth(p, "type")) return NULL;
+	if (mark) {
+		mark = parse_fx_marker(p, &fn, &fn_len);
+		if (!(p->extern_params || p->fx_ret)) {
+			error_report(p->err, ERR_ERROR, token_loc(mark_tok),
+					"ownership markers are only allowed on function parameters and return types");
+			mark = 0;
+		}
+	}
 	ts = parse_type_atom(p, allow_void, bare_fn, no_suffix);
 	if (!ts) {
 		p->depth--;
 		return NULL;
 	}
 	ts = parse_type_suffixes(p, ts, no_suffix);
+	if (mark) {
+		ts->fx = (uint8_t)mark;
+		ts->fx_fn = fn;
+		ts->fx_fn_len = fn_len;
+	}
 	p->depth--;
 	return ts;
 }
@@ -430,6 +492,28 @@ static TypeId make_type_spec (Parser *p, TypeSpec *ts, uint32_t owner, uint16_t 
 	return TYPE_ERROR;
 }
 
+static void record_type_fx (Parser *p, uint32_t owner, TypeSpec *ts)
+{
+	uint16_t level = 0;
+
+	while (ts) {
+		if (ts->fx) {
+			if (p->type_fx_count == p->type_fx_cap) {
+				uint32_t old = p->type_fx_cap;
+
+				p->type_fx_cap = old ? old << 1 : 8;
+				p->type_fx = arena_realloc(p->arena, p->type_fx,
+						sizeof(TypeFx) * old, sizeof(TypeFx) * p->type_fx_cap);
+			}
+			p->type_fx[p->type_fx_count++] = (TypeFx){
+				owner, ts->fx_fn, ts->fx_fn_len, level, ts->fx };
+		}
+		if (ts->kind == TS_PTR || ts->kind == TS_ARRAY || ts->kind == TS_SLICE)
+			level++;
+		ts = ts->base;
+	}
+}
+
 TypeId parse_type (Parser *p, int allow_void, uint32_t owner, uint16_t *type_node)
 {
 	TypeSpec *ts = parse_type_spec(p, allow_void, 0, 0);
@@ -438,6 +522,7 @@ TypeId parse_type (Parser *p, int allow_void, uint32_t owner, uint16_t *type_nod
 		*type_node = NO_TYPE_NODE;
 		return TYPE_ERROR;
 	}
+	record_type_fx(p, owner, ts);
 	return make_type_spec(p, ts, owner, type_node);
 }
 

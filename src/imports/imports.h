@@ -19,26 +19,6 @@ typedef struct ImportedDecl {
 	uint16_t col;
 } ImportedDecl;
 
-#define IFACE_RET_MAX 4
-
-typedef struct IfaceFxParam {
-	const char *name;
-	uint16_t len;
-	uint8_t effect;
-} IfaceFxParam;
-
-typedef struct IfaceFx {
-	uint32_t node;
-	uint32_t line;
-	IfaceFxParam *params;
-	uint16_t param_count;
-	uint8_t ret[IFACE_RET_MAX];
-	uint8_t ret_count;
-	uint8_t has_vararg;
-	uint8_t vararg;
-	uint8_t unknown;
-} IfaceFx;
-
 typedef struct ImportModule {
 	const char *name;
 	uint16_t name_len;
@@ -46,6 +26,8 @@ typedef struct ImportModule {
 	const char *mod;
 	uint16_t mod_len;
 	char *source;
+	const char *alloc_link;
+	const char *dealloc_link;
 	uint32_t init_node;
 	uint32_t destroy_node;
 	ImportedDecl *items;

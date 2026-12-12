@@ -27,6 +27,11 @@ void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err
 	parser->depth = 0;
 	parser->at_root = 0;
 	parser->r2i_mode = 0;
+	parser->extern_params = 0;
+	parser->fx_ret = 0;
+	parser->type_fx = NULL;
+	parser->type_fx_count = 0;
+	parser->type_fx_cap = 0;
 
 	parser->ast.count = 0;
 	parser->ast.cap = 64;
@@ -55,6 +60,11 @@ void init_parser_shared (Parser *parser, Lexer *lexer, Arena *arena, ErrorReport
 	parser->depth = 0;
 	parser->at_root = 0;
 	parser->r2i_mode = 1;
+	parser->extern_params = 0;
+	parser->fx_ret = 0;
+	parser->type_fx = NULL;
+	parser->type_fx_count = 0;
+	parser->type_fx_cap = 0;
 	parser->ast = *ast;
 	parser->prev.type = TOK_NONE;
 	parser->curr.type = TOK_NONE;

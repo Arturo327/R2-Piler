@@ -30,6 +30,22 @@
 #define NODE_FLAG_VARARG 1
 #define NODE_FLAG_VARARG_TYPED 2
 #define NODE_FLAG_VARARG_LOWERED 4
+
+enum {
+	FX_MARK_NONE = 0,
+	FX_MARK_BORROW,
+	FX_MARK_CONSUME,
+	FX_MARK_OWNS
+};
+
+typedef struct TypeFx {
+	uint32_t node;
+	const char *fn;
+	uint16_t fn_len;
+	uint16_t level;
+	uint8_t mark;
+} TypeFx;
+
 #define NODE_FLAG_INDIRECT 8
 #define NODE_FLAG_CUSTOM_ALLOC 1
 #define IMPORT_LANG_C 1
@@ -67,6 +83,7 @@ typedef enum {
 	NODE_NEW, NODE_NEW_CTOR, NODE_DELETE, NODE_CTOR_CALL,			// heap/constructors
 	NODE_DROP, NODE_RESET, NODE_DEFER,					// lifetime
 	NODE_CLASS_DEC,	NODE_CLASS_EQ,						// classes
+	NODE_ALLOCATOR_DEC, NODE_DEALLOCATOR_DEC,				// default heap pair
 	NODE_COUNT
 } NodeType;
 
@@ -91,6 +108,7 @@ typedef struct ASTNode {
 
 	uint8_t type;
 	uint8_t op;
+	uint8_t fx;
 	uint16_t flags;
 	TypeId data_type;
 } ASTNode;

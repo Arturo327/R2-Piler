@@ -19,16 +19,22 @@ enum {
 enum {
 	IR_EFFECT_ESCAPE = 0,
 	IR_EFFECT_NONE,
-	IR_EFFECT_FREED,
+	IR_EFFECT_RELEASED,
 	IR_EFFECT_DROPPED,
 	IR_EFFECT_REINIT
 };
 
 enum {
 	IR_RET_NONE = 0,
-	IR_RET_FREE,
+	IR_RET_RELEASE,
 	IR_RET_DELETE,
 	IR_RET_DROP
+};
+
+enum {
+	IR_PARAM_ANNOTATED = 1,
+	IR_PARAM_CELL = 2,
+	IR_PARAM_WARNED = 4
 };
 
 typedef enum {
@@ -71,6 +77,8 @@ _Static_assert(sizeof(IRInstr) == 32, "IRInstr must stay 32 bytes");
 typedef struct IRFn {
 	char *name;
 	char *sym;
+	const char *ret_release;
+	const char **ret_releases;
 	TypeId *reg_types;
 	uint8_t *addressed;
 	uint8_t *reg_bits;
@@ -90,9 +98,17 @@ typedef struct IRFn {
 	uint32_t effect_count;
 
 	uint8_t *param_effects;
+	uint8_t *param_annot;
+	const char **param_releases;
+	uint8_t *param_cell;
+	TypeId *param_cell_type;
+	const char **param_cell_release;
+	uint8_t *ret_cell;
+	const char **ret_cell_release;
 	uint8_t *ret_effects;
 	uint8_t ret_effect;
 	uint8_t ret_count;
+	uint8_t *ret_annot;
 	uint8_t vararg_effect;
 	uint8_t has_vararg_effect;
 	uint8_t has_effects;
@@ -126,6 +142,7 @@ enum {
 typedef struct IRGlobal {
 	char *name;
 	char *sym;
+	const char *release_sym;
 	int64_t init;
 	uint16_t len;
 	TypeId type;
@@ -272,6 +289,12 @@ typedef struct IR {
 	uint32_t init_fn;
 	uint32_t fn_malloc;
 	uint32_t fn_free;
+	uint32_t alloc_sym;
+	uint32_t dealloc_sym;
+	const char *alloc_link;
+	const char *dealloc_link;
+	uint32_t alloc_fn;
+	uint32_t dealloc_fn;
 
 	uint32_t *init_deps;
 	uint32_t init_dep_count;
@@ -339,6 +362,10 @@ typedef struct IR {
 	IRDebug debug;
 	AST *ast;
 	SymbolTable *symtab;
+	GlobalRelease *global_releases;
+	uint32_t global_release_count;
+	TypeFx *type_fx;
+	uint32_t type_fx_count;
 } IR;
 
 static inline int get_srcs (IRInstr *in, uint32_t *out[3])

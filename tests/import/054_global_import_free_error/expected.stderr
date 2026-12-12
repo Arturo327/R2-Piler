@@ -1,4 +1,4 @@
-app.r2:5:1: ERROR: cannot free global '_r2_pv_4glib_1g': its lifetime is managed by the compiler
+app.r2:5:1: ERROR: cannot release global '_r2_pv_4glib_1g': its lifetime is managed by the compiler
       5 |         delete glib::g;
         | ^~~~~~~~
 1 error, 0 warnings

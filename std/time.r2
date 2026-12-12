@@ -9,13 +9,13 @@
 
 module "time";
 
-pub extern fn time (out : ptr i64) : i64;
+pub extern fn time (out : borrow ptr i64) : i64;
 pub extern fn clock () : i64;
 
 // Las funciones que toman structs de <time.h> reciben el puntero como
 // `ptr void` (handle opaco). Se les puede pasar `$mi_struct` siempre que la
 // struct local tenga el layout de C; así el módulo no fija su representación.
-pub extern fn strftime (dst : ptr i8, n : u64, fmt : ptr i8, tm : ptr void) : u64;
-pub extern fn mktime (tm : ptr void) : i64;
-pub extern fn gettimeofday (tv : ptr void, tz : ptr void) : i32;
-pub extern fn nanosleep (req : ptr void, rem : ptr void) : i32;
+pub extern fn strftime (dst : borrow ptr i8, n : u64, fmt : borrow ptr i8, tm : borrow ptr void) : u64;
+pub extern fn mktime (tm : borrow ptr void) : i64;
+pub extern fn gettimeofday (tv : borrow ptr void, tz : borrow ptr void) : i32;
+pub extern fn nanosleep (req : borrow ptr void, rem : borrow ptr void) : i32;

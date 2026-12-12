@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -8,18 +8,15 @@
 // depends:
 // total_imports:
 
-// effects x=none -ret=none
 export fn c_entry (x : i32) : i32;
 
 export var c_count : i64;
 
 export arr c_table : i64[2];
 
-// effects s=none -ret=none
 pub extern fn puts (s : ptr i8) : i32;
 
 pub extern var errno : i32;
 
-// effects -ret=none
 pub fn _r2_pf_1a_4main_0 () : i64;
 

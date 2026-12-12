@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: unistd.r2
 // target: x86-64-sysv
 // module: 6unistd
@@ -8,18 +8,13 @@
 // depends:
 // total_imports:
 
-// effects fd=none buf=none n=none -ret=none
-pub extern fn read (fd : i32, buf : ptr void, n : u64) : i64;
+pub extern fn read (fd : i32, buf : borrow ptr void, n : u64) : i64;
 
-// effects fd=none buf=none n=none -ret=none
-pub extern fn write (fd : i32, buf : ptr void, n : u64) : i64;
+pub extern fn write (fd : i32, buf : borrow ptr void, n : u64) : i64;
 
-// effects path=none flags=none -vararg=none -ret=none
-pub extern fn open (path : ptr i8, flags : i32, ...) : i32;
+pub extern fn open (path : borrow ptr i8, flags : i32, ... borrow) : i32;
 
-// effects fd=none -ret=none
 pub extern fn close (fd : i32) : i32;
 
-// effects seconds=none -ret=none
 pub extern fn sleep (seconds : u32) : u32;
 

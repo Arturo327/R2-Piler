@@ -173,6 +173,8 @@ static int compile_sema (Compiler *c, CompilerOpts *opts)
 		print_err_count(c);
 		return 1;
 	}
+	c->sema.type_fx = c->parser.type_fx;
+	c->sema.type_fx_count = c->parser.type_fx_count;
 	sema_run(&c->sema);
 	cimport_post_sema(c);
 

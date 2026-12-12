@@ -1,58 +1,44 @@
-// r2i v3
+// r2i v4
 // source: stdlib.r2
 // target: x86-64-sysv
 // module: 6stdlib
 // has_dynamic_init: 0
 // has_destroy: 0
 // imports:
+// allocator: malloc
+// deallocator: free
 // depends:
 // total_imports:
 
-// effects n=none -ret=free
-pub extern fn malloc (n : u64) : ptr void;
+pub extern fn malloc (n : u64) : own ptr void;
 
-// effects n=none size=none -ret=free
-pub extern fn calloc (n : u64, size : u64) : ptr void;
+pub extern fn calloc (n : u64, size : u64) : own ptr void;
 
-// effects p=freed n=none -ret=free
-pub extern fn realloc (p : ptr void, n : u64) : ptr void;
+pub extern fn realloc (p : consume ptr void, n : u64) : own ptr void;
 
-// effects p=freed -ret=none
-pub extern fn free (p : ptr void) : void;
+pub extern fn free (p : consume ptr void) : void;
 
-// effects s=none -ret=none
-pub extern fn atoi (s : ptr i8) : i32;
+pub extern fn atoi (s : borrow ptr i8) : i32;
 
-// effects s=none -ret=none
-pub extern fn atol (s : ptr i8) : i64;
+pub extern fn atol (s : borrow ptr i8) : i64;
 
-// effects name=none -ret=none
-pub extern fn getenv (name : ptr i8) : ptr i8;
+pub extern fn getenv (name : borrow ptr i8) : ptr i8;
 
-// effects s=none end=none base=none -ret=none
-pub extern fn strtol (s : ptr i8, end : ptr ptr i8, base : i32) : i64;
+pub extern fn strtol (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : i64;
 
-// effects s=none end=none base=none -ret=none
-pub extern fn strtoul (s : ptr i8, end : ptr ptr i8, base : i32) : u64;
+pub extern fn strtoul (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : u64;
 
-// effects s=none end=none base=none -ret=none
-pub extern fn strtoll (s : ptr i8, end : ptr ptr i8, base : i32) : i64;
+pub extern fn strtoll (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : i64;
 
-// effects s=none end=none base=none -ret=none
-pub extern fn strtoull (s : ptr i8, end : ptr ptr i8, base : i32) : u64;
+pub extern fn strtoull (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : u64;
 
-// effects base=none n=none size=none cmp=none -ret=none
-pub extern fn qsort (base : ptr void, n : u64, size : u64, cmp : ptr fn(ptr void, ptr void) : i32) : void;
+pub extern fn qsort (base : borrow ptr void, n : u64, size : u64, cmp : borrow ptr fn(ptr void, ptr void) : i32) : void;
 
-// effects key=none base=none n=none size=none cmp=none -ret=none
-pub extern fn bsearch (key : ptr void, base : ptr void, n : u64, size : u64, cmp : ptr fn(ptr void, ptr void) : i32) : ptr void;
+pub extern fn bsearch (key : borrow ptr void, base : borrow ptr void, n : u64, size : u64, cmp : borrow ptr fn(ptr void, ptr void) : i32) : ptr void;
 
-// effects cmd=none -ret=none
-pub extern fn system (cmd : ptr i8) : i32;
+pub extern fn system (cmd : borrow ptr i8) : i32;
 
-// effects code=none -ret=none
 pub extern fn exit (code : i32) : void;
 
-// effects -ret=none
 pub extern fn abort () : void;
 

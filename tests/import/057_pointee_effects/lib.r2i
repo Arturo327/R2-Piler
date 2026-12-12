@@ -1,0 +1,13 @@
+// r2i v4
+// source: lib.r2
+// target: x86-64-sysv
+// module: 3lib
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+
+export fn fill (pp : ptr own ptr i64) : void;
+
+export fn drop_inner (pp : ptr consume ptr i64) : void;
+
+export fn get_slot () : ptr own ptr i64;

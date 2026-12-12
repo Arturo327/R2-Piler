@@ -22,39 +22,39 @@ pub extern var stdout : FILE;
 pub extern var stderr : FILE;
 
 // apertura y cierre de flujos
-pub extern fn fopen (path : ptr i8, mode : ptr i8) : FILE;
-pub extern fn fclose (stream : FILE) : i32;
+pub extern fn fopen (path : borrow ptr i8, mode : borrow ptr i8) : own(fclose) FILE;
+pub extern fn fclose (stream : consume FILE) : i32;
 
 // salida formateada
-pub extern fn printf (fmt : ptr i8, ...) : i32;
-pub extern fn fprintf (stream : FILE, fmt : ptr i8, ...) : i32;
-pub extern fn sprintf (dst : ptr i8, fmt : ptr i8, ...) : i32;
-pub extern fn snprintf (dst : ptr i8, n : u64, fmt : ptr i8, ...) : i32;
+pub extern fn printf (fmt : borrow ptr i8, ... borrow) : i32;
+pub extern fn fprintf (stream : borrow FILE, fmt : borrow ptr i8, ... borrow) : i32;
+pub extern fn sprintf (dst : borrow ptr i8, fmt : borrow ptr i8, ... borrow) : i32;
+pub extern fn snprintf (dst : borrow ptr i8, n : u64, fmt : borrow ptr i8, ... borrow) : i32;
 
 // entrada formateada (los extra son sin comprobar, como en C)
-pub extern fn scanf (fmt : ptr i8, ...) : i32;
-pub extern fn fscanf (stream : FILE, fmt : ptr i8, ...) : i32;
-pub extern fn sscanf (s : ptr i8, fmt : ptr i8, ...) : i32;
+pub extern fn scanf (fmt : borrow ptr i8, ... borrow) : i32;
+pub extern fn fscanf (stream : borrow FILE, fmt : borrow ptr i8, ... borrow) : i32;
+pub extern fn sscanf (s : borrow ptr i8, fmt : borrow ptr i8, ... borrow) : i32;
 
 // salida sin formato
-pub extern fn puts (s : ptr i8) : i32;
+pub extern fn puts (s : borrow ptr i8) : i32;
 pub extern fn putchar (c : i32) : i32;
-pub extern fn fputs (s : ptr i8, stream : FILE) : i32;
-pub extern fn fflush (stream : FILE) : i32;
+pub extern fn fputs (s : borrow ptr i8, stream : borrow FILE) : i32;
+pub extern fn fflush (stream : borrow FILE) : i32;
 
 // entrada
 pub extern fn getchar () : i32;
-pub extern fn fgets (dst : ptr i8, n : i32, stream : FILE) : ptr i8;
+pub extern fn fgets (dst : borrow ptr i8, n : i32, stream : borrow FILE) : ptr i8;
 
 // lectura y escritura en bloques (size_t -> u64)
-pub extern fn fread (dst : ptr void, size : u64, n : u64, stream : FILE) : u64;
-pub extern fn fwrite (src : ptr void, size : u64, n : u64, stream : FILE) : u64;
+pub extern fn fread (dst : borrow ptr void, size : u64, n : u64, stream : borrow FILE) : u64;
+pub extern fn fwrite (src : borrow ptr void, size : u64, n : u64, stream : borrow FILE) : u64;
 
 // posicionamiento y estado del flujo (long -> i64)
-pub extern fn fseek (stream : FILE, offset : i64, whence : i32) : i32;
-pub extern fn ftell (stream : FILE) : i64;
-pub extern fn rewind (stream : FILE) : void;
-pub extern fn feof (stream : FILE) : i32;
+pub extern fn fseek (stream : borrow FILE, offset : i64, whence : i32) : i32;
+pub extern fn ftell (stream : borrow FILE) : i64;
+pub extern fn rewind (stream : borrow FILE) : void;
+pub extern fn feof (stream : borrow FILE) : i32;
 
 // diagnósticos
-pub extern fn perror (s : ptr i8) : void;
+pub extern fn perror (s : borrow ptr i8) : void;

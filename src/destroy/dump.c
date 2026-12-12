@@ -19,8 +19,9 @@ static void ident_action (const Ident *id, char *out, size_t cap)
 
 	if (id->escaped) snprintf(out, cap, "%s escaped", kind);
 	else if (id->released) snprintf(out, cap, "%s released", kind);
-	else if (ident_free(id) && ident_destroy(id)) snprintf(out, cap, "%s free+destroy", kind);
-	else if (ident_free(id)) snprintf(out, cap, "%s free", kind);
+	else if (ident_pointee(id)) snprintf(out, cap, "%s pointee", kind);
+	else if (ident_owned(id) && ident_destroy(id)) snprintf(out, cap, "%s free+destroy", kind);
+	else if (ident_owned(id)) snprintf(out, cap, "%s free", kind);
 	else if (ident_destroy(id)) snprintf(out, cap, "%s destroy", kind);
 	else snprintf(out, cap, "%s", kind);
 }
@@ -29,7 +30,7 @@ static const char *param_effect_name (uint8_t e)
 {
 	switch (e)
 	{
-	case IR_EFFECT_FREED: return "freed";
+	case IR_EFFECT_RELEASED: return "released";
 	case IR_EFFECT_DROPPED: return "dropped";
 	case IR_EFFECT_REINIT: return "reinit";
 	case IR_EFFECT_NONE: return "none";
@@ -41,7 +42,7 @@ static const char *ret_effect_name (uint8_t e)
 {
 	switch (e)
 	{
-	case IR_RET_FREE: return "free";
+	case IR_RET_RELEASE: return "release";
 	case IR_RET_DELETE: return "delete";
 	case IR_RET_DROP: return "drop";
 	default: return "none";
@@ -89,7 +90,7 @@ static void dump_inserts (Destroyer *d)
 		Ident *id = d->idents + in->ident;
 		char act[32];
 
-		if (!ident_free(id) && !ident_destroy(id)) continue;
+		if (!ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
 		ident_action(id, act, sizeof(act));
 		printf("insert %u: fn %u, %s id %u %s+%u\n", n++, in->fn, act, in->ident, in->before ? "before " : "at ", in->point);
 	}

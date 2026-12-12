@@ -262,7 +262,8 @@ static void check_root (Sema *s)
 		else if (n->type != NODE_ENUM_DEC && n->type != NODE_TYPE_DEC
 				&& n->type != NODE_NEWTYPE_DEC && n->type != NODE_EXTERN_VAR_DEC
 				&& n->type != NODE_STRUCT_DEC && n->type != NODE_CLASS_DEC
-				&& n->type != NODE_IMPORT_DEC && n->type != NODE_FROM_DEC)
+				&& n->type != NODE_IMPORT_DEC && n->type != NODE_FROM_DEC
+				&& n->type != NODE_ALLOCATOR_DEC && n->type != NODE_DEALLOCATOR_DEC)
 			error_report(s->err, ERR_ERROR, node_loc(n),
 					"only variable, function, enum and type declarations are allowed at the top level");
 		idx = n->next_bro;
@@ -844,6 +845,181 @@ static void warn_unused_top (Sema *s)
 	}
 }
 
+typedef struct PairPick {
+	uint32_t module;
+	int found;
+	int warn;
+} PairPick;
+
+static void alloc_cand (Sema *s, uint32_t node, uint32_t *found, uint32_t *count)
+{
+	ASTNode *n = s->ast->nodes + node;
+
+	if (n->sym == NO_SYMBOL) return;
+	if (!(n->flags & (NODE_FLAG_PUB | NODE_FLAG_EXPORT))
+			&& n->type != NODE_EXTERN_FN_DEC) return;
+	if (n->child == NO_NODE) return;
+	ASTNode *args = s->ast->nodes + n->child;
+	uint32_t first = args->child;
+
+	if (first == NO_NODE || s->ast->nodes[first].next_bro != NO_NODE) return;
+	*found = node;
+	(*count)++;
+}
+
+static void alloc_scan_local (Sema *s, const char *name, uint16_t len,
+		uint32_t *found, uint32_t *count)
+{
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		ASTNode *n = s->ast->nodes + idx;
+
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
+		if (n->flags & NODE_FLAG_IMPORTED) continue;
+		if (!n->str || n->len != len || memcmp(n->str, name, len)) continue;
+		alloc_cand(s, idx, found, count);
+	}
+}
+
+static void alloc_scan_module (Sema *s, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *found, uint32_t *count)
+{
+	for (uint16_t i = 0; i < m->item_count; i++) {
+		ImportedDecl *it = m->items + i;
+
+		if (it->len != len || memcmp(it->name, name, len)) continue;
+		ASTNode *n = s->ast->nodes + it->node;
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
+		alloc_cand(s, it->node, found, count);
+	}
+}
+
+static uint32_t alloc_resolve_fn (Sema *s, ASTNode *decl)
+{
+	uint32_t found = NO_NODE;
+	uint32_t count = 0;
+	uint32_t mod = 0;
+	uint16_t sep = 0;
+
+	if (imports_qualified_module(s, decl->str, decl->len, &mod, &sep)) {
+		alloc_scan_module(s, s->modules + mod, decl->str + sep + 2,
+				(uint16_t)(decl->len - sep - 2), &found, &count);
+	} else {
+		alloc_scan_local(s, decl->str, decl->len, &found, &count);
+		ImportedDecl *item;
+		uint32_t m;
+
+		if (!count && imports_bound_item(s, decl->str, decl->len, &m, &item))
+			alloc_scan_module(s, s->modules + m, decl->str, decl->len,
+					&found, &count);
+	}
+	if (count != 1) {
+		error_report(s->err, ERR_ERROR, node_loc(decl),
+				count ? "ambiguous function '%.*s' in allocator declaration"
+				: "unknown function '%.*s' in allocator declaration",
+				(int)decl->len, decl->str);
+		return NO_SYMBOL;
+	}
+	return s->ast->nodes[found].sym;
+}
+
+static uint32_t find_root_type (Sema *s, uint8_t type)
+{
+	uint32_t found = NO_NODE;
+
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		if (s->ast->nodes[idx].type != type) continue;
+		if (found != NO_NODE) {
+			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+					"duplicate allocator declaration");
+			return found;
+		}
+		found = idx;
+	}
+	return found;
+}
+
+static int own_allocator (Sema *s, uint32_t *a, uint32_t *d)
+{
+	uint32_t anode = find_root_type(s, NODE_ALLOCATOR_DEC);
+	uint32_t dnode = find_root_type(s, NODE_DEALLOCATOR_DEC);
+
+	if (anode == NO_NODE && dnode == NO_NODE) return 0;
+	if (anode == NO_NODE || dnode == NO_NODE) {
+		ASTNode *n = s->ast->nodes + (anode != NO_NODE ? anode : dnode);
+
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'allocator' and 'deallocator' must be declared together");
+		*a = *d = NO_SYMBOL;
+		return 1;
+	}
+	*a = alloc_resolve_fn(s, s->ast->nodes + anode);
+	*d = alloc_resolve_fn(s, s->ast->nodes + dnode);
+	return 1;
+}
+
+static int import_pair (Sema *s, int direct, PairPick *pick)
+{
+	for (uint32_t m = 0; m < s->module_count; m++) {
+		ImportModule *mod = s->modules + m;
+
+		if (mod->direct != direct || !mod->alloc_link || !mod->dealloc_link)
+			continue;
+		if (!pick->found) {
+			pick->found = 1;
+			pick->module = m;
+			continue;
+		}
+		ImportModule *first = s->modules + pick->module;
+
+		if (strcmp(first->alloc_link, mod->alloc_link) != 0
+				|| strcmp(first->dealloc_link, mod->dealloc_link) != 0)
+			pick->warn = 1;
+	}
+	return pick->found;
+}
+
+static ASTNode *first_heap_use (Sema *s)
+{
+	for (uint32_t i = 0; i < s->ast->count; i++) {
+		ASTNode *n = s->ast->nodes + i;
+
+		if (n->type == NODE_NEW || n->type == NODE_DELETE) return n;
+	}
+	return NULL;
+}
+
+static void sema_resolve_allocator (Sema *s)
+{
+	uint32_t a = NO_SYMBOL;
+	uint32_t d = NO_SYMBOL;
+	PairPick pick = {0};
+
+	s->alloc_sym = NO_SYMBOL;
+	s->dealloc_sym = NO_SYMBOL;
+	if (own_allocator(s, &a, &d)) {
+		s->alloc_sym = a;
+		s->dealloc_sym = d;
+		s->has_alloc_pair = a != NO_SYMBOL && d != NO_SYMBOL;
+		return;
+	}
+	if (!import_pair(s, 1, &pick) && !import_pair(s, 0, &pick)) return;
+	ImportModule *m = s->modules + pick.module;
+
+	s->alloc_link = m->alloc_link;
+	s->dealloc_link = m->dealloc_link;
+	s->alloc_module = pick.module;
+	s->has_alloc_pair = 1;
+	if (!pick.warn) return;
+	ASTNode *use = first_heap_use(s);
+
+	if (!use) return;
+	error_report(s->err, ERR_WARNING, node_loc(use),
+			"multiple allocator/deallocator pairs imported; using '%.*s'",
+			(int)m->name_len, m->name);
+}
+
 void sema_run (Sema *s)
 {
 	reserve_cast_nodes(s);
@@ -856,6 +1032,7 @@ void sema_run (Sema *s)
 	sema_resolve_types_retry(s);
 	types_refresh_const();
 	decl_globals(s);
+	sema_resolve_allocator(s);
 	bind_enums(s);
 	types_refresh_const();
 	types_freeze();

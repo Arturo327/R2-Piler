@@ -20,7 +20,7 @@ typedef struct Ident {
 	uint32_t root;
 
 	uint8_t kind;
-	uint8_t needs_free;
+	uint8_t owned;
 	uint8_t inited;
 	uint8_t dropped;
 	uint8_t escaped;
@@ -33,9 +33,13 @@ typedef struct Ident {
 	uint8_t multi;
 	uint8_t stored;
 	uint8_t module_end;
+	uint8_t exit_scheduled;
 
 	const char *by;
+	const char *release_sym;
+	TypeId cell_type;
 	uint16_t by_len;
+	uint8_t pointee_owned;
 } Ident;
 
 typedef struct Insertion {
@@ -49,6 +53,8 @@ typedef struct Insertion {
 	uint8_t before;
 	uint8_t cell;
 	uint8_t global;
+	uint8_t space;
+	uint8_t edge;
 } Insertion;
 
 typedef struct Destroyer {
@@ -60,20 +66,27 @@ typedef struct Destroyer {
 	Insertion *inserts;
 	uint32_t insert_count;
 	uint32_t insert_cap;
-	uint32_t free_fn;
 	int32_t *global_ids;
 	uint32_t global_count;
+	uint32_t ret_stride_max;
+	uint8_t *cap_warned;
+	int check_contracts;
 } Destroyer;
 
-static inline int ident_free (const Ident *id)
+static inline int ident_owned (const Ident *id)
 {
-	return id->needs_free && !id->escaped && !id->released;
+	return id->owned && !id->escaped && !id->released;
 }
 
 static inline int ident_destroy (const Ident *id)
 {
 	return id->inited && id->destroy_sym != NO_SYMBOL
 			&& !id->dropped && !id->escaped && !id->released;
+}
+
+static inline int ident_pointee (const Ident *id)
+{
+	return id->pointee_owned && !id->escaped && !id->released;
 }
 
 void init_destroyer (Destroyer *d, IR *ir, Sema *sema);

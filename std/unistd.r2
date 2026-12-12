@@ -10,9 +10,9 @@
 module "unistd";
 
 // descriptores
-pub extern fn read (fd : i32, buf : ptr void, n : u64) : i64;
-pub extern fn write (fd : i32, buf : ptr void, n : u64) : i64;
-pub extern fn open (path : ptr i8, flags : i32, ...) : i32;
+pub extern fn read (fd : i32, buf : borrow ptr void, n : u64) : i64;
+pub extern fn write (fd : i32, buf : borrow ptr void, n : u64) : i64;
+pub extern fn open (path : borrow ptr i8, flags : i32, ... borrow) : i32;
 pub extern fn close (fd : i32) : i32;
 
 // suspensión (segundos, devuelve los segundos que quedaron)

@@ -1,5 +1,7 @@
 #include "parser/common.h"
 
+#include <string.h>
+
 #define FOR_MAX_DIM 8
 
 uint32_t parse_brace_init (Parser *p);
@@ -567,6 +569,12 @@ static uint32_t parse_expr_statement (Parser *p)
 
 uint32_t parse_statement_inner (Parser *p, int root)
 {
+	if (root && p->curr.type == TOK_ID) {
+		int alloc = p->curr.len == 9 && memcmp(p->curr.str, "allocator", 9) == 0;
+
+		if (alloc || (p->curr.len == 11 && memcmp(p->curr.str, "deallocator", 11) == 0))
+			return parse_alloc_decl(p);
+	}
 	switch (p->curr.type)
 	{
 	case TOK_IMPORT: return parse_import(p, root);

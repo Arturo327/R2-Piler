@@ -1,6 +1,8 @@
 #include "ir/ir.h"
 #include "ir/internal.h"
 
+#include <string.h>
+
 uint32_t ir_libc_fn (IR *ir, int is_free)
 {
 	uint32_t *slot = is_free ? &ir->fn_free : &ir->fn_malloc;
@@ -16,12 +18,36 @@ uint32_t ir_libc_fn (IR *ir, int is_free)
 	fn.is_extern = 1;
 	fn.decl = NO_NODE;
 	fn.has_effects = 1;
-	fn.ret_effect = is_free ? IR_RET_NONE : IR_RET_FREE;
+	fn.ret_effect = is_free ? IR_RET_NONE : IR_RET_RELEASE;
 	fn.effect_count = 1;
 	fn.param_effects = arena_alloc(ir->arena, sizeof(uint8_t));
-	fn.param_effects[0] = is_free ? IR_EFFECT_FREED : IR_EFFECT_ESCAPE;
+	fn.param_effects[0] = is_free ? IR_EFFECT_RELEASED : IR_EFFECT_ESCAPE;
 	*slot = push_fn(ir, &fn);
 	return *slot;
+}
+
+void ir_resolve_allocator (IR *ir)
+{
+	if (ir->alloc_sym != NO_SYMBOL && ir->dealloc_sym != NO_SYMBOL) {
+		Symbol *a = ir->symtab->symbols + ir->alloc_sym;
+		Symbol *d = ir->symtab->symbols + ir->dealloc_sym;
+
+		ir->alloc_fn = a->ir_id;
+		ir->dealloc_fn = d->ir_id;
+	} else if (ir->alloc_link && ir->dealloc_link) {
+		for (uint32_t i = 0; i < ir->fn_count; i++)
+			if (strcmp(ir->fns[i].sym, ir->alloc_link) == 0) {
+				ir->alloc_fn = i;
+				break;
+			}
+		for (uint32_t i = 0; i < ir->fn_count; i++)
+			if (strcmp(ir->fns[i].sym, ir->dealloc_link) == 0) {
+				ir->dealloc_fn = i;
+				break;
+			}
+	}
+	if (ir->alloc_fn == NO_REG || ir->dealloc_fn == NO_REG)
+		ir->alloc_fn = ir->dealloc_fn = NO_REG;
 }
 
 static uint32_t new_dim_reg (IR *ir, ASTNode *n)
@@ -57,7 +83,7 @@ static uint32_t gen_new_ptr (IR *ir, ASTNode *n, uint32_t *lens)
 	if (custom) return ptr;
 
 	make_arg(ir, size, 0);
-	return make_call(ir, ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
+	return make_call(ir, ir->alloc_fn != NO_REG ? ir->alloc_fn : ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
 }
 
 uint32_t gen_new_desc (IR *ir, ASTNode *n)
@@ -107,7 +133,7 @@ uint32_t gen_new_ctor (IR *ir, ASTNode *n)
 		uint32_t size = make_const(ir, types[base].size, TYPE_i64);
 
 		make_arg(ir, size, 0);
-		ptr = make_call(ir, ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
+		ptr = make_call(ir, ir->alloc_fn != NO_REG ? ir->alloc_fn : ir_libc_fn(ir, 0), 1, type_ptr_to(TYPE_VOID));
 	}
 	return gen_ctor_call(ir, n, ptr);
 }
@@ -153,5 +179,5 @@ void gen_delete (IR *ir, ASTNode *n)
 
 	gen_destroy_call(ir, n->sym, ptr);
 	make_arg(ir, ptr, 0);
-	make_call(ir, ir_libc_fn(ir, 1), 1, TYPE_VOID);
+	make_call(ir, ir->dealloc_fn != NO_REG ? ir->dealloc_fn : ir_libc_fn(ir, 1), 1, TYPE_VOID);
 }

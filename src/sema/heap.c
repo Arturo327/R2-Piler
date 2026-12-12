@@ -19,7 +19,7 @@ static int stdlib_imported (Sema *s)
 
 static void require_stdlib (Sema *s, ASTNode *n, const char *what)
 {
-	if (stdlib_imported(s)) return;
+	if (s->has_alloc_pair || stdlib_imported(s)) return;
 	error_report(s->err, ERR_ERROR, node_loc(n),
 			"'%s' requires the R2 standard library; add 'import \"stdlib\";'", what);
 }

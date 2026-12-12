@@ -10,28 +10,28 @@
 module "string";
 
 // longitud y comparación
-pub extern fn strlen (s : ptr i8) : u64;
-pub extern fn strcmp (a : ptr i8, b : ptr i8) : i32;
-pub extern fn strncmp (a : ptr i8, b : ptr i8, n : u64) : i32;
+pub extern fn strlen (s : borrow ptr i8) : u64;
+pub extern fn strcmp (a : borrow ptr i8, b : borrow ptr i8) : i32;
+pub extern fn strncmp (a : borrow ptr i8, b : borrow ptr i8, n : u64) : i32;
 
 // copia y concatenación
-pub extern fn strcpy (dst : ptr i8, src : ptr i8) : ptr i8;
-pub extern fn strncpy (dst : ptr i8, src : ptr i8, n : u64) : ptr i8;
-pub extern fn strcat (dst : ptr i8, src : ptr i8) : ptr i8;
-pub extern fn strncat (dst : ptr i8, src : ptr i8, n : u64) : ptr i8;
+pub extern fn strcpy (dst : borrow ptr i8, src : borrow ptr i8) : ptr i8;
+pub extern fn strncpy (dst : borrow ptr i8, src : borrow ptr i8, n : u64) : ptr i8;
+pub extern fn strcat (dst : borrow ptr i8, src : borrow ptr i8) : ptr i8;
+pub extern fn strncat (dst : borrow ptr i8, src : borrow ptr i8, n : u64) : ptr i8;
 
 // búsqueda
-pub extern fn strchr (s : ptr i8, c : i32) : ptr i8;
-pub extern fn strrchr (s : ptr i8, c : i32) : ptr i8;
-pub extern fn strstr (s : ptr i8, sub : ptr i8) : ptr i8;
-pub extern fn memchr (s : ptr void, c : i32, n : u64) : ptr void;
+pub extern fn strchr (s : borrow ptr i8, c : i32) : ptr i8;
+pub extern fn strrchr (s : borrow ptr i8, c : i32) : ptr i8;
+pub extern fn strstr (s : borrow ptr i8, sub : borrow ptr i8) : ptr i8;
+pub extern fn memchr (s : borrow ptr void, c : i32, n : u64) : ptr void;
 
 // dividir en tokens y describir errores
-pub extern fn strtok (s : ptr i8, delim : ptr i8) : ptr i8;
+pub extern fn strtok (s : ptr i8, delim : borrow ptr i8) : ptr i8;
 pub extern fn strerror (errnum : i32) : ptr i8;
 
 // memoria en bruto
-pub extern fn memcpy (dst : ptr void, src : ptr void, n : u64) : ptr void;
-pub extern fn memmove (dst : ptr void, src : ptr void, n : u64) : ptr void;
-pub extern fn memset (dst : ptr void, c : i32, n : u64) : ptr void;
-pub extern fn memcmp (a : ptr void, b : ptr void, n : u64) : i32;
+pub extern fn memcpy (dst : borrow ptr void, src : borrow ptr void, n : u64) : ptr void;
+pub extern fn memmove (dst : borrow ptr void, src : borrow ptr void, n : u64) : ptr void;
+pub extern fn memset (dst : borrow ptr void, c : i32, n : u64) : ptr void;
+pub extern fn memcmp (a : borrow ptr void, b : borrow ptr void, n : u64) : i32;

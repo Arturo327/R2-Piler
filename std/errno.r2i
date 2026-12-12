@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: errno.r2
 // target: x86-64-sysv
 // module: 5errno
@@ -8,6 +8,5 @@
 // depends:
 // total_imports:
 
-// effects -ret=none
 pub extern fn __errno_location () : ptr i32;
 

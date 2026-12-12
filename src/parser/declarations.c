@@ -3,6 +3,14 @@
 
 #include <string.h>
 
+static int marker_token (Token t)
+{
+	if (t.type != TOK_ID) return FX_MARK_NONE;
+	if (t.len == 6 && memcmp(t.str, "borrow", 6) == 0) return FX_MARK_BORROW;
+	if (t.len == 7 && memcmp(t.str, "consume", 7) == 0) return FX_MARK_CONSUME;
+	return FX_MARK_NONE;
+}
+
 static uint32_t parse_param (Parser *p, int *typed)
 {
 	uint16_t line = p->curr.line;
@@ -71,6 +79,10 @@ static uint32_t parse_args_dec (Parser *p)
 		if (p->curr.type == TOK_ELLIPSIS) {
 			variadic = 1;
 			advance(p);
+			if (p->extern_params && marker_token(p->curr)) {
+				p->ast.nodes[args].fx = (uint8_t)marker_token(p->curr);
+				advance(p);
+			}
 			if (p->curr.type != TOK_RPAREN && !p->panic_mode)
 				error_report(p->err, ERR_ERROR, token_loc(p->prev),
 						"a typed variadic parameter must be named ('name : ...Type')");
@@ -83,6 +95,10 @@ static uint32_t parse_args_dec (Parser *p)
 	if (last == NO_NODE && p->curr.type == TOK_ELLIPSIS) {
 		variadic = 1;
 		advance(p);
+		if (p->extern_params && marker_token(p->curr)) {
+			p->ast.nodes[args].fx = (uint8_t)marker_token(p->curr);
+			advance(p);
+		}
 		if (p->curr.type != TOK_RPAREN && !p->panic_mode)
 			error_report(p->err, ERR_ERROR, token_loc(p->prev),
 					"a typed variadic parameter must be named ('name : ...Type')");
@@ -105,6 +121,7 @@ static uint32_t parse_ret_dec (Parser *p)
 	}
 
 	advance(p);
+	p->fx_ret = 1;
 	uint16_t type_node;
 	TypeId type = parse_type(p, 1, node, &type_node);
 	p->ast.nodes[node].data_type = type;
@@ -123,6 +140,7 @@ static uint32_t parse_ret_dec (Parser *p)
 		p->ast.nodes[item].type_node = item_node;
 		append_child(p, node, &last, item);
 	}
+	p->fx_ret = 0;
 	return node;
 }
 
@@ -139,7 +157,9 @@ uint32_t parse_fn_decl (Parser *p)
 		p->ast.nodes[node].len = p->prev.len;
 	}
 
+	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
+	p->extern_params = 0;
 	uint32_t ret = parse_ret_dec(p);
 	uint32_t body = NO_NODE;
 
@@ -167,7 +187,9 @@ static uint32_t parse_extern_fn (Parser *p)
 		p->ast.nodes[node].len = p->prev.len;
 	}
 
+	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
+	p->extern_params = 0;
 	uint32_t ret = parse_ret_dec(p);
 	uint32_t last = NO_NODE;
 
@@ -212,6 +234,28 @@ uint32_t parse_extern_decl (Parser *p)
 	consume(p, TOK_EXTERN, "expected 'extern'");
 	if (p->curr.type == TOK_VAR) return parse_extern_var(p);
 	return parse_extern_fn(p);
+}
+
+uint32_t parse_alloc_decl (Parser *p)
+{
+	int dealloc = p->curr.len == 11 && memcmp(p->curr.str, "deallocator", 11) == 0;
+	uint16_t line = p->curr.line;
+	uint16_t col = p->curr.col;
+	uint32_t node = new_node(p,
+			dealloc ? NODE_DEALLOCATOR_DEC : NODE_ALLOCATOR_DEC, line, col);
+
+	advance(p);
+	if (!consume(p, TOK_ID, "expected a function name")) return node;
+	int ok;
+	uint16_t len;
+	char *name = qualify_name(p, p->prev, &len, &ok);
+
+	if (ok) {
+		p->ast.nodes[node].str = name;
+		p->ast.nodes[node].len = len;
+	}
+	consume(p, TOK_SEMCOL, "expected ';' after the allocator declaration");
+	return node;
 }
 
 uint32_t parse_enum (Parser *p)
@@ -391,7 +435,9 @@ static uint32_t parse_special_method (Parser *p, Token name, uint16_t flags)
 	p->ast.nodes[node].len = name.len;
 	p->ast.nodes[node].flags = flags;
 
+	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
+	p->extern_params = 0;
 	uint32_t ret = new_node(p, NODE_RET_DEC, name.line, name.col);
 	p->ast.nodes[ret].data_type = TYPE_VOID;
 	p->ast.nodes[ret].type_node = NO_TYPE_NODE;
@@ -503,7 +549,9 @@ static uint32_t parse_operator (Parser *p)
 		consume(p, TOK_RBRACE, "expected ']' after '[' in the operator name");
 	} else advance(p);
 
+	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
+	p->extern_params = 0;
 
 	if (p->curr.type != TOK_COL)
 		error_report(p->err, ERR_ERROR, token_loc(p->curr),

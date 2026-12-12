@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: a.r2
 // target: x86-64-sysv
 // module: 3std4math
@@ -8,6 +8,5 @@
 // depends:
 // total_imports:
 
-// effects a=none b=none -ret=none
 pub fn _r2_pf_3std4math_4suma_2i32i32 (a : i32, b : i32) : i32;
 

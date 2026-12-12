@@ -82,6 +82,7 @@ void gen_struct_init (IR *ir, uint32_t base, ASTNode *init, TypeId type);
 uint32_t gen_slice_desc (IR *ir, uint32_t dst, ASTNode *val, TypeId type);
 int destroy_has_self (IR *ir, uint32_t sym);
 uint32_t ir_libc_fn (IR *ir, int is_free);
+void ir_resolve_allocator (IR *ir);
 uint32_t gen_new (IR *ir, ASTNode *n);
 uint32_t gen_new_ctor (IR *ir, ASTNode *n);
 uint32_t gen_new_desc (IR *ir, ASTNode *n);

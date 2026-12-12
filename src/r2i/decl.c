@@ -1,21 +1,80 @@
 #include "r2i/internal.h"
 #include "ir/internal.h"
 
+#include <string.h>
+
 #include "parser/operators.h"
 
-static void r2i_make_param (R2i *r, ASTNode *n, int variadic)
+static int r2i_ptr_like (TypeId t)
+{
+	switch (type_kind(type_repr(t)))
+	{
+	case TK_PTR: case TK_SLICE: case TK_ARRAY: return 1;
+	default: return 0;
+	}
+}
+
+static const char *param_marker (ASTNode *n, uint8_t eff)
+{
+	int ptr = r2i_ptr_like(n->data_type) || (n->flags & NODE_FLAG_REF_LOWERED);
+
+	if (!ptr) return NULL;
+	if (eff == IR_EFFECT_NONE) return "borrow";
+	if (eff == IR_EFFECT_RELEASED) return "consume";
+	return NULL;
+}
+
+static void r2i_print_cell_mark (R2i *r, uint8_t kind, const char *rel)
+{
+	if (kind == 1) {
+		r2i_printf(r, "consume ");
+		return;
+	}
+	if (kind == 3) {
+		r2i_printf(r, "borrow ");
+		return;
+	}
+	if (kind != 2) return;
+	const char *def = r->ir->dealloc_fn != NO_REG ? r->ir->fns[r->ir->dealloc_fn].sym : "free";
+	if (!rel || strcmp(rel, def) == 0) r2i_printf(r, "own ");
+	else r2i_printf(r, "own(%s) ", rel);
+}
+
+static void r2i_print_marked_type (R2i *r, TypeId t, uint8_t kind, const char *rel)
+{
+	if (type_is_const(t)) {
+		r2i_printf(r, "const ");
+		r2i_print_marked_type(r, type_unconst_of(t), kind, rel);
+		return;
+	}
+	if (t >= TYPE_COUNT && type_kind(t) == TK_PTR) {
+		r2i_printf(r, "ptr ");
+		r2i_print_cell_mark(r, kind, rel);
+		r2i_print_type(r, types[t].base);
+		return;
+	}
+	r2i_print_type(r, t);
+}
+
+static void r2i_make_param (R2i *r, ASTNode *n, int variadic, const char *mark, uint8_t cell, const char *cell_rel, const char *own_rel)
 {
 	if (n->str) r2i_printf(r, "%.*s", (int)n->len, n->str);
 	if (n->flags & NODE_FLAG_SELF) return;
 	if (n->str) r2i_printf(r, " : ");
 	if (n->flags & NODE_FLAG_REF_LOWERED) {
 		r2i_printf(r, "&");
+		if (cell) r2i_print_cell_mark(r, cell, cell_rel);
+		else if (mark) r2i_printf(r, "%s ", mark);
 		r2i_print_type(r, types[n->data_type].base);
 	} else if (variadic) {
 		r2i_printf(r, "...");
+		if (mark) r2i_printf(r, "%s ", mark);
 		r2i_print_type(r, types[n->data_type].base);
 	} else {
-		r2i_print_type(r, n->data_type);
+		if (own_rel) r2i_print_cell_mark(r, 2, own_rel);
+		else if (mark) r2i_printf(r, "%s ", mark);
+		if (cell) r2i_print_marked_type(r, n->data_type, cell, cell_rel);
+		else r2i_print_type(r, n->data_type);
 	}
 	if (n->child != NO_NODE) {
 		r2i_printf(r, " = ");
@@ -23,91 +82,85 @@ static void r2i_make_param (R2i *r, ASTNode *n, int variadic)
 	}
 }
 
-static void r2i_make_params (R2i *r, ASTNode *args)
+static void r2i_make_params (R2i *r, ASTNode *args, IRFn *fn)
 {
 	int typed = (args->flags & NODE_FLAG_VARARG_TYPED) != 0;
+	uint32_t slot = (uint32_t)fn_uses_sret(r->ir, args->next_bro);
 	uint32_t p = args->child;
 	int first = 1;
 
 	while (p != NO_NODE) {
 		ASTNode *n = r->ir->ast->nodes + p;
 		int variadic = typed && n->next_bro == NO_NODE;
+		uint8_t eff = fn && fn->has_effects && slot < fn->effect_count
+				? fn->param_effects[slot] : IR_EFFECT_ESCAPE;
+		uint8_t cell = fn && fn->param_cell && slot < fn->param_count
+				? fn->param_cell[slot] : 0;
+		const char *cell_rel = cell && fn->param_cell_release
+				? fn->param_cell_release[slot] : NULL;
+		const char *own_rel = fn && fn->param_releases && slot < fn->param_count
+				? fn->param_releases[slot] : NULL;
+		uint32_t eight = struct_eightbytes(n->data_type);
 
 		if (!first) r2i_printf(r, ", ");
 		first = 0;
-		r2i_make_param(r, n, variadic);
+		r2i_make_param(r, n, variadic, param_marker(n, eff), variadic ? 0 : cell, cell_rel,
+				variadic ? NULL : own_rel);
+		slot += eight ? eight : 1u + (uint32_t)type_dyn_rank(n->data_type);
 		p = n->next_bro;
 	}
 	if (args->flags & NODE_FLAG_VARARG) {
+		uint8_t eff = fn && fn->has_vararg_effect ? fn->vararg_effect : IR_EFFECT_ESCAPE;
+		const char *mark = eff == IR_EFFECT_NONE ? "borrow"
+				: (eff == IR_EFFECT_RELEASED ? "consume" : NULL);
+
 		if (!first) r2i_printf(r, ", ");
 		r2i_printf(r, "...");
+		if (mark) r2i_printf(r, " %s", mark);
 	}
 }
 
-static void r2i_make_ret (R2i *r, ASTNode *ret)
+static void r2i_print_ret_marker (R2i *r, uint8_t eff, const char *rel)
 {
-	r2i_printf(r, " : ");
-	r2i_print_type(r, ret->data_type);
-	for (uint32_t item = ret->child; item != NO_NODE;
-			item = r->ir->ast->nodes[item].next_bro) {
-		r2i_printf(r, ", ");
-		r2i_print_type(r, r->ir->ast->nodes[item].data_type);
+	if (eff == IR_RET_DROP) {
+		r2i_printf(r, "own(drop) ");
+		return;
 	}
+	if (eff != IR_RET_RELEASE && eff != IR_RET_DELETE) return;
+	const char *def = r->ir->dealloc_fn != NO_REG ? r->ir->fns[r->ir->dealloc_fn].sym : "free";
+	if (!rel || strcmp(rel, def) == 0)
+		r2i_printf(r, eff == IR_RET_DELETE ? "own(delete) " : "own ");
+	else r2i_printf(r, "own(%s) ", rel);
 }
 
-static const char *eff_name (uint8_t e)
+static void r2i_make_ret (R2i *r, ASTNode *ret, IRFn *fn)
 {
-	switch (e)
-	{
-	case IR_EFFECT_FREED: return "freed";
-	case IR_EFFECT_DROPPED: return "dropped";
-	case IR_EFFECT_REINIT: return "reinit";
-	case IR_EFFECT_NONE: return "none";
-	default: return "escape";
-	}
-}
+	uint32_t n = ast_ret_count(r->ir->ast, (uint32_t)(ret - r->ir->ast->nodes));
 
-static const char *ret_name (uint8_t e)
-{
-	switch (e)
-	{
-	case IR_RET_FREE: return "free";
-	case IR_RET_DELETE: return "delete";
-	case IR_RET_DROP: return "drop";
-	default: return "none";
-	}
-}
+	for (uint32_t i = 0; i < n; i++) {
+		ASTNode *rn = r->ir->ast->nodes + ast_ret_at(r->ir->ast,
+				(uint32_t)(ret - r->ir->ast->nodes), i);
+		uint8_t eff = IR_RET_NONE;
+		const char *rel = NULL;
 
-static void r2i_make_effects (R2i *r, IRFn *fn, ASTNode *args, ASTNode *ret, int depth)
-{
-	int typed = (args->flags & NODE_FLAG_VARARG_TYPED) != 0;
-	uint32_t slot = (uint32_t)fn_uses_sret(r->ir, (uint32_t)(ret - r->ir->ast->nodes));
+		if (fn && fn->has_effects) {
+			eff = fn->ret_count > 1
+					? (fn->ret_effects ? fn->ret_effects[i] : IR_RET_NONE)
+					: fn->ret_effect;
+			rel = fn->ret_count > 1
+					? (fn->ret_releases ? fn->ret_releases[i] : NULL)
+					: fn->ret_release;
+		}
+		r2i_printf(r, i ? ", " : " : ");
+		uint32_t nslot = fn && fn->ret_count > 1 ? fn->ret_count : 1;
+		int cell = fn && fn->ret_cell && i < nslot && fn->ret_cell[i];
 
-	if (!fn->has_effects) return;
-	r2i_indent(r, depth);
-	r2i_printf(r, "// effects");
-	for (uint32_t p = args->child; p != NO_NODE; p = r->ir->ast->nodes[p].next_bro) {
-		ASTNode *n = r->ir->ast->nodes + p;
-		uint8_t eff = slot < fn->effect_count ? fn->param_effects[slot] : IR_EFFECT_NONE;
-		int vararg = typed && n->next_bro == NO_NODE;
-
-		if (vararg) r2i_printf(r, " -vararg=%s", eff_name(eff));
-		else if (n->str) r2i_printf(r, " %.*s=%s", (int)n->len, n->str, eff_name(eff));
-		slot += struct_eightbytes(n->data_type) ? struct_eightbytes(n->data_type)
-				: 1u + (uint32_t)type_dyn_rank(n->data_type);
+		if (cell) r2i_print_marked_type(r, rn->data_type, 2, fn->ret_cell_release[i]);
+		else {
+			r2i_print_ret_marker(r, eff, rel);
+			r2i_print_type(r, rn->data_type);
+		}
 	}
-	if ((args->flags & NODE_FLAG_VARARG) && !typed) {
-		if (fn->has_vararg_effect)
-			r2i_printf(r, " -vararg=%s", eff_name(fn->vararg_effect));
-		else r2i_printf(r, " -vararg=unknown");
-	}
-	if (fn->ret_count > 1) {
-		for (uint32_t i = 0; i < fn->ret_count; i++)
-			r2i_printf(r, " -ret%u=%s", i, ret_name(fn->ret_effects[i]));
-	} else {
-		r2i_printf(r, " -ret=%s", ret_name(fn->ret_effect));
-	}
-	r2i_printf(r, "\n");
 }
 
 void r2i_make_fn (R2i *r, ASTNode *n, int is_extern)
@@ -117,15 +170,14 @@ void r2i_make_fn (R2i *r, ASTNode *n, int is_extern)
 	ASTNode *args = r->ir->ast->nodes + n->child;
 	ASTNode *ret = r->ir->ast->nodes + args->next_bro;
 
-	r2i_make_effects(r, fn, args, ret, 0);
 	if (n->flags & NODE_FLAG_EXPORT)
 		r2i_printf(r, "export fn %s (", fn->sym);
 	else if (is_extern)
 		r2i_printf(r, "pub extern fn %s (", fn->sym);
 	else r2i_printf(r, "pub fn %s (", fn->sym);
-	r2i_make_params(r, args);
+	r2i_make_params(r, args, fn);
 	r2i_printf(r, ")");
-	r2i_make_ret(r, ret);
+	r2i_make_ret(r, ret, fn);
 	r2i_printf(r, ";\n\n");
 }
 
@@ -135,6 +187,8 @@ void r2i_make_global (R2i *r, ASTNode *n, int is_extern)
 	IRGlobal *g = r->ir->globals + sym->ir_id;
 	const char *kind = n->type == NODE_ARR_DEC ? "arr" : "var";
 
+	if (g->owns_heap && g->release_sym && strcmp(g->release_sym, "free") != 0)
+		r2i_printf(r, "// release: %s %s\n", g->sym, g->release_sym);
 	if (g->owns_heap) r2i_printf(r, "// owns-heap: %s\n", g->sym);
 	if (n->flags & NODE_FLAG_EXPORT)
 		r2i_printf(r, "export %s %s : ", kind, g->sym);
@@ -150,19 +204,19 @@ void r2i_make_method (R2i *r, ASTNode *n)
 	ASTNode *args = r->ir->ast->nodes + n->child;
 	ASTNode *ret = r->ir->ast->nodes + args->next_bro;
 	Symbol *sym = r->ir->symtab->symbols + n->sym;
+	IRFn *fn = sym->ir_id != NO_REG && sym->ir_id < r->ir->fn_count
+			? r->ir->fns + sym->ir_id : NULL;
 
-	if (sym->ir_id != NO_REG && sym->ir_id < r->ir->fn_count)
-		r2i_make_effects(r, r->ir->fns + sym->ir_id, args, ret, 1);
 	r2i_indent(r, 1);
 	if (n->op != OP_NONE) r2i_printf(r, "op %s (", op_spelling(n->op));
 	else if (n->flags & NODE_FLAG_INIT) r2i_printf(r, "init (");
 	else if (n->flags & NODE_FLAG_DESTROY) r2i_printf(r, "destroy (");
 	else r2i_printf(r, "fn %.*s (", (int)n->len, n->str);
 
-	r2i_make_params(r, args);
+	r2i_make_params(r, args, fn);
 	r2i_printf(r, ")");
 	if (!(n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
-		r2i_make_ret(r, ret);
+		r2i_make_ret(r, ret, fn);
 	r2i_printf(r, ";\n");
 }
 
@@ -221,9 +275,7 @@ void r2i_make_decls (R2i *r)
 void r2i_make_init (R2i *r)
 {
 	if (r2i_has_init(r->ir))
-		r2i_printf(r, "// effects -ret=none\npub fn %s () : void;\n",
-				r->ir->fns[r->ir->init_fn].sym);
+		r2i_printf(r, "pub fn %s () : void;\n", r->ir->fns[r->ir->init_fn].sym);
 	if (r->ir->destroy_fn == NO_REG) return;
-	r2i_printf(r, "// effects -ret=none\npub fn %s () : void;\n",
-			r->ir->fns[r->ir->destroy_fn].sym);
+	r2i_printf(r, "pub fn %s () : void;\n", r->ir->fns[r->ir->destroy_fn].sym);
 }

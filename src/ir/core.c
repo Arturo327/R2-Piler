@@ -213,6 +213,10 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->target = "";
 	ir->ast = sema->ast;
 	ir->symtab = &sema->table;
+	ir->global_releases = sema->global_releases;
+	ir->global_release_count = sema->global_release_count;
+	ir->type_fx = sema->type_fx;
+	ir->type_fx_count = sema->type_fx_count;
 	ir->init_order = sema->init_order;
 	ir->init_order_count = sema->init_order_count;
 	ir->statics = sema->statics;
@@ -226,6 +230,12 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	}
 	ir->fn_malloc = 0;
 	ir->fn_free = 0;
+	ir->alloc_sym = sema->alloc_sym;
+	ir->dealloc_sym = sema->dealloc_sym;
+	ir->alloc_link = sema->alloc_link;
+	ir->dealloc_link = sema->dealloc_link;
+	ir->alloc_fn = NO_REG;
+	ir->dealloc_fn = NO_REG;
 	init_dep_list(ir, sema, arena);
 	destroy_dep_list(ir, sema, arena);
 	ir->destroy_globs_point = 0;
@@ -508,11 +518,19 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 	return push_fn(ir, &fn);
 }
 
+static const char *global_release (IR *ir, uint32_t node)
+{
+	for (uint32_t i = 0; i < ir->global_release_count; i++)
+		if (ir->global_releases[i].node == node) return ir->global_releases[i].sym;
+	return NULL;
+}
+
 static uint32_t declare_global (IR *ir, ASTNode *n, Symbol *sym)
 {
 	IRGlobal global = {0};
 	global.name = n->str;
 	global.len = n->len;
+	global.release_sym = global_release(ir, (uint32_t)(n - ir->ast->nodes));
 	global.type = sym->type;
 	global.is_extern = n->type == NODE_EXTERN_VAR_DEC
 			|| (n->flags & NODE_FLAG_IMPORTED);

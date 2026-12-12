@@ -1,4 +1,4 @@
-// r2i v3
+// r2i v4
 // source: time.r2
 // target: x86-64-sysv
 // module: 4time
@@ -8,21 +8,15 @@
 // depends:
 // total_imports:
 
-// effects out=none -ret=none
-pub extern fn time (out : ptr i64) : i64;
+pub extern fn time (out : borrow ptr i64) : i64;
 
-// effects -ret=none
 pub extern fn clock () : i64;
 
-// effects dst=none n=none fmt=none tm=none -ret=none
-pub extern fn strftime (dst : ptr i8, n : u64, fmt : ptr i8, tm : ptr void) : u64;
+pub extern fn strftime (dst : borrow ptr i8, n : u64, fmt : borrow ptr i8, tm : borrow ptr void) : u64;
 
-// effects tm=none -ret=none
-pub extern fn mktime (tm : ptr void) : i64;
+pub extern fn mktime (tm : borrow ptr void) : i64;
 
-// effects tv=none tz=none -ret=none
-pub extern fn gettimeofday (tv : ptr void, tz : ptr void) : i32;
+pub extern fn gettimeofday (tv : borrow ptr void, tz : borrow ptr void) : i32;
 
-// effects req=none rem=none -ret=none
-pub extern fn nanosleep (req : ptr void, rem : ptr void) : i32;
+pub extern fn nanosleep (req : borrow ptr void, rem : borrow ptr void) : i32;
 

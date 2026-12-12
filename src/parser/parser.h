@@ -17,10 +17,16 @@ typedef struct Parser {
 	ErrorReporter *err;
 	Arena *arena;
 
+	TypeFx *type_fx;
+	uint32_t type_fx_count;
+	uint32_t type_fx_cap;
+
 	uint16_t depth;
 	uint8_t panic_mode;
 	uint8_t at_root;
 	uint8_t r2i_mode;
+	uint8_t extern_params;
+	uint8_t fx_ret;
 } Parser;
 
 void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err);

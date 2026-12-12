@@ -434,6 +434,18 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 		scan->destroy = 1;
 		return 0;
 	}
+	if (line_value(line, "// allocator:", &val, &len)) {
+		if (!len) return header_error(path, "empty allocator symbol");
+		h->alloc_link = val;
+		h->alloc_link_len = len;
+		return 0;
+	}
+	if (line_value(line, "// deallocator:", &val, &len)) {
+		if (!len) return header_error(path, "empty deallocator symbol");
+		h->dealloc_link = val;
+		h->dealloc_link_len = len;
+		return 0;
+	}
 	if (line_value(line, "// decl-pos:", &val, &len))
 		return parse_decl_pos(l, path, val, len, h);
 	if (line_value(line, "// imports:", &val, &len)) {
@@ -458,16 +470,18 @@ static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader
 		trim_line(&line);
 		if (line.len && line.str[0] != '/') break;
 		if (line_no == 1 && line.len == 9
-				&& memcmp(line.str, "// r2i v3", 9) == 0) {
+				&& memcmp(line.str, "// r2i v4", 9) == 0) {
 			scan.version = 1;
 			continue;
 		}
 		if (header_field(l, path, &line, h, &scan)) return 1;
 	}
-	if (!scan.version) return header_error(path, "missing '// r2i v3' header");
+	if (!scan.version) return header_error(path, "missing '// r2i v4' header");
 	if (!scan.module) return header_error(path, "missing '// module:' header");
 	if (!scan.init) return header_error(path, "missing '// has_dynamic_init:' header");
 	if (!scan.destroy) return header_error(path, "missing '// has_destroy:' header");
+	if ((h->alloc_link == NULL) != (h->dealloc_link == NULL))
+		return header_error(path, "allocator and deallocator must be declared together");
 	return 0;
 }
 
@@ -908,6 +922,10 @@ static void module_set (ImportLoader *l, uint32_t idx, const ImportRequest *req,
 		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
 	m->has_init = (uint8_t)h->has_init;
 	m->has_destroy = (uint8_t)h->has_destroy;
+	if (h->alloc_link)
+		m->alloc_link = copy_name(l, h->alloc_link, (uint16_t)h->alloc_link_len);
+	if (h->dealloc_link)
+		m->dealloc_link = copy_name(l, h->dealloc_link, (uint16_t)h->dealloc_link_len);
 	m->direct = (uint8_t)req->direct;
 }
 

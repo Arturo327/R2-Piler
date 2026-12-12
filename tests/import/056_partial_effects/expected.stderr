@@ -1,4 +1,4 @@
-app.r2:10:1: WARNING: 'a' was freed by 'take'; use after freeing
+app.r2:10:1: WARNING: 'a' was released by 'take'; use after releasing
      10 |         return @a + @b;
         | ^~~~~~~~
 0 errors, 1 warning

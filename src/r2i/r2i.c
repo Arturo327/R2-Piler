@@ -335,7 +335,7 @@ void r2i_make_c_namespaces (R2i *r)
 
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
-	r2i_printf(r, "// r2i v3\n// source: %s\n// target: %s\n// module: %s\n"
+	r2i_printf(r, "// r2i v4\n// source: %s\n// target: %s\n// module: %s\n"
 			"// has_dynamic_init: %d\n// has_destroy: %d\n// imports:",
 			r->source_rel, ir->target, ir->mod, r2i_has_init(ir),
 			ir->destroy_fn != NO_REG);
@@ -349,6 +349,13 @@ static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 		first = 0;
 	}
 	r2i_printf(r, "\n");
+	if (sema->alloc_sym != NO_SYMBOL) {
+		Symbol *a = sema->table.symbols + sema->alloc_sym;
+		Symbol *d = sema->table.symbols + sema->dealloc_sym;
+
+		r2i_printf(r, "// allocator: %s\n// deallocator: %s\n",
+				ir->fns[a->ir_id].sym, ir->fns[d->ir_id].sym);
+	}
 	r2i_make_c_imports(r, sema);
 }
 

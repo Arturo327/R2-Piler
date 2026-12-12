@@ -8,8 +8,6 @@ void init_destroyer (Destroyer *d, IR *ir, Sema *sema)
 	memset(d, 0, sizeof(*d));
 	d->ir = ir;
 	d->sema = sema;
-	d->free_fn = NO_REG;
-	compute_effects(d);
 }
 
 void clean_defer (Destroyer *d)
