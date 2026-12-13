@@ -3,8 +3,6 @@
 
 #include "ir/ir.h"
 
-/* Instruction stream under construction, with the side tables that run
- * parallel to `IRInstr`s (origin, origin id). */
 typedef struct IRBuf {
 	IRInstr *instrs;
 	uint8_t *origins;
@@ -15,5 +13,6 @@ typedef struct IRBuf {
 
 void buf_init (IR *ir, IRBuf *b, uint32_t cap);
 void buf_push (IR *ir, IRBuf *b, const IRInstr *in, uint8_t origin, uint32_t id);
+void buf_push_range (IR *ir, IRBuf *b, const IRInstr *in, const uint8_t *origins, const uint32_t *ids, uint32_t n);
 
 #endif

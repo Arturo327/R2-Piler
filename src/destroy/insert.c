@@ -113,12 +113,57 @@ static uint32_t make_cell_load (Destroyer *d, IRBuf *b, Insertion *ins)
 	return val;
 }
 
-static uint32_t find_release (IR *ir, const char *sym)
+static uint32_t rel_hash (const char *sym, uint32_t len)
 {
-	if (!sym || strcmp(sym, "free") == 0) return ir_libc_fn(ir, 1);
-	for (uint32_t i = 0; i < ir->fn_count; i++)
-		if (strcmp(ir->fns[i].sym, sym) == 0) return i;
+	uint32_t h = 2166136261u;
+
+	for (uint32_t i = 0; i < len; i++)
+		h = (h ^ (uint8_t)sym[i]) * 16777619u;
+	h ^= h >> 15;
+	return h;
+}
+
+static void rel_index_build (Destroyer *d)
+{
+	IR *ir = d->ir;
+	uint32_t cap = 16;
+
+	while (cap < ir->fn_count * 2) cap <<= 1;
+	d->rel_index_cap = cap;
+	d->rel_index_count = ir->fn_count;
+	d->rel_index = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
+	memset(d->rel_index, 0, sizeof(uint32_t) * cap);
+	for (uint32_t i = 0; i < ir->fn_count; i++) {
+		uint32_t at;
+
+		if (!ir->fns[i].sym) continue;
+		at = rel_hash(ir->fns[i].sym, strlen(ir->fns[i].sym)) & (cap - 1);
+		while (d->rel_index[at]) at = (at + 1) & (cap - 1);
+		d->rel_index[at] = i + 1;
+	}
+}
+
+uint32_t destroy_fn_by_sym (Destroyer *d, const char *sym, uint32_t len)
+{
+	IR *ir = d->ir;
+
+	if (!d->rel_index || d->rel_index_count != ir->fn_count) rel_index_build(d);
+	uint32_t at = rel_hash(sym, len) & (d->rel_index_cap - 1);
+
+	while (d->rel_index[at]) {
+		uint32_t f = d->rel_index[at] - 1;
+
+		if (strlen(ir->fns[f].sym) == len && memcmp(ir->fns[f].sym, sym, len) == 0)
+			return f;
+		at = (at + 1) & (d->rel_index_cap - 1);
+	}
 	return NO_REG;
+}
+
+static uint32_t find_release (Destroyer *d, const char *sym)
+{
+	if (!sym || strcmp(sym, "free") == 0) return ir_libc_fn(d->ir, 1);
+	return destroy_fn_by_sym(d, sym, strlen(sym));
 }
 
 static void release_missing (Destroyer *d, const Insertion *ins, const char *sym)
@@ -203,7 +248,7 @@ static void make_release_wide (Destroyer *d, IRBuf *b, uint32_t ptr, const char 
 static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
 {
 	IR *ir = d->ir;
-	uint32_t fn = find_release(ir, sym);
+	uint32_t fn = find_release(d, sym);
 
 	if (fn == NO_REG) {
 		release_missing(d, ins, sym);
@@ -237,7 +282,7 @@ static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym,
 static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
 {
 	IR *ir = d->ir;
-	uint32_t fn = find_release(ir, sym);
+	uint32_t fn = find_release(d, sym);
 
 	if (fn == NO_REG) {
 		release_missing(d, ins, sym);
@@ -393,7 +438,7 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	uint32_t ptr = ins->reg;
 
 	if (ins->cell) {
-		uint32_t rfn = find_release(ir, id->release_sym);
+		uint32_t rfn = find_release(d, id->release_sym);
 		int wide = id->cell_type && types[id->cell_type].size > 8;
 
 		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
@@ -540,10 +585,20 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	ir->addressed_cap = fn->addressed_cap;
 	ir->reg_count = fn->reg_count;
 	fn->start = b->count;
-	for (uint32_t k = 0; k < count; k++) {
+	uint32_t k = 0;
+
+	while (k < count) {
+		uint32_t end = count;
+
 		make_point(d, b, f, k, pos, &touched, 1);
-		buf_push(ir, b, ir->instrs + start + k, ir->origins[start + k], ir->origin_ids[start + k]);
-		make_point(d, b, f, k, pos, &touched, 0);
+		if (*pos < d->insert_count && d->inserts[*pos].fn == f)
+			end = d->inserts[*pos].point;
+		if (end <= k) end = k + 1;
+		if (end > count) end = count;
+		buf_push_range(ir, b, ir->instrs + start + k, ir->origins + start + k,
+				ir->origin_ids + start + k, end - k);
+		k = end;
+		make_point(d, b, f, k - 1, pos, &touched, 0);
 	}
 	fn->count = b->count - fn->start;
 	fn->reg_count = ir->reg_count;

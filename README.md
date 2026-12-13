@@ -68,7 +68,7 @@ for the full specification.
 - Heap allocation: `new T[N]` / `new T[D1][D2]...` (slices) and `new T`
   (a `ptr T`), with optional custom allocators `new(allocator_expr) T[N]`;
   `delete x;` and `delete(expr) x;` free them. The default forms use
-  `malloc`/`free` from `import "stdlib";`; memory is not zero-initialized.
+  `malloc`/`free` from `import "core";`; memory is not zero-initialized.
 - Modules and imports: `import "m";` exposes `m::name`, `import "m" as x;`
   renames the qualifier, and `from "m" import a as b, T;` brings names into
   scope. Only public declarations are visible; imported interfaces are read

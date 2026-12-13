@@ -55,15 +55,20 @@ void expand_defer_anchors (IR *ir, int tracked)
 		fn->start = b.count;
 		for (uint32_t k = 0; k < fn->count; k++) {
 			uint32_t at = start + k;
+			uint32_t run = 1;
 
 			if (pos[at] >= 0) newpos[pos[at]] = (int32_t)b.count;
-			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR
-					&& (!tracked || !ir->defers[ir->origin_ids[at]].smart)) {
-				clone_defer(ir, &b, ir->origin_ids[at]);
+			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) {
+				if (!tracked || !ir->defers[ir->origin_ids[at]].smart)
+					clone_defer(ir, &b, ir->origin_ids[at]);
 				continue;
 			}
-			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) continue;
-			buf_push(ir, &b, ir->instrs + at, ir->origins[at], ir->origin_ids[at]);
+			while (k + run < fn->count && pos[start + k + run] < 0
+					&& ir->origins[start + k + run] != IR_ORIGIN_DEFER_ANCHOR)
+				run++;
+			buf_push_range(ir, &b, ir->instrs + at, ir->origins + at,
+					ir->origin_ids + at, run);
+			k += run - 1;
 		}
 		fn->count = b.count - fn->start;
 	}

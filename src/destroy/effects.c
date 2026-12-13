@@ -5,12 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
-uint32_t class_destroy_sym (Destroyer *d, TypeId cls)
+static uint32_t class_destroy_scan (Destroyer *d, TypeId cls)
 {
 	AST *ast = d->ir->ast;
-
-	if (cls >= type_count || type_kind(cls) != TK_CLASS) return NO_SYMBOL;
 	uint32_t decl = types[cls].decl;
+
 	if (decl >= ast->count) return NO_SYMBOL;
 	for (uint32_t m = ast->nodes[decl].child; m != NO_NODE; m = ast->nodes[m].next_bro) {
 		ASTNode *fn = ast->nodes + m;
@@ -20,6 +19,22 @@ uint32_t class_destroy_sym (Destroyer *d, TypeId cls)
 			return fn->sym;
 	}
 	return NO_SYMBOL;
+}
+
+uint32_t class_destroy_sym (Destroyer *d, TypeId cls)
+{
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return NO_SYMBOL;
+	if (!d->cls_destroy_cache) {
+		d->cls_destroy_cache = arena_alloc(d->ir->arena,
+				sizeof(uint32_t) * (type_count ? type_count : 1));
+		d->cls_destroy_seen = arena_alloc(d->ir->arena, type_count ? type_count : 1);
+		memset(d->cls_destroy_seen, 0, type_count);
+	}
+	if (!d->cls_destroy_seen[cls]) {
+		d->cls_destroy_seen[cls] = 1;
+		d->cls_destroy_cache[cls] = class_destroy_scan(d, cls);
+	}
+	return d->cls_destroy_cache[cls];
 }
 
 static void set_self_effect (Destroyer *d, IRFn *fn, ASTNode *n)
@@ -111,30 +126,28 @@ static const char *dup_sym (Arena *a, const char *s, uint16_t len)
 static const char *resolve_iface_sym (Destroyer *d, const char *s, uint16_t len, uint16_t line)
 {
 	IR *ir = d->ir;
+	uint32_t found = destroy_fn_by_sym(d, s, len);
 
-	for (uint32_t i = 0; i < ir->fn_count; i++) {
-		IRFn *fn = ir->fns + i;
+	if (found != NO_REG) {
+		IRFn *fn = ir->fns + found;
+		int known;
+		TypeId t = fn_first_param(d, fn, &known);
+		uint32_t slots = struct_eightbytes(t) ? struct_eightbytes(t)
+				: 1u + (uint32_t)type_dyn_rank(t);
 
-		if (strlen(fn->sym) == len && memcmp(fn->sym, s, len) == 0) {
-			int known;
-			TypeId t = fn_first_param(d, fn, &known);
-			uint32_t slots = struct_eightbytes(t) ? struct_eightbytes(t)
-					: 1u + (uint32_t)type_dyn_rank(t);
-
-			if (known && fn->param_count != slots) {
-				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
-						"release function '%.*s' in interface must take exactly one argument",
-						(int)len, s);
-				return NULL;
-			}
-			if (!fn_param_ptr_like(d, fn)) {
-				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
-						"release function '%.*s' in interface must take a pointer argument",
-						(int)len, s);
-				return NULL;
-			}
-			return fn->sym;
+		if (known && fn->param_count != slots) {
+			error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
+					"release function '%.*s' in interface must take exactly one argument",
+					(int)len, s);
+			return NULL;
 		}
+		if (!fn_param_ptr_like(d, fn)) {
+			error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
+					"release function '%.*s' in interface must take a pointer argument",
+					(int)len, s);
+			return NULL;
+		}
+		return fn->sym;
 	}
 	if (len >= 4 && memcmp(s, "_r2_", 4) == 0) {
 		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
@@ -239,25 +252,64 @@ static const char *resolve_source_name (Destroyer *d, const char *name, uint16_t
 	return d->ir->fns[s->ir_id].sym;
 }
 
+static void fx_sort (Destroyer *d)
+{
+	TypeFx *fx = d->ir->type_fx;
+	uint32_t n = d->ir->type_fx_count;
+
+	for (uint32_t i = 1; i < n; i++) {
+		TypeFx key = fx[i];
+		uint32_t j = i;
+
+		while (j > 0 && (fx[j - 1].node > key.node
+				|| (fx[j - 1].node == key.node && fx[j - 1].level > key.level))) {
+			fx[j] = fx[j - 1];
+			j--;
+		}
+		fx[j] = key;
+	}
+}
+
+static uint32_t fx_lo (Destroyer *d, uint32_t node)
+{
+	uint32_t lo = 0;
+	uint32_t hi = d->ir->type_fx_count;
+
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (d->ir->type_fx[mid].node < node) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
 static TypeFx *fx_at (Destroyer *d, uint32_t node, uint16_t level)
 {
-	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
-		if (d->ir->type_fx[i].node == node && d->ir->type_fx[i].level == level)
-			return d->ir->type_fx + i;
+	uint32_t i = fx_lo(d, node);
+
+	while (i < d->ir->type_fx_count && d->ir->type_fx[i].node == node) {
+		if (d->ir->type_fx[i].level == level) return d->ir->type_fx + i;
+		i++;
+	}
 	return NULL;
 }
 
 static int has_fx (Destroyer *d, uint32_t node)
 {
-	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
-		if (d->ir->type_fx[i].node == node) return 1;
-	return 0;
+	uint32_t i = fx_lo(d, node);
+
+	return i < d->ir->type_fx_count && d->ir->type_fx[i].node == node;
 }
 
 static int bad_level (Destroyer *d, uint32_t node)
 {
-	for (uint32_t i = 0; i < d->ir->type_fx_count; i++)
-		if (d->ir->type_fx[i].node == node && d->ir->type_fx[i].level > 1) return 1;
+	uint32_t i = fx_lo(d, node);
+
+	while (i < d->ir->type_fx_count && d->ir->type_fx[i].node == node) {
+		if (d->ir->type_fx[i].level > 1) return 1;
+		i++;
+	}
 	return 0;
 }
 
@@ -819,6 +871,7 @@ void compute_effects (Destroyer *d)
 {
 	IR *ir = d->ir;
 
+	fx_sort(d);
 	for (uint32_t f = 0; f < ir->fn_count; f++) {
 		IRFn *fn = ir->fns + f;
 
@@ -1101,38 +1154,133 @@ static int any_param_annotated (Destroyer *d)
 		if (fn->is_extern || fn->decl == NO_NODE || fn->decl >= ir->ast->count) continue;
 		if (ir->ast->nodes[fn->decl].type != NODE_FN_DEC) continue;
 		for (uint32_t i = 0; fn->param_annot && i < fn->param_count; i++)
-			if (fn->param_annot[i] & IR_PARAM_ANNOTATED) return 1;
-		for (uint32_t i = 0; fn->ret_annot && i < fn->ret_count; i++)
+			if (fn->param_annot[i] & (IR_PARAM_ANNOTATED | IR_PARAM_CELL))
+				return 1;
+		for (uint32_t i = 0; fn->ret_annot
+				&& i < (fn->ret_count > 1 ? fn->ret_count : 1u); i++)
 			if (fn->ret_annot[i]) return 1;
 	}
 	return 0;
 }
 
+typedef struct SumWork {
+	uint32_t *starts;
+	uint32_t *callers;
+	uint32_t *cursor;
+	uint8_t *summ;
+	uint8_t *dirty;
+	uint32_t *queue;
+	uint32_t qn;
+	uint32_t *ind_list;
+	uint32_t ind_n;
+} SumWork;
+
+static void wl_scan_calls (Destroyer *d, SumWork *w, uint32_t f, int fill)
+{
+	IR *ir = d->ir;
+	IRFn *fn = ir->fns + f;
+
+	for (uint32_t k = 0; k < fn->count; k++) {
+		IRInstr *in = ir->instrs + fn->start + k;
+		uint32_t g;
+
+		if (in->op == IR_CALL_IND) {
+			if (!fill && !w->dirty[f]) {
+				w->dirty[f] = 1;
+				w->ind_list[w->ind_n++] = f;
+			}
+			continue;
+		}
+		if (in->op != IR_CALL) continue;
+		g = in->target;
+		if (g >= ir->fn_count || !w->summ[g]) continue;
+		if (fill) w->callers[w->cursor[g]++] = f;
+		else w->starts[g + 1]++;
+	}
+}
+
+static void wl_build (Destroyer *d, SumWork *w)
+{
+	IR *ir = d->ir;
+	uint32_t n = ir->fn_count;
+
+	w->starts = arena_alloc(ir->arena, sizeof(uint32_t) * (n + 1));
+	w->cursor = arena_alloc(ir->arena, sizeof(uint32_t) * (n ? n : 1));
+	w->summ = arena_alloc(ir->arena, n ? n : 1);
+	w->dirty = arena_alloc(ir->arena, n ? n : 1);
+	w->queue = arena_alloc(ir->arena, sizeof(uint32_t) * (n ? n : 1));
+	w->ind_list = arena_alloc(ir->arena, sizeof(uint32_t) * (n ? n : 1));
+	memset(w->starts, 0, sizeof(uint32_t) * (n + 1));
+	for (uint32_t f = 0; f < n; f++) w->summ[f] = (uint8_t)summarizable(d, f);
+	for (uint32_t f = 0; f < n; f++) wl_scan_calls(d, w, f, 0);
+	for (uint32_t f = 0; f < n; f++) w->starts[f + 1] += w->starts[f];
+	w->callers = arena_alloc(ir->arena,
+			sizeof(uint32_t) * (w->starts[n] ? w->starts[n] : 1));
+	memcpy(w->cursor, w->starts, sizeof(uint32_t) * n);
+	for (uint32_t f = 0; f < n; f++) wl_scan_calls(d, w, f, 1);
+	memset(w->dirty, 0, n);
+}
+
+static void wl_mark (SumWork *w, uint32_t f)
+{
+	if (!w->summ[f] || w->dirty[f]) return;
+	w->dirty[f] = 1;
+	w->queue[w->qn++] = f;
+}
+
+static void wl_propagate (SumWork *w, uint32_t f)
+{
+	for (uint32_t i = w->starts[f]; i < w->starts[f + 1]; i++)
+		wl_mark(w, w->callers[i]);
+	for (uint32_t i = 0; i < w->ind_n; i++) wl_mark(w, w->ind_list[i]);
+}
+
+static void wl_drain (Destroyer *d, SumWork *w)
+{
+	uint32_t cap = (d->ir->fn_count + 2) * (d->ir->fn_count ? d->ir->fn_count : 1);
+
+	while (w->qn && cap) {
+		uint32_t f = w->queue[--w->qn];
+		int changed;
+
+		w->dirty[f] = 0;
+		cap--;
+		d->ident_count = 0;
+		d->insert_count = 0;
+		changed = analyze_summary(d, f);
+		if (changed) wl_propagate(w, f);
+	}
+}
+
+static void summarize_worklist (Destroyer *d)
+{
+	for (int iter = 0; iter < 4; iter++) {
+		SumWork w;
+
+		memset(&w, 0, sizeof(w));
+		wl_build(d, &w);
+		for (uint32_t f = 0; f < d->ir->fn_count; f++) wl_mark(&w, f);
+		wl_drain(d, &w);
+		if (!create_syn_defers(d)) break;
+	}
+}
+
 void summarize_effects (Destroyer *d)
 {
-	uint32_t rounds = d->ir->fn_count + 2;
-
 	compute_effects(d);
 	alloc_ident_table(d);
 	if (d->defer_mode == DESTROY_BLOCK && d->skip_summaries
 			&& !any_param_annotated(d))
 		return;
-	for (uint32_t r = 0; r < rounds; r++) {
-		int changed = 0;
-
+	summarize_worklist(d);
+	if (any_param_annotated(d)) {
+		d->check_contracts = 1;
 		d->ident_count = 0;
 		d->insert_count = 0;
 		for (uint32_t f = 0; f < d->ir->fn_count; f++)
-			if (summarizable(d, f)) changed |= analyze_summary(d, f);
-		changed |= create_syn_defers(d);
-		if (!changed) break;
+			if (summarizable(d, f)) analyze_summary(d, f);
+		d->check_contracts = 0;
 	}
-	d->check_contracts = 1;
-	d->ident_count = 0;
-	d->insert_count = 0;
-	for (uint32_t f = 0; f < d->ir->fn_count; f++)
-		if (summarizable(d, f)) analyze_summary(d, f);
-	d->check_contracts = 0;
 	d->ident_count = 0;
 	d->insert_count = 0;
 }

@@ -108,6 +108,15 @@ typedef struct Destroyer {
 	int diag_globals;
 	int leak_report;
 	int skip_summaries;
+	uint8_t *ident_has_row;
+	uint8_t *defer_has_row;
+	uint8_t *ident_special_row;
+	uint8_t *ident_has_alias;
+	uint32_t *rel_index;
+	uint32_t rel_index_cap;
+	uint32_t rel_index_count;
+	uint32_t *cls_destroy_cache;
+	uint8_t *cls_destroy_seen;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)
@@ -140,6 +149,7 @@ uint32_t class_destroy_sym (Destroyer *d, TypeId cls);
 int analyze_summary (Destroyer *d, uint32_t f);
 void analyze_all (Destroyer *d);
 void insert_destroyers (Destroyer *d);
+uint32_t destroy_fn_by_sym (Destroyer *d, const char *sym, uint32_t len);
 void drop_empty_destroy (Destroyer *d);
 
 #endif
