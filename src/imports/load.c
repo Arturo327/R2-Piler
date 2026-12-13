@@ -345,7 +345,7 @@ static int parse_deps (ImportLoader *l, const char *path, const char *val, size_
 
 	if (!len) return 0;
 	h->dep_count = 0;
-	uint16_t count = 1;
+	uint32_t count = 1;
 	for (size_t i = 0; i < len; i++)
 		if (val[i] == ',') count++;
 	h->deps = arena_alloc(&l->c->arena, sizeof(char *) * count);
@@ -380,19 +380,25 @@ static int parse_decl_pos (ImportLoader *l, const char *path, const char *val, s
 	uint32_t line = 0;
 	uint32_t col = 0;
 
+	if (colon == eq + 1 || colon + 1 == val + len)
+		return header_error(path, "invalid '// decl-pos:' header");
 	for (const char *p = eq + 1; p < colon; p++) {
 		if (*p < '0' || *p > '9') return header_error(path, "invalid '// decl-pos:' line");
+		if (line > (UINT16_MAX - (uint32_t)(*p - '0')) / 10u)
+			return header_error(path, "invalid '// decl-pos:' header");
 		line = line * 10u + (uint32_t)(*p - '0');
 	}
 	for (const char *p = colon + 1; p < val + len; p++) {
 		if (*p < '0' || *p > '9') return header_error(path, "invalid '// decl-pos:' column");
+		if (col > (UINT16_MAX - (uint32_t)(*p - '0')) / 10u)
+			return header_error(path, "invalid '// decl-pos:' header");
 		col = col * 10u + (uint32_t)(*p - '0');
 	}
-	if (!nlen || nlen > UINT16_MAX || line > UINT16_MAX || col > UINT16_MAX)
+	if (!nlen || nlen > UINT16_MAX)
 		return header_error(path, "invalid '// decl-pos:' header");
 
 	if (h->pose_count == h->pose_cap) {
-		uint16_t cap = h->pose_cap ? (uint16_t)(h->pose_cap * 2) : 8;
+		uint32_t cap = h->pose_cap ? h->pose_cap * 2 : 8;
 		h->poses = arena_realloc(&l->c->arena, h->poses,
 				h->pose_cap * sizeof(DeclPos), cap * sizeof(DeclPos));
 		h->pose_cap = cap;
@@ -885,7 +891,7 @@ static void load_import (ImportLoader *l, uint32_t idx)
 
 static void load_deps (ImportLoader *l, const R2iHeader *h, uint32_t use)
 {
-	for (uint16_t i = 0; i < h->dep_count; i++) {
+	for (uint32_t i = 0; i < h->dep_count; i++) {
 		ImportRequest req = { .name = h->deps[i], .len = h->dep_lens[i],
 				.use = use, .direct = 0 };
 

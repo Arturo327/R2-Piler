@@ -176,7 +176,7 @@ static void decl_position (ImportLoader *l, const char *name, uint16_t len, uint
 	*line = 0;
 	*col = 0;
 	if (!l->header) return;
-	for (uint16_t i = 0; i < l->header->pose_count; i++) {
+	for (uint32_t i = 0; i < l->header->pose_count; i++) {
 		DeclPos *p = l->header->poses + i;
 		if (p->len == len && memcmp(p->name, name, len) == 0) {
 			*line = p->line;

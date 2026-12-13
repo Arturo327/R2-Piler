@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "ir/opts/common.h"
 
 static int disp_candidate (Optimizer *opt, OptFn *f, IRInstr *add, int64_t *k)
@@ -10,6 +12,7 @@ static int disp_candidate (Optimizer *opt, OptFn *f, IRInstr *add, int64_t *k)
 
 	int64_t c;
 	if (!reg_const(opt, f, add->src2, &c)) return 0;
+	if (add->op == IR_SUB && c == INT64_MIN) return 0;
 	*k = add->op == IR_SUB ? -c : c;
 	return 1;
 }
@@ -27,11 +30,16 @@ static int disp_forward (OptFn *f, IRInstr *code, uint32_t n, IRInstr *add, int6
 		for (int s = 0; s < cnt; s++) {
 			if (*src[s] == add->dst) pending--;
 		}
-		if ((in->op == IR_LD_PTR || in->op == IR_STR_PTR) && in->src1 == add->dst
-				&& in->imm64 + k == (int32_t)(in->imm64 + k)) {
-			in->src1 = add->src1;
-			in->imm64 += k;
-			changed = 1;
+		if ((in->op == IR_LD_PTR || in->op == IR_STR_PTR) && in->src1 == add->dst) {
+			uint64_t wrapped = (uint64_t)in->imm64 + (uint64_t)k;
+			int64_t sum;
+
+			memcpy(&sum, &wrapped, sizeof(sum));
+			if (sum == (int32_t)sum) {
+				in->src1 = add->src1;
+				in->imm64 = sum;
+				changed = 1;
+			}
 		}
 		if (in->dst == add->src1) break;
 	}

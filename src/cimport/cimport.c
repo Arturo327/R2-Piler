@@ -43,9 +43,9 @@ void cimp_ns_defines (CImpRun *r, const CompilerOpts *opts)
 
 	for (int i = 0; i < opts->c_define_count; i++) {
 		if (ns->define_count >= ns->define_cap) {
-			uint16_t old = ns->define_cap;
+			uint32_t old = ns->define_cap;
 
-			ns->define_cap = (uint16_t)(old ? old << 1 : 8);
+			ns->define_cap = old ? old << 1 : 8;
 			ns->defines = arena_realloc(r->a, ns->defines,
 					sizeof(char *) * old, sizeof(char *) * ns->define_cap);
 		}
@@ -312,8 +312,8 @@ static void set_ns_header (CImpRun *r, CImportNamespace *space, ASTNode *n)
 
 static int same_defines (CImportNamespace *ns, const CompilerOpts *opts)
 {
-	if (ns->define_count != opts->c_define_count) return 0;
-	for (uint16_t i = 0; i < ns->define_count; i++)
+	if (opts->c_define_count < 0 || ns->define_count != (uint32_t)opts->c_define_count) return 0;
+	for (uint32_t i = 0; i < ns->define_count; i++)
 		if (strcmp(ns->defines[i], opts->c_defines[i]) != 0) return 0;
 	return 1;
 }

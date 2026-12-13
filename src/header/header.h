@@ -22,7 +22,7 @@ typedef struct CHeader {
 
 	const char **type_names;
 	uint16_t type_total;
-	uint16_t *decl_nodes;
+	uint32_t *decl_nodes;
 	uint8_t *type_used;
 	uint8_t *type_done;
 	uint8_t *ns_used;

@@ -15,7 +15,8 @@ enum {
 	ESC_WHY_NONE = 0,
 	ESC_WHY_CAST,
 	ESC_WHY_INDIRECT,
-	ESC_WHY_SLICE
+	ESC_WHY_SLICE,
+	ESC_WHY_JOIN
 };
 
 typedef struct Ident {
@@ -117,11 +118,14 @@ typedef struct Destroyer {
 	uint32_t rel_index_count;
 	uint32_t *cls_destroy_cache;
 	uint8_t *cls_destroy_seen;
+	uint64_t *warn_keys;
+	uint32_t warn_key_count;
+	uint32_t warn_key_cap;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)
 {
-	return id->owned && !id->escaped && !id->released;
+	return id->owned && !id->escaped && !id->released && !id->dropped;
 }
 
 static inline int ident_destroy (const Ident *id)

@@ -675,7 +675,9 @@ static uint32_t clone_subtree (Sema *s, uint32_t idx)
 	uint32_t copy = sema_new_node(s, &raw);
 
 	s->ast->nodes[copy].next_bro = NO_NODE;
-	s->ast->nodes[copy].child = clone_siblings(s, child);
+	uint32_t cloned = clone_siblings(s, child);
+
+	s->ast->nodes[copy].child = cloned;
 	return copy;
 }
 
@@ -1048,7 +1050,9 @@ static int inc_dec_class (Sema *s, uint32_t idx, uint32_t target,
 		return 0;
 	}
 	check_op_visibility(s, method, idx);
-	s->ast->nodes[idx].data_type = sema_op_call(s, idx, target, NO_NODE, method);
+	TypeId op_type = sema_op_call(s, idx, target, NO_NODE, method);
+
+	s->ast->nodes[idx].data_type = op_type;
 	return 1;
 }
 

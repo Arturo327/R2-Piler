@@ -483,7 +483,7 @@ static void gen_switch_tests(IR *ir, uint32_t cond, uint32_t scrut, TypeId type,
 	while (clause != NO_NODE) {
 		ASTNode *c = nodes + clause;
 
-		if (type != NODE_DEFAULT) {
+		if (c->type != NODE_DEFAULT) {
 			uint32_t v = c->child;
 
 			while (v != NO_NODE && nodes[v].type != NODE_BLOCK) {

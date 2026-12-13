@@ -243,8 +243,24 @@ static const char *resolve_source_name (Destroyer *d, const char *name, uint16_t
 			scan_module(d, d->sema->modules + m, name, len, &found, &count);
 	}
 	if (count != 1) {
+		int priv = 0;
+
+		if (!count && !sep) {
+			AST *ast = d->ir->ast;
+
+			for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE
+					&& !priv; idx = ast->nodes[idx].next_bro) {
+				ASTNode *n = ast->nodes + idx;
+
+				if ((n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC)
+						&& !(n->flags & NODE_FLAG_IMPORTED) && n->str
+						&& n->len == len && !memcmp(n->str, name, len))
+					priv = 1;
+			}
+		}
 		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, col, 1 },
 				count ? "ambiguous release function '%.*s'"
+				: priv ? "release function '%.*s' must be 'pub' or 'extern'"
 				: "unknown release function '%.*s'", (int)len, name);
 		return NULL;
 	}

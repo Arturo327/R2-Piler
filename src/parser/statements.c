@@ -501,7 +501,9 @@ uint32_t parse_defer (Parser *p)
 		consume(p, TOK_RPAREN, "expected ')' after the defer target");
 		p->ast.nodes[node].child = target;
 	}
-	p->ast.nodes[node].u64 = parse_statement(p);
+	uint32_t stmt = parse_statement(p);
+
+	p->ast.nodes[node].u64 = stmt;
 	return node;
 }
 

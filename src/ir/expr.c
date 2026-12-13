@@ -83,7 +83,7 @@ static uint32_t gen_unary (IR *ir, ASTNode *n)
 	uint32_t a = gen_expr(ir, operand);
 
 	if (n->type == NODE_NOT_L && type_is_float(t))
-		return make_op(ir, IR_NE, a, make_const(ir, 0, t), t);
+		return make_op(ir, IR_EQ, a, make_const(ir, 0, t), t);
 	return make_op(ir, node_to_ir[n->type], a, NO_REG, operand->data_type);
 }
 

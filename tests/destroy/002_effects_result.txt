@@ -3,14 +3,13 @@ effects C::destroy: 0=dropped ret=none
 effects grab: 0=none ret=none
 effects main: ret=none
 ident 0: fn 0, global 'g', birth +1, death +5, line 1:1
-ident 1: fn 4, heap free, birth +2, death +9, line 14:1, name 'a', release free, by 'C::destroy'
+ident 1: fn 4, heap, birth +2, death +9, line 14:1, name 'a', release free, by 'C::destroy'
 ident 2: fn 4, heap free+destroy, birth +12, death +76, line 16:1, name 'b', release free, by 'C::destroy'
 ident 3: fn 4, heap free, birth +29, death +73, line 18:1, name 'd', release free
 ident 4: fn 4, heap free, birth +53, death +54, line 20:1, name 'e', release free
 ident 5: fn 4, heap released, birth +59, death +82, line 22:1, name 'f', release free, by 'C::destroy'
 ident 6: fn 4, stack destroy, birth +87, death +90, line 25:1
-insert 0: fn 4, heap free id 1 at +9
-insert 1: fn 4, heap free id 4 at +54
-insert 2: fn 4, heap free id 3 at +73
-insert 3: fn 4, heap free+destroy id 2 at +76
-insert 4: fn 4, stack destroy id 6 at +90
+insert 0: fn 4, heap free id 4 at +54
+insert 1: fn 4, heap free id 3 at +73
+insert 2: fn 4, heap free+destroy id 2 at +76
+insert 3: fn 4, stack destroy id 6 at +90

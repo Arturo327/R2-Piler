@@ -36,10 +36,10 @@ typedef struct R2iHeader {
 	uint16_t has_destroy;
 	const char **deps;
 	uint16_t *dep_lens;
-	uint16_t dep_count;
+	uint32_t dep_count;
 	DeclPos *poses;
-	uint16_t pose_count;
-	uint16_t pose_cap;
+	uint32_t pose_count;
+	uint32_t pose_cap;
 } R2iHeader;
 
 typedef struct ImportLoader {

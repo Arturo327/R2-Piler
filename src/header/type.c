@@ -252,7 +252,7 @@ static void h_register_type (CHeader *h, ASTNode *n, uint32_t idx)
 	memcpy(name, n->str, n->len);
 	name[n->len] = '\0';
 	h->type_names[id] = name;
-	h->decl_nodes[id] = (uint16_t)idx;
+	h->decl_nodes[id] = idx;
 	h_collect_type(h, id);
 }
 
@@ -269,9 +269,9 @@ static void h_register_imported (CHeader *h)
 				|| (n->flags & NODE_FLAG_C_IMPORT)) continue;
 		id = h->ir->symtab->symbols[n->sym].type;
 		if (id == TYPE_ERROR || id >= type_count || !h->type_used[id]) continue;
-		if (h->decl_nodes[id] != 0xFFFF) continue;
+		if (h->decl_nodes[id] != NO_NODE) continue;
 		h->type_names[id] = types[id].name;
-		h->decl_nodes[id] = (uint16_t)idx;
+		h->decl_nodes[id] = idx;
 		h_collect_type(h, id);
 		if (n->type == NODE_CLASS_DEC) h_collect_decl(h, n);
 	}
@@ -359,6 +359,7 @@ typedef struct HFieldState {
 
 static void h_make_field (CHeader *h, ASTNode *n, HFieldState *s, int depth)
 {
+	if (s->index >= types[s->st].field_count) return;
 	StructField *f = types[s->st].fields + s->index++;
 
 	h_indent(h, depth);
@@ -757,7 +758,7 @@ static void h_make_nominal (CHeader *h, TypeId id)
 {
 	if (!h->type_used[id] || h->type_done[id]) return;
 	h->type_done[id] = 1;
-	if (h->decl_nodes[id] == 0xFFFF) return;
+	if (h->decl_nodes[id] == NO_NODE) return;
 	ASTNode *n = h->ir->ast->nodes + h->decl_nodes[id];
 	switch (n->type)
 	{
@@ -789,9 +790,9 @@ void h_make_types (CHeader *h)
 	size_t mark = h->len;
 
 	for (uint16_t id = TYPE_COUNT; id < h->type_total; id++) {
-		uint16_t node = h->decl_nodes[id];
+		uint32_t node = h->decl_nodes[id];
 
-		if (!h->type_used[id] || node == 0xFFFF) continue;
+		if (!h->type_used[id] || node == NO_NODE) continue;
 		ASTNode *n = h->ir->ast->nodes + node;
 		if (n->type == NODE_STRUCT_DEC || n->type == NODE_CLASS_DEC)
 			h_printf(h, "typedef %s %s %s;\n",

@@ -172,7 +172,7 @@ static void init_maps (CHeader *h)
 
 	h->type_total = type_count;
 	h->type_names = arena_alloc(a, sizeof(char *) * type_count);
-	h->decl_nodes = arena_alloc(a, sizeof(uint16_t) * type_count);
+	h->decl_nodes = arena_alloc(a, sizeof(uint32_t) * type_count);
 	h->type_used = arena_alloc(a, type_count);
 	h->type_done = arena_alloc(a, type_count);
 	h->fn_index = arena_alloc(a, sizeof(uint16_t) * type_count);
@@ -180,7 +180,7 @@ static void init_maps (CHeader *h)
 	h->slice_index = arena_alloc(a, sizeof(uint16_t) * type_count);
 	h->slice_types = arena_alloc(a, sizeof(TypeId) * type_count);
 	memset(h->type_names, 0, sizeof(char *) * type_count);
-	memset(h->decl_nodes, 0xFF, sizeof(uint16_t) * type_count);
+	memset(h->decl_nodes, 0xFF, sizeof(uint32_t) * type_count);
 	memset(h->type_used, 0, type_count);
 	memset(h->type_done, 0, type_count);
 	memset(h->fn_index, 0xFF, sizeof(uint16_t) * type_count);

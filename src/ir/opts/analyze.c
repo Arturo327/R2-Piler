@@ -103,14 +103,21 @@ static uint8_t instr_bits (Optimizer *opt, OptFn *f, IRInstr *in, uint8_t *bits)
 		return sum_bits(bits[in->src1], bits[in->src2], 1);
 	case IR_DIV:
 		return bits[in->src1];
-	case IR_MOD: case IR_SELECT:
+	case IR_MOD:
 		return min_bits(bits[in->src1], bits[in->src2]);
+	case IR_SELECT: {
+		uint8_t a = bits[in->src1];
+		uint8_t b = bits[in->src2];
+
+		if (!a || !b) return 0;
+		return a > b ? a : b;
+	}
 	case IR_LS: {
 		uint8_t a = bits[in->src1];
 		if (!a || f->defs[in->src2] != 1) return 0;
 		IRInstr *k = opt->ir->instrs + f->def_at[in->src2];
 		if (k->op != IR_CONST || k->imm64 < 0) return 0;
-		unsigned n = a + (unsigned)k->imm64;
+		uint64_t n = (uint64_t)a + (uint64_t)k->imm64;
 		return (uint8_t)(n > 64 ? 64 : n);
 	}
 	default:

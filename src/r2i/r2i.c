@@ -311,7 +311,7 @@ static void r2i_make_c_block (R2i *r, CImportNamespace *ns)
 		else r2i_printf(r, "// c-include: \"%.*s\"\n", (int)ns->header_len, ns->header);
 	}
 	if (ns->path) r2i_printf(r, "// c-path: %s\n", ns->path);
-	for (uint16_t i = 0; i < ns->define_count; i++)
+	for (uint32_t i = 0; i < ns->define_count; i++)
 		r2i_printf(r, "// c-define: %s\n", ns->defines[i]);
 	r2i_make_c_names(r, ns);
 	for (uint32_t i = 0; i < ns->node_count; i++) {

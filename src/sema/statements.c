@@ -272,7 +272,7 @@ static int check_elif_chain (Sema *s, uint32_t idx, uint8_t *snap, uint8_t *acc,
 		if (!stmt_returns(s, body))
 			symtab_intersect_flags(&s->table, acc, mark);
 		sema_load_flags(s, snap, mark);
-		idx = n->next_bro;
+		idx = s->ast->nodes[idx].next_bro;
 	}
 
 	return has_else;

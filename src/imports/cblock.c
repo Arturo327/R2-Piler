@@ -27,11 +27,11 @@ typedef struct CBlock {
 	uint16_t header_len;
 	char *cpath;
 	char **defines;
-	uint16_t define_count;
-	uint16_t define_cap;
+	uint32_t define_count;
+	uint32_t define_cap;
 	CNameMeta *names;
-	uint16_t name_count;
-	uint16_t name_cap;
+	uint32_t name_count;
+	uint32_t name_cap;
 	uint8_t system;
 } CBlock;
 
@@ -91,8 +91,8 @@ static char *block_copy (ImportLoader *l, const char *s, uint32_t len)
 static void block_push_define (CBlock *b, const char *v, uint32_t len)
 {
 	if (b->define_count >= b->define_cap) {
-		uint16_t old = b->define_cap;
-		b->define_cap = (uint16_t)(old ? old << 1 : 8);
+		uint32_t old = b->define_cap;
+		b->define_cap = old ? old << 1 : 8;
 		b->defines = arena_realloc(&b->l->c->arena, b->defines,
 				sizeof(char *) * old, sizeof(char *) * b->define_cap);
 	}
@@ -106,8 +106,8 @@ static void block_push_name (CBlock *b, const char *v, uint32_t len)
 
 	if (!eq || !sym_len || eq + 3 >= v + len) return;
 	if (b->name_count >= b->name_cap) {
-		uint16_t old = b->name_cap;
-		b->name_cap = (uint16_t)(old ? old << 1 : 16);
+		uint32_t old = b->name_cap;
+		b->name_cap = old ? old << 1 : 16;
 		b->names = arena_realloc(&b->l->c->arena, b->names,
 				sizeof(CNameMeta) * old, sizeof(CNameMeta) * b->name_cap);
 	}
@@ -172,7 +172,7 @@ static void block_collect_names (CBlock *b, ImportModule *m)
 		ASTNode *n = ast->nodes + m->items[i].node;
 
 		ns_push_node(b->ns, &b->l->c->arena, m->items[i].node);
-		for (uint16_t k = 0; k < b->name_count; k++) {
+		for (uint32_t k = 0; k < b->name_count; k++) {
 			CNameMeta *meta = b->names + k;
 
 			if (meta->sym_len != n->len || memcmp(meta->sym, n->str, n->len) != 0)

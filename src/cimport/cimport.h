@@ -41,8 +41,8 @@ typedef struct CImportNamespace {
 	const char *block;
 	uint32_t block_len;
 	char **defines;
-	uint16_t define_count;
-	uint16_t define_cap;
+	uint32_t define_count;
+	uint32_t define_cap;
 	CImportItem *items;
 	uint32_t item_count;
 	uint32_t item_cap;

@@ -88,8 +88,8 @@ typedef struct Sema {
 
 	const char **deps;
 	uint16_t *dep_lens;
-	uint16_t dep_count;
-	uint16_t dep_cap;
+	uint32_t dep_count;
+	uint32_t dep_cap;
 
 	ImportModule *modules;
 	GlobalRelease *global_releases;

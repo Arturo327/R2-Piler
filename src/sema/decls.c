@@ -218,12 +218,12 @@ static void check_depends_decl (Sema *s, ASTNode *n)
 				(int)n->len, n->str);
 		return;
 	}
-	for (uint16_t i = 0; i < s->dep_count; i++) {
+	for (uint32_t i = 0; i < s->dep_count; i++) {
 		if (s->dep_lens[i] == n->len
 				&& memcmp(s->deps[i], n->str, n->len) == 0) return;
 	}
 	if (s->dep_count == s->dep_cap) {
-		uint16_t cap = s->dep_cap ? s->dep_cap * 2 : 8;
+		uint32_t cap = s->dep_cap ? s->dep_cap * 2 : 8;
 
 		s->deps = arena_realloc(s->arena, s->deps,
 				sizeof(char *) * s->dep_cap, sizeof(char *) * cap);
