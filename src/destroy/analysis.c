@@ -27,6 +27,7 @@ typedef struct Repr {
 	uint8_t is_const;
 	uint8_t dead;
 	uint8_t may_dead;
+	uint8_t from_call;
 } Repr;
 
 typedef struct Cell {
@@ -165,6 +166,7 @@ static void repr_clear (Repr *r)
 	r->is_const = 0;
 	r->dead = 0;
 	r->may_dead = 0;
+	r->from_call = 0;
 }
 
 static int repr_eq (const Repr *a, const Repr *b)
@@ -175,7 +177,7 @@ static int repr_eq (const Repr *a, const Repr *b)
 		return 0;
 	if (a->load_off != b->load_off || a->is_const != b->is_const) return 0;
 	if (a->class_ret != b->class_ret || a->dead != b->dead) return 0;
-	if (a->may_dead != b->may_dead) return 0;
+	if (a->may_dead != b->may_dead || a->from_call != b->from_call) return 0;
 	if (a->gref != b->gref) return 0;
 	if (a->origin != b->origin) return 0;
 	return !a->is_const || a->const_val == b->const_val;
@@ -456,15 +458,16 @@ static int add_defer_rows (FnState *st, int32_t id, uint32_t reg, uint8_t cell, 
 {
 	Destroyer *d = st->d;
 	Ident *p = d->idents + id;
-	uint32_t bc = d->insert_count;
 	int32_t aid = id;
-	int releases = 0;
-	int escapes = 0;
-	int added = 0;
 
 	if (p->escaped || p->released) return 0;
 	while (d->idents[aid].alias_of >= 0 && aid != d->idents[aid].alias_of)
 		aid = d->idents[aid].alias_of;
+	uint32_t bc = d->insert_count;
+	int releases = 0;
+	int escapes = 0;
+	int added = 0;
+
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		uint32_t idx = st->defer_list[s];
 		IRDefer *df = st->ir->defers + idx;
@@ -511,10 +514,12 @@ static void add_insert (FnState *st, Death *dth)
 	uint32_t bc = st->d->insert_count;
 	int fired = add_defer_rows(st, dth->ident, dth->reg, dth->cell, dth->off, point, before, dth->space, 0);
 
-
+	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
 	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (has_live_alias(st, dth->ident)) return;
 	add_row(st, dth->ident, dth->reg, dth->cell, dth->off, point, before, dth->space);
+	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
+		st->d->idents[dth->ident].unproven = 0;
 	if (dth->force && st->d->insert_count > bc)
 		st->d->inserts[st->d->insert_count - 1].edge = 1;
 }
@@ -1234,31 +1239,29 @@ static void handle_load (FnState *st, IRInstr *in, uint32_t k)
 	}
 }
 
+static int defer_snap_id (FnState *st, int32_t id);
+
 static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k, int32_t id)
 {
-	int32_t srcroot;
-	int32_t cid;
-	Ident *cp;
-	Ident *sp;
-
 	if (root < 0 || !(src < st->nn)) return 0;
-	srcroot = st->regs[src].load_root;
+	int32_t srcroot = st->regs[src].load_root;
 	if (srcroot < 0 || srcroot == root) return 0;
 	if (type_kind(st->fn->reg_types[root]) != TK_CLASS) return 0;
 	if (type_kind(st->fn->reg_types[srcroot]) != TK_CLASS) return 0;
 	if (st->fn->reg_types[root] != st->fn->reg_types[srcroot]) return 0;
 	if (st->root_init[srcroot] < 0) return 0;
 	if (id < 0) id = st->root_init[srcroot];
-	cid = st->root_ids[root];
-	if (cid >= 0 && st->d->idents[cid].alias_of < 0 && st->root_init[root] == cid)
+	int32_t cid = st->root_ids[root];
+	if (cid >= 0 && st->d->idents[cid].alias_of < 0 && st->root_init[root] == cid
+			&& (!st->record || !defer_snap_id(st, id) || has_live_alias(st, cid)))
 		return 0;
 	if (cid < 0) {
 		cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
 		if (cid < 0) return 0;
 		st->root_ids[root] = cid;
 	}
-	cp = st->d->idents + cid;
-	sp = st->d->idents + id;
+	Ident *cp = st->d->idents + cid;
+	Ident *sp = st->d->idents + id;
 	cp->alias_of = id;
 	cp->alias_gen = st->root_gen[srcroot];
 	cp->destroy_sym = sp->destroy_sym;
@@ -1353,26 +1356,25 @@ static void defer_slot_store (FnState *st, IRInstr *in, int32_t root, int64_t of
 	if (!st->record || root < 0 || space != 0 || off != 0) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df = st->ir->defers + st->defer_list[s];
-		TypeKind tk;
-		int whole;
 
 		if (!df->smart || (int32_t)df->var_reg != root) continue;
 		if (st->snap_ident[s] < 0) continue;
 		if (df->var_reg >= st->nn || st->regs[df->var_reg].prov != st->snap_ident[s])
 			continue;
 		if (st->snap_gen[s] != st->root_gen[df->var_reg]) continue;
-		tk = type_kind(type_repr(df->var_type));
+		TypeKind tk = type_kind(type_repr(df->var_type));
+
 		if (tk == TK_CLASS) continue;
 		if (!(types[df->var_type].size > 8 || type_is_struct_like(df->var_type)
 				|| tk == TK_ARRAY))
 			continue;
-		if (type_dyn_rank(df->var_type) > 0 || tk == TK_SLICE) whole = 1;
-		else
-			whole = in->src2 < st->nn && (st->regs[in->src2].load_root >= 0
-					|| st->regs[in->src2].alias >= 0);
-		if (!whole) continue;
-		add_defer_rows(st, st->snap_ident[s], (uint32_t)root, 1, 0, k, 1, 0, 0);
-		st->root_gen[df->var_reg]++;
+		if (type_dyn_rank(df->var_type) > 0 || tk == TK_SLICE
+				|| (in->src2 < st->nn && (st->regs[in->src2].load_root >= 0
+					|| st->regs[in->src2].alias >= 0
+					|| st->regs[in->src2].from_call))) {
+			add_defer_rows(st, st->snap_ident[s], (uint32_t)root, 1, 0, k, 1, 0, 0);
+			st->root_gen[df->var_reg]++;
+		}
 	}
 }
 
@@ -1510,6 +1512,7 @@ static void handle_misc (FnState *st, IRInstr *in, uint32_t k)
 static void handle_rethi (FnState *st, IRInstr *in, uint32_t k)
 {
 	kill_reg(st, in->dst, k);
+	if (in->dst < st->nn) st->regs[in->dst].from_call = 1;
 	if (in->dst < st->nn && st->last_ret_class >= 0)
 		st->regs[in->dst].class_ret = st->last_ret_class;
 }
@@ -1788,6 +1791,7 @@ static void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	st->in_args = 0;
 	st->arg_n = 0;
 	kill_reg(st, in->dst, k);
+	if (in->dst < st->nn) st->regs[in->dst].from_call = 1;
 	if (ind || !fn || !fn->has_effects) return;
 	apply_ret(st, fn, in, k, sret_reg);
 }
@@ -1863,14 +1867,13 @@ static int32_t defer_snap_by_root (FnState *st, int32_t root)
 
 static int32_t defer_snap_by_reg (FnState *st, uint32_t reg)
 {
-	int32_t id;
-	int32_t o;
+	if (reg >= st->nn || st->regs[reg].dead) return -1;
+	int32_t id = defer_snap_by_root(st, st->regs[reg].load_root);
+
+	if (id >= 0) return id;
+	int32_t o = st->regs[reg].origin;
 	uint32_t hops = 0;
 
-	if (reg >= st->nn || st->regs[reg].dead) return -1;
-	id = defer_snap_by_root(st, st->regs[reg].load_root);
-	if (id >= 0) return id;
-	o = st->regs[reg].origin;
 	while (o >= 0 && (uint32_t)o < st->nn && hops++ < 16) {
 		if (st->regs[o].dead) break;
 		id = defer_snap_by_root(st, st->regs[o].load_root);
@@ -1890,8 +1893,7 @@ static uint32_t agg_root_reg (FnState *st, int32_t id, uint32_t reg)
 	return reg;
 }
 
-static void agg_prefer_cell (FnState *st, int32_t id, uint32_t *reg, uint8_t *cell,
-		int64_t *off, uint8_t *cspace)
+static void agg_prefer_cell (FnState *st, int32_t id, uint32_t *reg, uint8_t *cell, int64_t *off, uint8_t *cspace)
 {
 	if (*cell) return;
 	for (uint32_t i = 0; i < st->ncell; i++) {
@@ -2268,8 +2270,6 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 	return added;
 }
 
-/* The value is live out of some predecessor but not live in here: it dies on
- * entry to this block, so the call goes right after the block's label. */
 static int pred_block (FnState *st, uint32_t b, uint32_t p)
 {
 	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++)
@@ -2277,9 +2277,20 @@ static int pred_block (FnState *st, uint32_t b, uint32_t p)
 	return 0;
 }
 
+static int defer_redefined_in_preds (FnState *st, uint32_t b, IRDefer *df)
+{
+	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
+		CfgBlock *blk = st->cfg.blocks + st->preds[pi];
+
+		for (uint32_t at = blk->start; at < blk->start + blk->count; at++)
+			if (at > df->body_start - 1 && st->ir->instrs[at].dst == df->var_reg)
+				return 1;
+	}
+	return 0;
+}
+
 static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 {
-	uint32_t j = 0;
 	int added = edge_inserts(st, b, id);
 	int multi = 0;
 
@@ -2297,16 +2308,13 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 		IRDefer *df = st->ir->defers + st->defer_list[s];
 
 		if (!df->smart || st->snap_ident[s] != id) continue;
-		for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
-			CfgBlock *blk = st->cfg.blocks + st->preds[pi];
-
-			for (uint32_t at = blk->start; at < blk->start + blk->count; at++)
-				if (at > df->body_start - 1 && st->ir->instrs[at].dst == df->var_reg) {
-					st->d->idents[id].unproven = 1;
-					return 1;
-				}
+		if (defer_redefined_in_preds(st, b, df)) {
+			st->d->idents[id].unproven = 1;
+			return 1;
 		}
 	}
+	uint32_t j = 0;
+
 	for (uint32_t i = 0; i < st->d->insert_count; i++) {
 		Insertion *in = st->d->inserts + i;
 
@@ -2318,6 +2326,35 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 	st->d->insert_count = j;
 	return 0;
 }
+
+static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
+{
+	if (!st->record) return;
+	if (dth->reg == NO_REG) {
+		if (!edge_inserts(st, b, dth->ident)) {
+			st->d->idents[dth->ident].escaped = 1;
+			st->d->idents[dth->ident].unproven = 1;
+		}
+		return;
+	}
+	if (!dth->cell && st->regs[dth->reg].may_dead) {
+		if (entry_edge_fallback(st, b, dth->ident)) return;
+	}
+	if (st->d->idents[dth->ident].exit_scheduled) {
+		if (entry_edge_fallback(st, b, dth->ident)) return;
+	}
+	uint32_t bstart = st->cfg.blocks[b].start - st->start;
+	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
+	uint32_t bc = st->d->insert_count;
+	int fired = add_defer_rows(st, dth->ident, dth->reg, dth->cell, dth->off, bstart, ebefore, dth->space, 0);
+
+	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
+	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	add_row(st, dth->ident, dth->reg, dth->cell, dth->off, bstart, ebefore, dth->space);
+	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
+		st->d->idents[dth->ident].unproven = 0;
+}
+
 
 static void entry_ident (FnState *st, uint32_t b, int32_t id)
 {
@@ -2354,27 +2391,9 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 	agg_prefer_cell(st, id, &reg, &cell, &off, &cspace);
 	if (!cell && reg != NO_REG) reg = agg_root_reg(st, id, reg);
 	mark_dead(st, id);
-	if (!st->record) return;
-	if (reg == NO_REG) {
-		if (!edge_inserts(st, b, id)) {
-			st->d->idents[id].escaped = 1;
-			st->d->idents[id].unproven = 1;
-		}
-		return;
-	}
-	if (!cell && st->regs[reg].may_dead) {
-		if (entry_edge_fallback(st, b, id)) return;
-	}
-	if (st->d->idents[id].exit_scheduled) {
-		if (entry_edge_fallback(st, b, id)) return;
-	}
-	uint32_t bstart = st->cfg.blocks[b].start - st->start;
-	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
+	Death dth = { .ident = id, .reg = reg, .off = off, .cell = cell, .space = cspace };
 
-	int fired = add_defer_rows(st, id, reg, cell, off, bstart, ebefore, cspace, 0);
-
-	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
-	add_row(st, id, reg, cell, off, bstart, ebefore, cspace);
+	entry_ident_insert(st, b, &dth);
 }
 
 static void entry_deaths (FnState *st, uint32_t b)
@@ -3318,6 +3337,13 @@ static void analyze_defer_body (FnState *st, uint32_t slot)
 	if (rel >= st->count) return;
 	b0 = st->block_of[rel];
 	b1 = st->block_of[rel + df->body_count - 1] + 1;
+	if (st->snap_ident[slot] >= 0) {
+		Ident *p = st->d->idents + st->snap_ident[slot];
+
+		p->released = 0;
+		p->escaped = 0;
+		p->dropped = 0;
+	}
 	while (again) {
 		again = 0;
 		for (uint32_t b = b0; b < b1; b++) {
@@ -3585,24 +3611,15 @@ static uint16_t leak_ident_line (Destroyer *d, Ident *p)
 	return 1;
 }
 
-static int leak_defer_missed (Destroyer *d, IRDefer *df)
-{
-	return df->smart && df->snap_seen && !df->returns_value
-		&& !leak_defer_row(d, (uint32_t)(df - d->ir->defers));
-}
-
-static int leak_snap_any (Destroyer *d, int32_t id)
-{
-	for (uint32_t i = 0; i < d->ir->defer_count; i++)
-		if (d->ir->defers[i].snap_id == (uint32_t)id) return 1;
-	return 0;
-}
-
 static int leak_snap_missed (Destroyer *d, int32_t id)
 {
-	for (uint32_t i = 0; i < d->ir->defer_count; i++)
-		if (d->ir->defers[i].snap_id == (uint32_t)id && leak_defer_missed(d, d->ir->defers + i))
+	for (uint32_t i = 0; i < d->ir->defer_count; i++) {
+		IRDefer *df = d->ir->defers + i;
+
+		if (df->snap_id == (uint32_t)id && df->smart && df->snap_seen
+				&& !df->returns_value && !leak_defer_row(d, i))
 			return 1;
+	}
 	return 0;
 }
 
@@ -3613,10 +3630,10 @@ static void leak_report_pass (Destroyer *d)
 	if (!d->leak_report || d->defer_mode != DESTROY_TRACKED) return;
 	for (uint32_t i = 0; i < ir->defer_count; i++) {
 		IRDefer *df = ir->defers + i;
-		IRFn *fn;
 
-		if (!leak_defer_missed(d, df)) continue;
-		fn = ir->fns + df->fn;
+		if (!df->smart || !df->snap_seen || df->returns_value || leak_defer_row(d, i))
+			continue;
+		IRFn *fn = ir->fns + df->fn;
 		error_report(d->sema->err, ERR_WARNING,
 				(ErrorLoc){ df->line, df->col, df->var_len },
 				"leak-report: 'defer (%.*s)' in '%.*s' never releases its value",
@@ -3624,14 +3641,11 @@ static void leak_report_pass (Destroyer *d)
 	}
 	for (uint32_t id = 0; id < d->ident_count; id++) {
 		Ident *p = d->idents + id;
-		IRFn *fn;
-		uint16_t line;
 
 		if (p->global || p->released || p->dropped) continue;
-		fn = ir->fns + p->fn;
-		line = leak_ident_line(d, p);
-		if (p->unproven && (p->escaped || !ident_owned(p)
-				|| !leak_ident_row(d, (int32_t)id) || leak_snap_any(d, (int32_t)id))) {
+		IRFn *fn = ir->fns + p->fn;
+		uint16_t line = leak_ident_line(d, p);
+		if (p->unproven) {
 			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
 					"leak-report: value in '%.*s' could not be proven released"
 					" (analysis gave up); it may leak",

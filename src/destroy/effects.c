@@ -63,13 +63,6 @@ static int type_ptr_like (TypeId t)
 	}
 }
 
-static uint32_t type_param_slots (TypeId t)
-{
-	uint32_t e = struct_eightbytes(t);
-
-	return e ? e : 1u + (uint32_t)type_dyn_rank(t);
-}
-
 static TypeId fn_first_param (Destroyer *d, IRFn *fn, int *known)
 {
 	IR *ir = d->ir;
@@ -125,8 +118,10 @@ static const char *resolve_iface_sym (Destroyer *d, const char *s, uint16_t len,
 		if (strlen(fn->sym) == len && memcmp(fn->sym, s, len) == 0) {
 			int known;
 			TypeId t = fn_first_param(d, fn, &known);
+			uint32_t slots = struct_eightbytes(t) ? struct_eightbytes(t)
+					: 1u + (uint32_t)type_dyn_rank(t);
 
-			if (known && fn->param_count != type_param_slots(t)) {
+			if (known && fn->param_count != slots) {
 				error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, 1, 1 },
 						"release function '%.*s' in interface must take exactly one argument",
 						(int)len, s);
@@ -177,8 +172,10 @@ static void try_cand (Destroyer *d, uint32_t node, uint32_t *found, uint32_t *co
 	if (s->ir_id == NO_REG || s->ir_id >= d->ir->fn_count) return;
 	int known;
 	TypeId t = fn_first_param(d, d->ir->fns + s->ir_id, &known);
+	uint32_t slots = struct_eightbytes(t) ? struct_eightbytes(t)
+			: 1u + (uint32_t)type_dyn_rank(t);
 
-	if (known && d->ir->fns[s->ir_id].param_count != type_param_slots(t)) return;
+	if (known && d->ir->fns[s->ir_id].param_count != slots) return;
 	if (!fn_param_ptr_like(d, d->ir->fns + s->ir_id)) return;
 	*found = node;
 	(*count)++;
@@ -713,14 +710,33 @@ static int syn_slot_style (IR *ir, IRDefer *df)
 	return 0;
 }
 
+static uint32_t syn_emit_slot_params (Destroyer *d, IRDefer *df, uint32_t *pregs, uint32_t words)
+{
+	IR *ir = d->ir;
+	uint32_t slot = new_reg(ir, df->var_type);
+	uint32_t addr = new_reg(ir, TYPE_i64);
+	TypeId wt0 = syn_word_type(df->var_type, 0);
+
+	make_addr_local(ir, addr, slot, df->var_type);
+	if (words == 1 && type_kind(type_repr(wt0)) == TK_PTR && type_is_aggregate(df->var_type)) {
+		gen_copy(ir, addr, pregs[0], df->var_type);
+		return slot;
+	}
+	uint64_t off = 0;
+
+	for (uint32_t i = 0; i < words; i++) {
+		make_str_ptr(ir, add_offset(ir, addr, off), pregs[i], syn_word_type(df->var_type, i));
+		off += 8;
+	}
+	return slot;
+}
+
 static uint32_t syn_emit_params (Destroyer *d, IRDefer *df, IRFn *src, int32_t *map, uint32_t src_regs)
 {
 	IR *ir = d->ir;
-	uint32_t words = type_param_slots(df->var_type);
+	uint32_t words = struct_eightbytes(df->var_type) ? struct_eightbytes(df->var_type)
+			: 1u + (uint32_t)type_dyn_rank(df->var_type);
 	uint32_t *pregs = arena_alloc(ir->arena, sizeof(uint32_t) * (words ? words : 1));
-	uint32_t at;
-	uint32_t pos = NO_REG;
-	uint32_t pi = 0;
 
 	for (uint32_t i = 0; i < words; i++) {
 		IRInstr in = {0};
@@ -734,25 +750,11 @@ static uint32_t syn_emit_params (Destroyer *d, IRDefer *df, IRFn *src, int32_t *
 		in.data_type = syn_word_type(df->var_type, i);
 		push_instr_origin(ir, &in, IR_ORIGIN_NONE, NO_REG);
 	}
-	if (syn_slot_style(ir, df)) {
-		uint32_t slot = new_reg(ir, df->var_type);
-		uint32_t addr = new_reg(ir, TYPE_i64);
-		TypeId wt0 = syn_word_type(df->var_type, 0);
+	if (syn_slot_style(ir, df)) return syn_emit_slot_params(d, df, pregs, words);
+	uint32_t pos = NO_REG;
+	uint32_t pi = 0;
 
-		make_addr_local(ir, addr, slot, df->var_type);
-		if (words == 1 && type_kind(type_repr(wt0)) == TK_PTR && type_is_aggregate(df->var_type)) {
-			gen_copy(ir, addr, pregs[0], df->var_type);
-		} else {
-			uint64_t off = 0;
-
-			for (uint32_t i = 0; i < words; i++) {
-				make_str_ptr(ir, add_offset(ir, addr, off), pregs[i], syn_word_type(df->var_type, i));
-				off += 8;
-			}
-		}
-		return slot;
-	}
-	for (at = src->start; at < src->start + src->count && ir->instrs[at].op == IR_PARAM; at++) {
+	for (uint32_t at = src->start; at < src->start + src->count && ir->instrs[at].op == IR_PARAM; at++) {
 		if (ir->instrs[at].dst == df->var_reg) pos = pi;
 		if (pos != NO_REG && pi - pos < words && ir->instrs[at].dst < src_regs)
 			map[ir->instrs[at].dst] = (int32_t)pregs[pi - pos];
@@ -761,8 +763,7 @@ static uint32_t syn_emit_params (Destroyer *d, IRDefer *df, IRFn *src, int32_t *
 	return pregs[0];
 }
 
-static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs,
-		TypeId *src_types, uint8_t *src_addr, int32_t *map, uint32_t param)
+static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs, TypeId *src_types, uint8_t *src_addr, int32_t *map, uint32_t param)
 {
 	IR *ir = d->ir;
 	uint32_t lcount0 = ir->label_count;
@@ -803,25 +804,16 @@ static void syn_copy_body (Destroyer *d, IRDefer *df, uint32_t src_regs,
 		if (map[r] >= 0 && src_addr[r]) ir->addressed[map[r]] = 1;
 }
 
-static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
+static uint32_t syn_setup_fn (IR *ir, IRDefer *df, char *name)
 {
-	IR *ir = d->ir;
-	IRDefer *df = ir->defers + idx;
-	IRFn *src = ir->fns + df->fn;
-	uint32_t src_regs = src->reg_count;
-	TypeId *src_types = src->reg_types;
-	uint8_t *src_addr = src->addressed;
-	char *name = defer_syn_name(d, idx, df);
 	IRFn fn = {0};
-	int32_t *map = arena_alloc(ir->arena, sizeof(int32_t) * (src_regs ? src_regs : 1));
-	uint32_t param;
 
-	for (uint32_t i = 0; i < src_regs; i++) map[i] = -1;
 	fn.name = name;
 	fn.sym = name;
 	fn.len = (uint16_t)strlen(name);
 	fn.ret_type = TYPE_VOID;
-	fn.param_count = type_param_slots(df->var_type);
+	fn.param_count = struct_eightbytes(df->var_type) ? struct_eightbytes(df->var_type)
+			: 1u + (uint32_t)type_dyn_rank(df->var_type);
 	fn.is_pub = 1;
 	fn.no_tail = 1;
 	fn.decl = NO_NODE;
@@ -843,8 +835,11 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	ir->desc_epoch++;
 	ir->cur_line = df->line;
 	ir->fns[fidx].start = ir->instr_count;
-	param = syn_emit_params(d, df, src, map, src_regs);
-	syn_copy_body(d, df, src_regs, src_types, src_addr, map, param);
+	return fidx;
+}
+
+static void syn_finish_fn (IR *ir, uint32_t idx, uint32_t fidx)
+{
 	IRInstr ri = {0};
 	IRFn *nf = ir->fns + fidx;
 
@@ -861,6 +856,25 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	nf->reg_types = ir->reg_types;
 	nf->addressed = ir->addressed;
 	ir->defers[idx].syn_fn = fidx;
+}
+
+static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
+{
+	IR *ir = d->ir;
+	IRDefer *df = ir->defers + idx;
+	IRFn *src = ir->fns + df->fn;
+	uint32_t src_regs = src->reg_count;
+	TypeId *src_types = src->reg_types;
+	uint8_t *src_addr = src->addressed;
+	char *name = defer_syn_name(d, idx, df);
+	int32_t *map = arena_alloc(ir->arena, sizeof(int32_t) * (src_regs ? src_regs : 1));
+
+	for (uint32_t i = 0; i < src_regs; i++) map[i] = -1;
+	uint32_t fidx = syn_setup_fn(ir, df, name);
+	uint32_t param = syn_emit_params(d, df, ir->fns + df->fn, map, src_regs);
+
+	syn_copy_body(d, df, src_regs, src_types, src_addr, map, param);
+	syn_finish_fn(ir, idx, fidx);
 	return fidx;
 }
 

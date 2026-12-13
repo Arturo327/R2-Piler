@@ -38,7 +38,6 @@ void expand_defer_anchors (IR *ir, int tracked)
 {
 	if (ir->defer_expanded || !ir->defer_count) return;
 
-	IRBuf b;
 	int32_t *pos = arena_alloc(ir->arena, sizeof(int32_t) * (ir->instr_count ? ir->instr_count : 1));
 	int32_t *newpos = arena_alloc(ir->arena, sizeof(int32_t) * ir->defer_count);
 
@@ -47,6 +46,7 @@ void expand_defer_anchors (IR *ir, int tracked)
 	for (uint32_t i = 0; i < ir->defer_count; i++)
 		if (ir->defers[i].body_start < ir->instr_count)
 			pos[ir->defers[i].body_start] = (int32_t)i;
+	IRBuf b;
 	buf_init(ir, &b, ir->instr_count + 64);
 	for (uint32_t f = 0; f < ir->fn_count; f++) {
 		IRFn *fn = ir->fns + f;
@@ -57,13 +57,13 @@ void expand_defer_anchors (IR *ir, int tracked)
 			uint32_t at = start + k;
 
 			if (pos[at] >= 0) newpos[pos[at]] = (int32_t)b.count;
-			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) {
-				uint32_t id = ir->origin_ids[at];
-
-				if (!tracked || !ir->defers[id].smart)
-					clone_defer(ir, &b, id);
-			} else
-				buf_push(ir, &b, ir->instrs + at, ir->origins[at], ir->origin_ids[at]);
+			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR
+					&& (!tracked || !ir->defers[ir->origin_ids[at]].smart)) {
+				clone_defer(ir, &b, ir->origin_ids[at]);
+				continue;
+			}
+			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) continue;
+			buf_push(ir, &b, ir->instrs + at, ir->origins[at], ir->origin_ids[at]);
 		}
 		fn->count = b.count - fn->start;
 	}
