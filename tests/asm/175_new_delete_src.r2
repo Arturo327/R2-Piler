@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 fn total (v : i32[]) : i64 {
 	var t : i64 = 0;

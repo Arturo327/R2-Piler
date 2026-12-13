@@ -1,4 +1,4 @@
-from "stdlib" import malloc;
+from "core" import malloc;
 
 class C {
 	x : i64;

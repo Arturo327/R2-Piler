@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 pub fn main() : i64 {
 	var x : (ptr i64)[] = new ptr i64[2];

@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 fn sink (_q : ptr i64) : void { }
 
@@ -7,7 +7,7 @@ fn f (p : borrow ptr i64) : void {
 }
 
 pub fn main () : i64 {
-	var p : ptr i64 = stdlib::malloc (8);
+	var p : ptr i64 = core::malloc (8);
 	f (p);
 	return 0;
 }

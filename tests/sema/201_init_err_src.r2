@@ -1,4 +1,4 @@
-from "stdlib" import malloc;
+from "core" import malloc;
 
 class A { x : i64; init (x : i64) { } }
 class B { x : i64; init (self, self) { } }

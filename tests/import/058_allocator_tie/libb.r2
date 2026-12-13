@@ -1,6 +1,6 @@
 module "libb";
 
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 pub fn bmalloc (n : u64) : ptr void {
 	return malloc(n);

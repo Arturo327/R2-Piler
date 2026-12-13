@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 pub fn bad(p : borrow ptr i64) : void {
 	free(p as ptr void);

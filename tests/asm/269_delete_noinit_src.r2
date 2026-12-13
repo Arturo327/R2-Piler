@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 var dc : i64 = 0;
 class C {
 	x : i64;

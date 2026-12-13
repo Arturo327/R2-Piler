@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 pub fn main () : i64 {
 	var m : i32[][] = new i32[10][10];

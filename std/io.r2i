@@ -20,6 +20,10 @@ pub extern fn fopen (path : borrow ptr i8, mode : borrow ptr i8) : own(fclose) _
 
 pub extern fn fclose (stream : consume _r2_n_2io_4FILE) : i32;
 
+pub extern fn fdopen (fd : i32, mode : borrow ptr i8) : own(fclose) _r2_n_2io_4FILE;
+
+pub extern fn fileno (stream : borrow _r2_n_2io_4FILE) : i32;
+
 pub extern fn printf (fmt : borrow ptr i8, ... borrow) : i32;
 
 pub extern fn fprintf (stream : borrow _r2_n_2io_4FILE, fmt : borrow ptr i8, ... borrow) : i32;
@@ -46,6 +50,10 @@ pub extern fn getchar () : i32;
 
 pub extern fn fgets (dst : borrow ptr i8, n : i32, stream : borrow _r2_n_2io_4FILE) : ptr i8;
 
+pub extern fn fgetc (stream : borrow _r2_n_2io_4FILE) : i32;
+
+pub extern fn ungetc (c : i32, stream : borrow _r2_n_2io_4FILE) : i32;
+
 pub extern fn fread (dst : borrow ptr void, size : u64, n : u64, stream : borrow _r2_n_2io_4FILE) : u64;
 
 pub extern fn fwrite (src : borrow ptr void, size : u64, n : u64, stream : borrow _r2_n_2io_4FILE) : u64;
@@ -58,5 +66,55 @@ pub extern fn rewind (stream : borrow _r2_n_2io_4FILE) : void;
 
 pub extern fn feof (stream : borrow _r2_n_2io_4FILE) : i32;
 
+pub extern fn ferror (stream : borrow _r2_n_2io_4FILE) : i32;
+
+pub extern fn clearerr (stream : borrow _r2_n_2io_4FILE) : void;
+
+pub extern fn remove (path : borrow ptr i8) : i32;
+
+pub extern fn rename (old : borrow ptr i8, dst : borrow ptr i8) : i32;
+
 pub extern fn perror (s : borrow ptr i8) : void;
+
+pub extern fn read (fd : i32, buf : borrow ptr void, n : u64) : i64;
+
+pub extern fn write (fd : i32, buf : borrow ptr void, n : u64) : i64;
+
+pub extern fn open (path : borrow ptr i8, flags : i32, ... borrow) : i32;
+
+pub extern fn close (fd : i32) : i32;
+
+pub extern fn lseek (fd : i32, offset : i64, whence : i32) : i64;
+
+pub extern fn dup (fd : i32) : i32;
+
+pub extern fn dup2 (oldfd : i32, newfd : i32) : i32;
+
+pub extern fn pipe (fds : borrow ptr i32) : i32;
+
+pub extern fn fsync (fd : i32) : i32;
+
+pub extern fn getpid () : i32;
+
+pub extern fn isatty (fd : i32) : i32;
+
+pub extern fn access (path : borrow ptr i8, mode : i32) : i32;
+
+pub extern fn unlink (path : borrow ptr i8) : i32;
+
+pub extern fn sleep (seconds : u32) : u32;
+
+pub class _r2_s_2io_4File {
+	handle : _r2_n_2io_4FILE;
+	init (self, path : borrow ptr i8, mode : borrow ptr i8);
+	destroy (self);
+	fn ok (self) : i64;
+	fn fd (self) : i32;
+	fn write_all (self, data : borrow u8[]) : i64;
+	fn read_into (self, dst : borrow u8[]) : i64;
+	fn flush (self) : i64;
+	fn seek (self, offset : i64, whence : i32) : i64;
+	fn tell (self) : i64;
+	fn eof (self) : i64;
+};
 

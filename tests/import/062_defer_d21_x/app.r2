@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 pub class C {
 	x : i64;
@@ -9,6 +9,6 @@ pub class C {
 pub var g : const ptr C = new C(1);
 
 pub fn main () : i64 {
-	stdlib::free(g);
+	core::free(g);
 	return g.x;
 }

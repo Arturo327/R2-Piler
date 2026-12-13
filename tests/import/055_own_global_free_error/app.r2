@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 module "own";
 

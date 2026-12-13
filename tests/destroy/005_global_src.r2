@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 pub class C {
 	x : i64;

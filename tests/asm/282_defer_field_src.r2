@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 var seen : i64 = 0;
 
@@ -10,7 +10,7 @@ struct S {
 
 pub fn main () : i64 {
 	var s : S;
-	s.p = stdlib::malloc (8);
+	s.p = core::malloc (8);
 	if (s.p == NULL) return 9;
 	s.p[0] = 77;
 	defer (s.p) note (s.p);

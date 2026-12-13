@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 class NoDestroy {
 	x : i64;

@@ -1,0 +1,22 @@
+// r2i v4
+// source: sort.r2
+// target: x86-64-sysv
+// module: 4sort
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// depends:
+// total_imports:
+
+pub fn _r2_pf_4sort_4sort_1si64 (v : borrow i64[]) : void;
+
+pub fn _r2_pf_4sort_4sort_1su64 (v : borrow u64[]) : void;
+
+pub fn _r2_pf_4sort_4sort_1sf64 (v : borrow f64[]) : void;
+
+pub fn _r2_pf_4sort_4find_2si64i64 (v : borrow i64[], x : i64) : i64;
+
+pub fn _r2_pf_4sort_4find_2su64u64 (v : borrow u64[], x : u64) : i64;
+
+pub fn _r2_pf_4sort_4find_2sf64f64 (v : borrow f64[], x : f64) : i64;
+

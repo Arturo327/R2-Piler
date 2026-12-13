@@ -1,0 +1,99 @@
+// r2i v4
+// source: str.r2
+// target: x86-64-sysv
+// module: 3str
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// depends:
+// total_imports:
+
+pub extern fn strlen (s : borrow ptr i8) : u64;
+
+pub extern fn strnlen (s : borrow ptr i8, n : u64) : u64;
+
+pub extern fn strcmp (a : borrow ptr i8, b : borrow ptr i8) : i32;
+
+pub extern fn strncmp (a : borrow ptr i8, b : borrow ptr i8, n : u64) : i32;
+
+pub extern fn strcasecmp (a : borrow ptr i8, b : borrow ptr i8) : i32;
+
+pub extern fn strncasecmp (a : borrow ptr i8, b : borrow ptr i8, n : u64) : i32;
+
+pub extern fn strcpy (dst : borrow ptr i8, src : borrow ptr i8) : ptr i8;
+
+pub extern fn strncpy (dst : borrow ptr i8, src : borrow ptr i8, n : u64) : ptr i8;
+
+pub extern fn strcat (dst : borrow ptr i8, src : borrow ptr i8) : ptr i8;
+
+pub extern fn strncat (dst : borrow ptr i8, src : borrow ptr i8, n : u64) : ptr i8;
+
+pub extern fn strchr (s : borrow ptr i8, c : i32) : ptr i8;
+
+pub extern fn strrchr (s : borrow ptr i8, c : i32) : ptr i8;
+
+pub extern fn strstr (s : borrow ptr i8, sub : borrow ptr i8) : ptr i8;
+
+pub extern fn strtok (s : ptr i8, delim : borrow ptr i8) : ptr i8;
+
+pub extern fn strtok_r (s : ptr i8, delim : borrow ptr i8, save : borrow ptr ptr i8) : ptr i8;
+
+pub extern fn memchr (s : borrow ptr void, c : i32, n : u64) : ptr void;
+
+pub extern fn memrchr (s : borrow ptr void, c : i32, n : u64) : ptr void;
+
+pub extern fn memcpy (dst : borrow ptr void, src : borrow ptr void, n : u64) : ptr void;
+
+pub extern fn memmove (dst : borrow ptr void, src : borrow ptr void, n : u64) : ptr void;
+
+pub extern fn memset (dst : borrow ptr void, c : i32, n : u64) : ptr void;
+
+pub extern fn memcmp (a : borrow ptr void, b : borrow ptr void, n : u64) : i32;
+
+pub extern fn isalpha (c : i32) : i32;
+
+pub extern fn isdigit (c : i32) : i32;
+
+pub extern fn isalnum (c : i32) : i32;
+
+pub extern fn isupper (c : i32) : i32;
+
+pub extern fn islower (c : i32) : i32;
+
+pub extern fn isspace (c : i32) : i32;
+
+pub extern fn isblank (c : i32) : i32;
+
+pub extern fn iscntrl (c : i32) : i32;
+
+pub extern fn isgraph (c : i32) : i32;
+
+pub extern fn isprint (c : i32) : i32;
+
+pub extern fn ispunct (c : i32) : i32;
+
+pub extern fn isxdigit (c : i32) : i32;
+
+pub extern fn toupper (c : i32) : i32;
+
+pub extern fn tolower (c : i32) : i32;
+
+pub struct _r2_s_3str_3Str {
+	buf : ptr i8;
+	len : i64;
+};
+
+pub fn _r2_pf_3str_2of_1pi8 (s : borrow ptr i8) : _r2_s_3str_3Str;
+
+pub fn _r2_pf_3str_6length_1T_r2_s_3str_3Str (s : _r2_s_3str_3Str) : i64;
+
+pub fn _r2_pf_3str_4cstr_1T_r2_s_3str_3Str (s : _r2_s_3str_3Str) : ptr i8;
+
+pub fn _r2_pf_3str_6equals_2T_r2_s_3str_3Strpi8 (s : _r2_s_3str_3Str, other : borrow ptr i8) : i64;
+
+pub fn _r2_pf_3str_7compare_2T_r2_s_3str_3Strpi8 (s : _r2_s_3str_3Str, other : borrow ptr i8) : i64;
+
+pub fn _r2_pf_3str_4find_2T_r2_s_3str_3Stri8 (s : _r2_s_3str_3Str, c : i8) : i64;
+
+pub fn _r2_pf_3str_5slice_3T_r2_s_3str_3Stri64i64 (s : _r2_s_3str_3Str, start : i64, stop : i64) : _r2_s_3str_3Str;
+

@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 var seen : i64 = 0;
 

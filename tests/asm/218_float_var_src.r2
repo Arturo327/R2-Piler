@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 fn sum (rest : ...f64) : f64 {
 	var s : f64 = 0.0;

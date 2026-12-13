@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 fn f () : i64, i64, i64, i64, own ptr i64, own ptr i64, own ptr i64, own ptr i64, own ptr i64, own ptr i64 {
 	var a : ptr i64 = malloc(8) as ptr i64;

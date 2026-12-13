@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 import "glib";
 
 pub fn main () : i64 {

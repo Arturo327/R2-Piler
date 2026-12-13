@@ -1,6 +1,6 @@
 module "liba";
 
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 
 pub fn amalloc (n : u64) : ptr void {
 	return malloc(n);

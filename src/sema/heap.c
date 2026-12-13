@@ -3,25 +3,11 @@
 
 #include <string.h>
 
-#define STDLIB_LEN 6
-
-static int stdlib_imported (Sema *s)
+static void require_allocator (Sema *s, ASTNode *n, const char *what)
 {
-	for (uint32_t i = 0; i < s->module_count; i++) {
-		const ImportModule *m = s->modules + i;
-		if (m->name_len < STDLIB_LEN) continue;
-		const char *tail = m->name + m->name_len - STDLIB_LEN;
-		if (memcmp(tail, "stdlib", STDLIB_LEN)) continue;
-		if (m->name_len == STDLIB_LEN || tail[-1] == '/') return 1;
-	}
-	return 0;
-}
-
-static void require_stdlib (Sema *s, ASTNode *n, const char *what)
-{
-	if (s->has_alloc_pair || stdlib_imported(s)) return;
+	if (s->has_alloc_pair) return;
 	error_report(s->err, ERR_ERROR, node_loc(n),
-			"'%s' requires the R2 standard library; add 'import \"stdlib\";'", what);
+			"'%s' requires an allocator pair; add 'import \"core\";'", what);
 }
 
 static void check_allocator (Sema *s, uint32_t alloc)
@@ -106,7 +92,7 @@ TypeId check_new (Sema *s, uint32_t idx)
 		check_allocator(s, dim);
 		dim = s->ast->nodes[dim].next_bro;
 	} else {
-		require_stdlib(s, n, "new");
+		require_allocator(s, n, "new");
 	}
 
 	n = s->ast->nodes + idx;
@@ -204,7 +190,7 @@ TypeId check_new_ctor (Sema *s, uint32_t idx)
 		n = s->ast->nodes + idx;
 		check_class_slot(s, alloc, cls, idx);
 	} else {
-		require_stdlib(s, n, "new");
+		require_allocator(s, n, "new");
 	}
 
 	uint32_t init = class_init_node(s, cls);
@@ -309,7 +295,7 @@ void check_delete (Sema *s, uint32_t idx)
 	if (custom) {
 		dealloc = check_expr(s, n->child);
 	} else {
-		require_stdlib(s, n, "delete");
+		require_allocator(s, n, "delete");
 	}
 	n = s->ast->nodes + idx;
 	TypeId type = check_expr(s, target);

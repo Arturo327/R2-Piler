@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 extern fn _exit (code : i32) : void;
 
 pub class C {
@@ -10,6 +10,6 @@ pub class C {
 pub var g : const ptr C = new C(9);
 
 pub fn main () : i64 {
-	stdlib::exit(3);
+	core::exit(3);
 	return 0;
 }

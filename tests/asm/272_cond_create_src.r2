@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 var dc : i64 = 0;
 class C {
 	x : i64;

@@ -1,4 +1,4 @@
-import "stdlib";
+import "core";
 
 var seen : i64 = 0;
 

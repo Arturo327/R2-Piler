@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 fn id (p : ptr i64) : ptr i64 { return p; }
 pub fn main () : i64 {
 	var p : ptr i64 = malloc(8) as ptr i64;

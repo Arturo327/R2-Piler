@@ -1,4 +1,4 @@
-from "stdlib" import malloc, free;
+from "core" import malloc, free;
 var g : ptr i64;
 fn stash (p : ptr i64) : void { g = p; }
 pub fn main () : i64 {

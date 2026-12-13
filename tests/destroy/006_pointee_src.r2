@@ -1,4 +1,4 @@
-from "stdlib" import malloc;
+from "core" import malloc;
 
 extern fn fill (pp : ptr own ptr i64) : void;
 extern fn drop_inner (pp : ptr consume ptr i64) : void;
