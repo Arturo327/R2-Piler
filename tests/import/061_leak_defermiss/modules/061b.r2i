@@ -1,0 +1,12 @@
+// r2i v4
+// source: /tmp/opencode/061b.r2
+// target: x86-64-sysv
+// module: 4061b
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// depends:
+// total_imports:
+
+pub fn _r2_pf_4061b_4main_0 () : i64;
+

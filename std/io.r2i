@@ -118,3 +118,11 @@ pub class _r2_s_2io_4File {
 	fn eof (self) : i64;
 };
 
+pub fn _r2_pf_2io_5print_1vY (rest : ...borrow any) : void;
+
+pub fn _r2_pf_2io_6eprint_1vY (rest : ...borrow any) : void;
+
+pub fn _r2_pf_2io_7println_1vY (rest : ...borrow any) : void;
+
+pub fn _r2_pf_2io_8eprintln_1vY (rest : ...borrow any) : void;
+

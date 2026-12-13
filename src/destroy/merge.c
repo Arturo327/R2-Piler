@@ -1,4 +1,5 @@
 #include "destroy/analysis.h"
+
 static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
@@ -302,7 +303,7 @@ static int snap_param_cell (FnState *st, BlockState *ps, int32_t id)
 	return 0;
 }
 
-static int entry_row_exists (FnState *st, uint32_t b, int32_t id)
+int entry_row_exists (FnState *st, uint32_t b, int32_t id)
 {
 	uint32_t bstart = st->cfg.blocks[b].start - st->start;
 
@@ -422,7 +423,8 @@ static void may_dead_scan (FnState *st, uint32_t b)
 			if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead) {
 				st->d->idents[id1].may_released = 1;
 				st->d->idents[id1].released = 0;
-				st->d->idents[id1].escaped = 1;
+				if (!defer_snap_id(st, id1))
+					st->d->idents[id1].escaped = 1;
 				if (st->regs[r].prov < 0) {
 					st->regs[r].prov = id1;
 					st->regs[r].dead = 0;

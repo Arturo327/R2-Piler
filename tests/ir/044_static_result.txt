@@ -1,25 +1,25 @@
 global g : i64
-global sv.0.x : i64
-global sv.1.z : i64
+global sv_0_x : i64
+global sv_1_z : i64
 
 fn __r2_init(0 params, 2 regs) : void
     r0 = const.i64 0
-    str_global.i64 r0 @sv.0.x
+    str_global.i64 r0 @sv_0_x
     r1 = const.i64 7
     str_global.i64 r1 @g
     ret
 
 fn counter(0 params, 4 regs) : i64
-    r0 = ld_global.i64 @sv.0.x
+    r0 = ld_global.i64 @sv_0_x
     r1 = const.i64 1
     r2 = add.i64 r0, r1
-    str_global.i64 r2 @sv.0.x
-    r3 = ld_global.i64 @sv.0.x
+    str_global.i64 r2 @sv_0_x
+    r3 = ld_global.i64 @sv_0_x
     ret.i64 r3
     ret
 
 fn zero(0 params, 1 regs) : i64
-    r0 = ld_global.i64 @sv.1.z
+    r0 = ld_global.i64 @sv_1_z
     ret.i64 r0
     ret
 

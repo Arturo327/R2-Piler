@@ -904,6 +904,17 @@ static uint32_t alloc_resolve_fn (Sema *s, ASTNode *decl)
 	if (imports_qualified_module(s, decl->str, decl->len, &mod, &sep)) {
 		alloc_scan_module(s, s->modules + mod, decl->str + sep + 2,
 				(uint16_t)(decl->len - sep - 2), &found, &count);
+		if (!count) {
+			uint32_t origin;
+
+			if (imports_reexport_module(s, s->modules + mod,
+					decl->str + sep + 2,
+					(uint16_t)(decl->len - sep - 2), &origin))
+				alloc_scan_module(s, s->modules + origin,
+						decl->str + sep + 2,
+						(uint16_t)(decl->len - sep - 2),
+						&found, &count);
+		}
 	} else {
 		alloc_scan_local(s, decl->str, decl->len, &found, &count);
 		ImportedDecl *item;

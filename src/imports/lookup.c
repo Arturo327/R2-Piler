@@ -52,6 +52,26 @@ static int binding_find (Sema *s, const char *name, uint16_t len)
 	return -1;
 }
 
+int imports_reexport_module (Sema *s, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *origin)
+{
+	for (uint32_t i = 0; i < m->reexport_count; i++) {
+		Reexport *e = m->reexports + i;
+
+		if (e->len != len || memcmp(e->name, name, len)) continue;
+		*origin = import_find_module(s, e->origin, e->origin_len);
+		if (*origin != NO_MODULE) return 1;
+	}
+	return 0;
+}
+
+ImportedDecl *import_find_reexport (Sema *s, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *origin)
+{
+	if (!imports_reexport_module(s, m, name, len, origin)) return NULL;
+	return import_find_item(s->modules + *origin, name, len);
+}
+
 ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len)
 {
 	uint16_t sep = 0;
@@ -64,7 +84,14 @@ ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len)
 
 		if (!sep || !mlen) return NULL;
 		if (!alias_match(s, name, sep, &mod)) return NULL;
-		return import_find_item(s->modules + mod, name + sep + 2, mlen);
+		ImportedDecl *decl = import_find_item(s->modules + mod,
+				name + sep + 2, mlen);
+
+		if (decl) return decl;
+		uint32_t origin;
+
+		return import_find_reexport(s, s->modules + mod,
+				name + sep + 2, mlen, &origin);
 	}
 	int idx = binding_find(s, name, len);
 

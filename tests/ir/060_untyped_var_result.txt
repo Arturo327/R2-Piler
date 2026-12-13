@@ -1,8 +1,8 @@
-global sv.0.st : i64
+global sv_0_st : i64
 
 fn __r2_init(0 params, 1 regs) : void
     r0 = const.i64 3
-    str_global.i64 r0 @sv.0.st
+    str_global.i64 r0 @sv_0_st
     ret
 
 fn main(0 params, 18 regs) : i64
@@ -22,7 +22,7 @@ fn main(0 params, 18 regs) : i64
     r13 = add.i64 r11, r12
     r14 = move.u64 r10
     r15 = add.i64 r13, r14
-    r16 = ld_global.i64 @sv.0.st
+    r16 = ld_global.i64 @sv_0_st
     r17 = add.i64 r15, r16
     ret.i64 r17
     ret

@@ -4,6 +4,9 @@
 #include "parser/parser.h"
 
 void advance (Parser *p);
+int contextual_kw (Token t, const char *name);
+Token parser_peek (Parser *p, int n);
+int pub_peek_target (Parser *p);
 void syncro (Parser *p, Token start);
 int enter_depth (Parser *p, const char *what);
 ErrorLoc token_loc (Token t);

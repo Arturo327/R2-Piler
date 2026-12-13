@@ -4,7 +4,8 @@
 // module: 4depa
 // has_dynamic_init: 0
 // has_destroy: 0
-// imports:
+// imports: b
+// reexport-aliases: b@b
 // depends: m, z
 // total_imports: b
 

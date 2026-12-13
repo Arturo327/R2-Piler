@@ -11,6 +11,8 @@
 typedef struct Parser {
 	Token curr;
 	Token prev;
+	Token peek_buf[2];
+	uint8_t peek_count;
 	AST ast;
 	
 	Lexer *lexer;

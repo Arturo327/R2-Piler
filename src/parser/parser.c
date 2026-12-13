@@ -37,6 +37,7 @@ void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err
 	parser->ast.cap = 64;
 	parser->ast.nodes = arena_alloc(arena, sizeof(ASTNode) * 64);
 
+	parser->peek_count = 0;
 	parser->prev.type = TOK_NONE;
 	parser->curr.type = TOK_NONE;
 
@@ -66,13 +67,41 @@ void init_parser_shared (Parser *parser, Lexer *lexer, Arena *arena, ErrorReport
 	parser->type_fx_count = 0;
 	parser->type_fx_cap = 0;
 	parser->ast = *ast;
+	parser->peek_count = 0;
 	parser->prev.type = TOK_NONE;
 	parser->curr.type = TOK_NONE;
+}
+
+int contextual_kw (Token t, const char *name)
+{
+	size_t len = strlen(name);
+
+	return t.type == TOK_ID && (size_t)t.len == len
+			&& !memcmp(t.str, name, len);
+}
+
+Token parser_peek (Parser *p, int n)
+{
+	while (p->peek_count <= (uint8_t)n) {
+		Token t;
+
+		do {
+			t = get_token(p->lexer);
+		} while (t.type == TOK_INVALID);
+		p->peek_buf[p->peek_count++] = t;
+	}
+	return p->peek_buf[n];
 }
 
 void advance (Parser *p)
 {
 	p->prev = p->curr;
+	if (p->peek_count) {
+		p->curr = p->peek_buf[0];
+		p->peek_buf[0] = p->peek_buf[1];
+		p->peek_count--;
+		return;
+	}
 	while (1) {
 		p->curr = get_token(p->lexer);
 		if (p->curr.type != TOK_INVALID) break;
@@ -84,6 +113,11 @@ static void syncro_advance (Parser *p)
 	p->panic_mode = 0;
 
 	while (p->curr.type != TOK_EOF) {
+		if (contextual_kw(p->curr, "pub") || contextual_kw(p->curr, "priv")
+				|| contextual_kw(p->curr, "case")
+				|| contextual_kw(p->curr, "default")
+				|| contextual_kw(p->curr, "from"))
+			return;
 		switch (p->curr.type)
 		{
 		case TOK_SEMCOL:
@@ -93,10 +127,10 @@ static void syncro_advance (Parser *p)
 		case TOK_FN: case TOK_VAR: case TOK_ARR: case TOK_IF:
 		case TOK_WHILE: case TOK_FOR: case TOK_RET: case TOK_DELETE:
 		case TOK_DROP: case TOK_RESET: case TOK_DEFER:
-		case TOK_BREAK: case TOK_CONTINUE: case TOK_PUB: case TOK_EXPORT: case TOK_CONST:
-		case TOK_SWITCH: case TOK_CASE: case TOK_DEFAULT:
-		case TOK_EXTERN: case TOK_IMPORT: case TOK_FROM: case TOK_RKEY:
-		case TOK_CLASS: case TOK_PRIV:
+		case TOK_BREAK: case TOK_CONTINUE: case TOK_EXPORT: case TOK_CONST:
+		case TOK_SWITCH:
+		case TOK_EXTERN: case TOK_IMPORT: case TOK_RKEY:
+		case TOK_CLASS:
 			return;
 
 		default: break;

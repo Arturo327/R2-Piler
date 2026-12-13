@@ -75,6 +75,20 @@ static uint8_t import_language (Parser *p)
 	return 0;
 }
 
+static void parse_import_alias (Parser *p, uint32_t node, const char *msg)
+{
+	if (p->curr.type != TOK_AS) return;
+	advance(p);
+	Token alias_tok = p->curr;
+	uint32_t alias = new_node(p, NODE_ID, alias_tok.line, alias_tok.col);
+
+	if (consume(p, TOK_ID, msg)) {
+		p->ast.nodes[alias].str = p->prev.str;
+		p->ast.nodes[alias].len = p->prev.len;
+	}
+	p->ast.nodes[node].child = alias;
+}
+
 static void parse_language_import (Parser *p, uint32_t node)
 {
 	uint16_t lang = import_language(p);
@@ -96,17 +110,7 @@ static void parse_language_import (Parser *p, uint32_t node)
 	p->ast.nodes[node].line = p->curr.line;
 	p->ast.nodes[node].col = p->curr.col;
 	advance(p);
-	if (p->curr.type == TOK_AS) {
-		advance(p);
-		Token alias_tok = p->curr;
-		uint32_t alias = new_node(p, NODE_ID, alias_tok.line, alias_tok.col);
-
-		if (consume(p, TOK_ID, "expected a namespace after 'as'")) {
-			p->ast.nodes[alias].str = p->prev.str;
-			p->ast.nodes[alias].len = p->prev.len;
-		}
-		p->ast.nodes[node].child = alias;
-	}
+	parse_import_alias(p, node, "expected a namespace after 'as'");
 }
 
 uint32_t parse_import (Parser *p, int root)
@@ -124,33 +128,52 @@ uint32_t parse_import (Parser *p, int root)
 		return node;
 	}
 
-	uint16_t len = 0;
-	char *name = parse_module_name(p,
-			"expected a module name string after 'import'", &len);
+	uint32_t first = node;
+	uint32_t last = node;
 
-	p->ast.nodes[node].str = name;
-	p->ast.nodes[node].len = len;
-	if (p->curr.type == TOK_AS) {
+	while (1) {
+		uint16_t len = 0;
+		char *name = parse_module_name(p,
+				"expected a module name string after 'import'", &len);
+
+		p->ast.nodes[node].str = name;
+		p->ast.nodes[node].len = len;
+		parse_import_alias(p, node, "expected an alias after 'as'");
+		if (p->curr.type != TOK_COMMA || p->panic_mode) break;
 		advance(p);
-		Token alias_tok = p->curr;
-		uint32_t alias = new_node(p, NODE_ID, alias_tok.line, alias_tok.col);
-
-		if (consume(p, TOK_ID, "expected an alias after 'as'")) {
-			p->ast.nodes[alias].str = p->prev.str;
-			p->ast.nodes[alias].len = p->prev.len;
-		}
-		p->ast.nodes[node].child = alias;
+		if (p->curr.type == TOK_SEMCOL) break;
+		node = new_node(p, NODE_IMPORT_DEC, kw.line, kw.col);
+		p->ast.nodes[last].next_bro = node;
+		last = node;
 	}
 	consume(p, TOK_SEMCOL, "expected ';' after the import");
 	if (!root) error_report(p->err, ERR_ERROR, token_loc(kw),
 			"import declarations are only allowed at the top level");
-	return node;
+	return first;
 }
 
 static void parse_from_item (Parser *p, uint32_t from, uint32_t *last)
 {
 	uint32_t item = new_node(p, NODE_ID, p->curr.line, p->curr.col);
 
+	if (p->curr.type == TOK_STAR) {
+		char *star = arena_alloc(p->arena, 2);
+
+		advance(p);
+		star[0] = '*';
+		star[1] = '\0';
+		p->ast.nodes[item].str = star;
+		p->ast.nodes[item].len = 1;
+		if (p->curr.type == TOK_AS) {
+			error_report(p->err, ERR_ERROR, token_loc(p->curr),
+					"'*' cannot be renamed with 'as'");
+			p->panic_mode = 1;
+			advance(p);
+			if (p->curr.type == TOK_ID) advance(p);
+		}
+		append_child(p, from, last, item);
+		return;
+	}
 	if (consume(p, TOK_ID, "expected a name to import")) {
 		p->ast.nodes[item].str = p->prev.str;
 		p->ast.nodes[item].len = p->prev.len;
@@ -182,29 +205,54 @@ uint32_t parse_from (Parser *p, int root)
 	p->ast.nodes[node].len = name_len;
 	consume(p, TOK_IMPORT, "expected 'import' after the module name");
 	uint32_t last = NO_NODE;
+	int paren = p->curr.type == TOK_LPAREN;
 
+	if (paren) advance(p);
 	while (1) {
 		parse_from_item(p, node, &last);
 		if (p->curr.type != TOK_COMMA || p->panic_mode) break;
 		advance(p);
+		if (p->curr.type == TOK_SEMCOL) break;
+		if (paren && p->curr.type == TOK_RPAREN) break;
 	}
+	if (paren) consume(p, TOK_RPAREN, "expected ')' after the import list");
 	consume(p, TOK_SEMCOL, "expected ';' after the import list");
 	if (!root) error_report(p->err, ERR_ERROR, token_loc(kw),
 			"import declarations are only allowed at the top level");
 	return node;
 }
 
-static int pub_target (TokenType type)
+static int pub_target (Parser *p)
 {
-	switch (type)
+	switch (p->curr.type)
 	{
 	case TOK_FN: case TOK_VAR: case TOK_ARR: case TOK_ENUM:
 	case TOK_STRUCT: case TOK_UNION: case TOK_PACKED:
-	case TOK_TYPE: case TOK_NEWTYPE: case TOK_EXTERN: case TOK_CLASS:
+	case TOK_EXTERN: case TOK_CLASS:
 		return 1;
 	default:
-		return 0;
+		break;
 	}
+	if (contextual_kw(p->curr, "type") || contextual_kw(p->curr, "newtype"))
+		return parser_peek(p, 0).type == TOK_ID
+			&& parser_peek(p, 1).type == TOK_ASSIGN;
+	return 0;
+}
+
+int pub_peek_target (Parser *p)
+{
+	Token t = parser_peek(p, 0);
+
+	switch (t.type)
+	{
+	case TOK_FN: case TOK_VAR: case TOK_ARR: case TOK_ENUM:
+	case TOK_STRUCT: case TOK_UNION: case TOK_PACKED:
+	case TOK_EXTERN: case TOK_CLASS: case TOK_STATIC: case TOK_EXPORT:
+		return 1;
+	default:
+		break;
+	}
+	return contextual_kw(t, "type") || contextual_kw(t, "newtype");
 }
 
 static uint32_t mark_visibility (Parser *p, uint32_t node, uint16_t flags)
@@ -232,7 +280,7 @@ uint32_t parse_pub (Parser *p, int root)
 	const char *msg = "expected a declaration after 'pub'";
 
 	advance(p);
-	int ok = pub_target(p->curr.type);
+	int ok = pub_target(p);
 	if (p->curr.type == TOK_EXPORT) {
 		msg = "'pub' cannot be combined with 'export'";
 		ok = 0;
@@ -253,8 +301,8 @@ uint32_t parse_export (Parser *p, int root)
 	const char *msg = "expected a declaration after 'export'";
 
 	advance(p);
-	int ok = pub_target(p->curr.type) && p->curr.type != TOK_EXTERN;
-	if (p->curr.type == TOK_PUB) {
+	int ok = pub_target(p) && p->curr.type != TOK_EXTERN;
+	if (contextual_kw(p->curr, "pub")) {
 		msg = "'export' cannot be combined with 'pub'";
 		ok = 0;
 	}

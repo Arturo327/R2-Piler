@@ -1,4 +1,5 @@
 #include "destroy/analysis.h"
+
 void *alloc_bytes (IR *ir, uint64_t n)
 {
 	void *p = arena_alloc(ir->arena, n ? (size_t)n : 1);
@@ -393,6 +394,7 @@ int add_defer_rows (FnState *st, RowSpec *r)
 	uint8_t edge = r->edge;
 	Ident *p = d->idents + id;
 	int32_t aid = id;
+
 
 	if (p->escaped || p->released) return 0;
 	while (d->idents[aid].alias_of >= 0 && aid != d->idents[aid].alias_of)

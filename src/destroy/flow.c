@@ -1,4 +1,5 @@
 #include "destroy/analysis.h"
+
 static int32_t defer_snapshot_ident (FnState *st, IRDefer *df, uint32_t k)
 {
 	Repr *xr;
@@ -576,6 +577,7 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 	int added = 0;
 
 	if (cell_param_rooted(st, id)) return 0;
+	if (entry_row_exists(st, b, id)) return 0;
 	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
 		uint32_t p = st->preds[pi];
 		CfgBlock *blk = st->cfg.blocks + p;
@@ -715,6 +717,9 @@ static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
 			&& !st->d->idents[dth->ident].hoisted) {
 		if (entry_edge_fallback(st, b, dth->ident)) return;
 	}
+	if (st->cfg.blocks[b].succ_count == 1
+			&& entry_row_exists(st, st->cfg.blocks[b].succ[0], dth->ident))
+		return;
 	uint32_t bstart = st->cfg.blocks[b].start - st->start;
 	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
 	uint32_t bc = st->d->insert_count;

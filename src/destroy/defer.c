@@ -83,13 +83,6 @@ void expand_defer_anchors (IR *ir, int tracked)
 	ir->defer_expanded = 1;
 }
 
-static int tramp_has_defer (IR *ir, uint32_t fidx)
-{
-	for (uint32_t i = 0; i < ir->defer_count; i++)
-		if (ir->defers[i].fn == fidx) return 1;
-	return 0;
-}
-
 static uint32_t tramp_scan (IR *ir, IRFn *fn, int32_t *newlab)
 {
 	Cfg cfg;
@@ -178,9 +171,7 @@ void expand_edge_trampolines (IR *ir)
 				sizeof(int32_t) * (count ? count : 1));
 
 		memset(newlab, 0xFF, sizeof(int32_t) * (count ? count : 1));
-		/* Los trampolines rompen la colocación de filas defer en las
-		 * entradas de bloque; las funciones con defers quedan fuera. */
-		if (count && !tramp_has_defer(ir, f)) tramp_scan(ir, fn, newlab);
+		if (count) tramp_scan(ir, fn, newlab);
 		fn->start = b.count;
 		for (uint32_t k = 0; k < count; k++) {
 			IRInstr c = ir->instrs[start + k];

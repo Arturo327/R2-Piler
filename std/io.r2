@@ -1,4 +1,4 @@
-// std/io.r2 — entrada/salida: flujos stdio, descriptores unistd y `File`.
+// std/io.r2 — entrada/salida: flujos stdio, descriptores unistd, `File` e impresión tipada.
 //
 // Antes había que importar `io`, `unistd` y `fs` por separado; ahora un solo
 // `import "io"` cubre printf, ficheros, E/S de bajo nivel y la clase `File`
@@ -111,4 +111,43 @@ pub class File {
 	fn tell (self) : i64 { return ftell(self.handle); }
 
 	fn eof (self) : i64 { return feof(self.handle) as i64; }
+}
+
+// impresión tipada sobre stdout/stderr: cada `any` se formatea según su tag
+fn emit (stream : FILE, rest : ...any) : void
+{
+	var i : i64 = 0;
+	while (i < rest.len) {
+		var v : any = rest[i];
+		if (v.tag == "f64") {
+			fprintf(stream, "%f", v as f64);
+		} elif (v.tag == "f32") {
+			fprintf(stream, "%f", (v as f32) as f64);
+		} elif (v.tag == "string" || v.tag == "ptr i8") {
+			fprintf(stream, "%s", v as ptr i8);
+		} elif (v.tag == "nil") {
+			fprintf(stream, "(null)");
+		} elif (v.tag == "u64") {
+			fprintf(stream, "%lu", v.value as u64);
+		} else {
+			fprintf(stream, "%ld", v.value);
+		}
+		i++;
+	}
+}
+
+pub fn print (rest : ...any) : void { emit(stdout, rest...); }
+
+pub fn eprint (rest : ...any) : void { emit(stderr, rest...); }
+
+pub fn println (rest : ...any) : void
+{
+	print(rest...);
+	putchar('\n');
+}
+
+pub fn eprintln (rest : ...any) : void
+{
+	eprint(rest...);
+	fprintf(stderr, "\n");
 }

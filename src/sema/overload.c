@@ -136,6 +136,7 @@ static void cand_push (CandList *l, Sema *s, uint32_t sym)
 static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint16_t len, CandList *l)
 {
 	ImportModule *m = s->modules + mod;
+	uint32_t before = l->count;
 
 	for (uint32_t i = 0; i < m->item_count; i++) {
 		ImportedDecl *it = m->items + i;
@@ -145,6 +146,20 @@ static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint1
 		n = s->ast->nodes + it->node;
 		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
 		cand_push(l, s, n->sym);
+	}
+	if (l->count == before) {
+		for (uint32_t e = 0; e < m->reexport_count; e++) {
+			Reexport *re = m->reexports + e;
+
+			if (re->len != len || memcmp(re->name, name, len)) continue;
+			for (uint32_t o = 0; o < s->module_count; o++) {
+				ImportModule *om = s->modules + o;
+
+				if (om->name_len == re->origin_len
+						&& !memcmp(om->name, re->origin, om->name_len))
+					collect_module_cands(s, o, name, len, l);
+			}
+		}
 	}
 }
 
@@ -205,11 +220,12 @@ static void collect_unqualified (Sema *s, ASTNode *n, CandList *l)
 	while ((at = symtab_find_at(&s->table, n->str, n->len, 0, at)) != NO_SYMBOL)
 		cand_push(l, s, at);
 	if (l->count) return;
-	uint32_t mod;
-	ImportedDecl *item;
+	for (uint32_t i = 0; i < s->binding_count; i++) {
+		ImportBinding *b = s->bindings + i;
 
-	if (imports_bound_item(s, n->str, n->len, &mod, &item))
-		collect_module_cands(s, mod, item->name, item->len, l);
+		if (b->len == n->len && !memcmp(b->name, n->str, n->len))
+			collect_module_cands(s, b->module, b->item->name, b->item->len, l);
+	}
 }
 
 static void collect_fn_cands (Sema *s, ASTNode *n, CandList *l)

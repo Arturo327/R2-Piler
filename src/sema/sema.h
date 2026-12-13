@@ -114,6 +114,9 @@ typedef struct Sema {
 	uint32_t binding_count;
 	uint32_t binding_cap;
 	NameIndex binding_index;
+	AliasReexport *alias_reexports;
+	uint32_t alias_reexport_count;
+	uint32_t alias_reexport_cap;
 
 	char **c_headers;
 	uint16_t c_header_count;

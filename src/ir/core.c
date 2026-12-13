@@ -613,7 +613,7 @@ static uint32_t declare_static (IR *ir, uint32_t node_idx, uint32_t k, StaticDup
 
 	size_t cap = (size_t)n->len + 24;
 	char *name = arena_alloc(ir->arena, cap);
-	int len = snprintf(name, cap, "sv.%u.%.*s", k, (int)n->len, n->str);
+	int len = snprintf(name, cap, "sv_%u_%.*s", k, (int)n->len, n->str);
 
 	MangleName m = {
 		.kind = "sv", .mod = ir->mod, .a = owner->name,

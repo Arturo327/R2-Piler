@@ -105,6 +105,10 @@ static int load_no_cell (FnState *st, IRInstr *in, CellRef *c, uint32_t k)
 	if (space == 1 && in->dst < st->nn
 			&& param_pointee_lazy(st, (uint32_t)root, off, in->dst, k))
 		return 1;
+	if (space == 1 && in->dst < st->nn) {
+		st->regs[in->dst].load_root = root;
+		st->regs[in->dst].load_off = off;
+	}
 	if (st->root_init[root] >= 0 && in->dst < st->nn
 			&& type_kind(st->fn->reg_types[root]) == TK_CLASS) {
 		TypeId t = st->fn->reg_types[in->dst];

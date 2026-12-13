@@ -1,0 +1,39 @@
+NODE_ROOT [0:0]
+  NODE_IMPORT_DEC [1:1] name="a"
+  NODE_IMPORT_DEC [1:1] name="b"
+    NODE_ID [1:20] str="b2"
+  NODE_FROM_DEC [2:1] name="m"
+    NODE_ID [3:5] str="*"
+    NODE_ID [4:5] str="a"
+    NODE_ID [5:5] str="b"
+      NODE_ID [5:10] str="c"
+  NODE_FROM_DEC [7:1] name="m"
+    NODE_ID [7:17] str="plain"
+  NODE_MODULE_DEC [8:1] name="ctx109"
+  NODE_TYPE_DEC [9:10] name="T" pub type=i64
+  NODE_FN_DEC [10:4] name="priv_local"
+    NODE_ARGS_DEC [10:15]
+      NODE_VAR_DEC [10:16] name="x" type=i64
+    NODE_RET_DEC [10:25] type=i64
+    NODE_BLOCK [10:31]
+      NODE_RET [10:33]
+        NODE_ID [10:40] str="x"
+  NODE_FN_DEC [11:8] name="main" pub
+    NODE_ARGS_DEC [11:13]
+    NODE_RET_DEC [11:16] type=i64
+    NODE_BLOCK [11:22]
+      NODE_VAR_DEC [12:9] name="case" type=i64
+        NODE_LIT_i64 [12:22] i64=1
+      NODE_VAR_DEC [13:9] name="default" type=i64
+        NODE_LIT_i64 [13:25] i64=2
+      NODE_VAR_DEC [14:9] name="pub" type=i64
+        NODE_LIT_i64 [14:21] i64=3
+      NODE_RET [15:5]
+        NODE_ADD [15:33]
+          NODE_ADD [15:27]
+            NODE_ADD [15:17]
+              NODE_ID [15:12] str="case"
+              NODE_ID [15:19] str="default"
+            NODE_ID [15:29] str="pub"
+          NODE_FN_CALL [15:35] name="priv_local"
+            NODE_LIT_i64 [15:46] i64=0

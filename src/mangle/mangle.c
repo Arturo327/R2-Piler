@@ -12,7 +12,7 @@
 
 static int segment_char_ok (unsigned char c)
 {
-	return c == '_' || c == '.' || (c >= '0' && c <= '9')
+	return c == '_' || (c >= '0' && c <= '9')
 			|| (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
@@ -161,7 +161,7 @@ char *mangle_symbol (Arena *arena, const MangleName *m)
 
 	if (m->b) at += (size_t)snprintf(out + at, cap - at, "_%u%.*s",
 			(unsigned)m->blen, (int)m->blen, m->b);
-	if (m->dup) snprintf(out + at, cap - at, ".%u", (unsigned)m->dup);
+	if (m->dup) snprintf(out + at, cap - at, "_%u", (unsigned)m->dup);
 	return out;
 }
 

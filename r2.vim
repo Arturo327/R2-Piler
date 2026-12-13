@@ -1,5 +1,9 @@
 " Vim syntax file
 " Language: R2-Lang (.r2)
+" Contextual keywords (module, from, depends, type, newtype, pub, priv,
+" case, default, self, init, destroy, op, borrow, consume, own, allocator,
+" deallocator) are highlighted as keywords even though they are plain
+" identifiers outside their grammatical position.
 
 if exists("b:current_syntax")
   finish
@@ -7,9 +11,9 @@ endif
 
 syntax keyword r2Statement fn return if elif else while for switch case default break continue self init destroy
 syntax keyword r2Storage   var arr extern pub export type newtype struct union class static enum packed const op priv
-syntax keyword r2Flow      defer new delete reset module drop depends
+syntax keyword r2Flow      defer new delete reset module drop depends borrow consume own allocator deallocator
 syntax keyword r2Keyword   as sizeof offsetof alignof import from
-syntax keyword r2Type      i8 u8 i16 u16 i32 u32 i64 u64 char void ptr any
+syntax keyword r2Type      i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 char void ptr any
 syntax keyword r2Special   NULL
 syntax match   r2Comment   "\v//.*$"
 syntax region  r2Comment   start="/\*" end="\*/"

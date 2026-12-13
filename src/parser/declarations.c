@@ -309,8 +309,7 @@ uint32_t parse_enum (Parser *p)
 
 uint32_t parse_type_dec (Parser *p, int is_newtype)
 {
-	TokenType kw = is_newtype ? TOK_NEWTYPE : TOK_TYPE;
-	consume(p, kw, is_newtype ? "expected 'newtype'" : "expected 'type'");
+	advance(p);
 
 	uint16_t line = p->curr.line;
 	uint16_t col = p->curr.col;
@@ -619,7 +618,10 @@ uint32_t parse_priv_method (Parser *p)
 
 static uint32_t parse_class_member (Parser *p)
 {
-	if (p->curr.type == TOK_PRIV) return parse_priv_method(p);
+	if (contextual_kw(p->curr, "priv")
+			&& (parser_peek(p, 0).type == TOK_FN
+				|| contextual_kw(parser_peek(p, 0), "op")))
+		return parse_priv_method(p);
 	if (p->curr.type == TOK_FN) return parse_fn_decl(p);
 	if (p->curr.type == TOK_ID
 			&& (member_named(p->curr, "init", 4)

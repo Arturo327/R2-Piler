@@ -20,6 +20,8 @@ typedef struct HeaderScan {
 	int init;
 	int destroy;
 	int imports;
+	int reexports;
+	int aliases;
 } HeaderScan;
 
 typedef struct ImportRequest {
@@ -369,6 +371,61 @@ static int parse_deps (ImportLoader *l, const char *path, const char *val, size_
 	return 0;
 }
 
+static int parse_reexports (ImportLoader *l, const char *path, const char *val,
+		size_t len, Reexport **out, uint32_t *count, int aliases)
+{
+	size_t seg = 0;
+
+	*out = NULL;
+	*count = 0;
+	if (!len) return 0;
+	uint32_t cap = 1;
+	for (size_t i = 0; i < len; i++)
+		if (val[i] == ',') cap++;
+	if (cap > UINT16_MAX)
+		return header_error(path, "too many re-exports in header");
+	Reexport *arr = arena_alloc(&l->c->arena, sizeof(Reexport) * cap);
+
+	while (seg <= len) {
+		size_t end = seg;
+		while (end < len && val[end] != ',') end++;
+		size_t a = seg;
+		size_t b = end;
+
+		while (a < b && (val[a] == ' ' || val[a] == '\t')) a++;
+		while (b > a && (val[b - 1] == ' ' || val[b - 1] == '\t')) b--;
+		const char *at = memchr(val + a, '@', b - a);
+
+		if (!at || at == val + a || at + 1 == val + b)
+			return header_error(path, aliases
+					? "invalid '// reexport-aliases:' header"
+					: "invalid '// reexports:' header");
+		size_t nlen = (size_t)(at - (val + a));
+		size_t olen = b - (size_t)(at + 1 - val);
+		int ok = aliases ? valid_module_name(val + a, nlen) : 1;
+
+		for (size_t i = 0; !aliases && i < nlen; i++) {
+			char ch = val[a + i];
+
+			if (!(ch == '_' || (ch >= 'a' && ch <= 'z')
+					|| (ch >= 'A' && ch <= 'Z')
+					|| (ch >= '0' && ch <= '9'))) ok = 0;
+		}
+		if (!ok || nlen > UINT16_MAX || olen > UINT16_MAX
+				|| !valid_module_name(at + 1, olen))
+			return header_error(path, aliases
+					? "invalid '// reexport-aliases:' header"
+					: "invalid '// reexports:' header");
+		arr[*count] = (Reexport){ val + a, (uint16_t)nlen,
+				at + 1, (uint16_t)olen };
+		(*count)++;
+		if (end == len) break;
+		seg = end + 1;
+	}
+	*out = arr;
+	return 0;
+}
+
 static int parse_decl_pos (ImportLoader *l, const char *path, const char *val, size_t len, R2iHeader *h)
 {
 	const char *eq = memchr(val, '=', len);
@@ -468,6 +525,21 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 			return header_error(path, "duplicate '// imports:' header");
 		scan->imports = 1;
 		return parse_deps(l, path, val, len, h);
+	}
+	if (line_value(line, "// reexports:", &val, &len)) {
+		if (scan->reexports)
+			return header_error(path, "duplicate '// reexports:' header");
+		scan->reexports = 1;
+		return parse_reexports(l, path, val, len,
+				&h->reexports, &h->reexport_count, 0);
+	}
+	if (line_value(line, "// reexport-aliases:", &val, &len)) {
+		if (scan->aliases)
+			return header_error(path,
+					"duplicate '// reexport-aliases:' header");
+		scan->aliases = 1;
+		return parse_reexports(l, path, val, len,
+				&h->alias_reexports, &h->alias_reexport_count, 1);
 	}
 	return 0;
 }
@@ -662,7 +734,38 @@ static int add_alias (ImportLoader *l, uint32_t module,
 	return 0;
 }
 
-static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint16_t len, ImportedDecl *item, uint32_t use)
+static void record_alias_reexport (Sema *s, const char *name, uint16_t len,
+		uint32_t module)
+{
+	for (uint32_t i = 0; i < s->alias_reexport_count; i++) {
+		AliasReexport *e = s->alias_reexports + i;
+
+		if (e->module == module && e->len == len
+				&& !memcmp(e->name, name, len))
+			return;
+	}
+	if (s->alias_reexport_count >= s->alias_reexport_cap) {
+		uint32_t old = s->alias_reexport_cap;
+
+		s->alias_reexport_cap = old ? old << 1 : 8;
+		s->alias_reexports = arena_realloc(s->arena, s->alias_reexports,
+				sizeof(AliasReexport) * old,
+				sizeof(AliasReexport) * s->alias_reexport_cap);
+	}
+	s->alias_reexports[s->alias_reexport_count++] =
+			(AliasReexport){ name, len, module };
+}
+
+static int add_alias_req (ImportLoader *l, uint32_t idx,
+		const ImportRequest *req)
+{
+	if (add_alias(l, idx, req->alias, req->alias_len, req->use)) return 1;
+	if (req->direct)
+		record_alias_reexport(&l->c->sema, req->alias, req->alias_len, idx);
+	return 0;
+}
+
+static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint16_t len, ImportedDecl *item, uint32_t use, int wild)
 {
 	Sema *s = &l->c->sema;
 
@@ -673,6 +776,10 @@ static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint1
 		ImportBinding *b = s->bindings + import_index_entry(&s->binding_index, at);
 
 		if (b->len == len && memcmp(b->name, name, len) == 0) {
+			if (wild && b->wild && b->module != module) {
+				at = import_index_next(&s->binding_index, at);
+				continue;
+			}
 			error_report(&l->c->err, ERR_ERROR, use_loc(l, use),
 					"imported name '%.*s' is already bound", (int)len, name);
 			l->failed = 1;
@@ -686,7 +793,7 @@ static int add_binding(ImportLoader *l, uint32_t module, const char *name, uint1
 		s->bindings = arena_realloc(s->arena, s->bindings,
 				sizeof(ImportBinding) * old, sizeof(ImportBinding) * s->binding_cap);
 	}
-	s->bindings[s->binding_count] = (ImportBinding){ name, len, item, module, use };
+	s->bindings[s->binding_count] = (ImportBinding){ name, len, item, module, use, (uint8_t)wild };
 	import_index_add(&s->binding_index, s->arena, hash, s->binding_count);
 	s->binding_count++;
 	return 0;
@@ -844,6 +951,137 @@ static int load_from_sub (ImportLoader *l, uint32_t idx, uint32_t item)
 	return 0;
 }
 
+static int wildcard_seen (ImportModule *m, uint32_t i)
+{
+	for (uint32_t j = 0; j < i; j++) {
+		if (m->items[j].len == m->items[i].len
+				&& !memcmp(m->items[j].name, m->items[i].name,
+					m->items[i].len))
+			return 1;
+	}
+	return 0;
+}
+
+static int wildcard_is_sub (FolderEntry *entries, uint32_t count,
+		const char *name, uint16_t len)
+{
+	uint32_t i;
+
+	for (i = 0; i < count; i++) {
+		uint32_t nlen = (uint32_t)strlen(entries[i].name);
+		uint32_t stem = entries[i].is_dir ? nlen : nlen - 4;
+
+		if (stem == len && !memcmp(entries[i].name, name, len)) return 1;
+	}
+	return 0;
+}
+
+static void wildcard_warn_sub (ImportLoader *l, uint32_t idx, uint32_t item,
+		const char *name, uint16_t len)
+{
+	ASTNode *from = l->c->parser.ast.nodes + idx;
+	ModName base = { from->str, from->len };
+	ModName sub = {0};
+
+	join_name(l, &base, name, len, &sub);
+	error_report(&l->c->err, ERR_WARNING, use_loc(l, item),
+			"'%.*s' resolves to submodule '%.*s'; a symbol with that name"
+			" exported by module '%.*s' is ignored",
+			(int)len, name, (int)sub.len, sub.str,
+			(int)from->len, from->str);
+}
+
+static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod,
+		uint32_t item, FolderEntry *entries, uint32_t count)
+{
+	ImportModule *m = l->c->sema.modules + mod;
+
+	for (uint32_t i = 0; i < m->item_count; i++) {
+		const char *name = m->items[i].name;
+		uint16_t len = m->items[i].len;
+
+		if (wildcard_seen(m, i)) continue;
+		if (wildcard_is_sub(entries, count, name, len)) {
+			wildcard_warn_sub(l, idx, item, name, len);
+			continue;
+		}
+		add_binding(l, mod, name, len, m->items + i, item, 1);
+	}
+	for (uint32_t e = 0; e < m->reexport_count; e++) {
+		Reexport *re = m->reexports + e;
+		uint32_t origin = import_find_module(&l->c->sema,
+				re->origin, re->origin_len);
+		ImportedDecl *od;
+
+		if (origin == NO_MODULE) continue;
+		if (wildcard_is_sub(entries, count, re->name, re->len)) {
+			wildcard_warn_sub(l, idx, item, re->name, re->len);
+			continue;
+		}
+		od = import_find_item(l->c->sema.modules + origin,
+				re->name, re->len);
+		if (od) add_binding(l, origin, re->name, re->len, od, item, 1);
+	}
+}
+
+static void load_wildcard_subs (ImportLoader *l, uint32_t idx, uint32_t item,
+		FolderEntry *entries, uint32_t count)
+{
+	ASTNode *n = l->c->parser.ast.nodes + idx;
+	uint32_t i;
+
+	for (i = 0; i < count; i++) {
+		uint32_t nlen = (uint32_t)strlen(entries[i].name);
+		uint16_t stem = (uint16_t)(entries[i].is_dir ? nlen : nlen - 4);
+		ModName base = { n->str, n->len };
+		ModName sub = {0};
+		ImportRequest req;
+
+		join_name(l, &base, entries[i].name, stem, &sub);
+		req = (ImportRequest){ .name = sub.str, .len = sub.len,
+				.alias = entries[i].name, .alias_len = stem,
+				.use = item, .direct = 1 };
+		(void)load_path(l, &req);
+	}
+}
+
+static void load_wildcard (ImportLoader *l, uint32_t idx, uint32_t item)
+{
+	ASTNode *n = l->c->parser.ast.nodes + idx;
+	const char *dir = find_in_dirs(l, n->str, n->len, &FIND_DIR);
+	int has_file = find_in_dirs(l, n->str, n->len, &FIND_FILE) != NULL;
+	FolderEntry *entries = NULL;
+	uint32_t count = 0;
+	uint32_t mod = NO_MODULE;
+
+	if (dir) {
+		entries = collect_entries(l, dir, item, &count);
+		if (!entries) return;
+		qsort(entries, count, sizeof(FolderEntry), entry_cmp);
+	}
+	if (has_file) {
+		ImportRequest req = { .name = n->str, .len = n->len,
+				.use = idx, .direct = 1 };
+
+		mod = load_module(l, &req);
+		if (mod != NO_MODULE)
+			bind_wildcard_items(l, idx, mod, item, entries, count);
+	}
+	if (dir && count) load_wildcard_subs(l, idx, item, entries, count);
+	if (!has_file && !dir) {
+		error_report(&l->c->err, ERR_ERROR, use_loc(l, item),
+				"module '%.*s' does not export '%.*s'",
+				(int)n->len, n->str, 1, "*");
+		l->failed = 1;
+	}
+	if (dir && !count) {
+		error_report(&l->c->err, ERR_ERROR, use_loc(l, item),
+				"module folder '%.*s' contains no .r2i files",
+				(int)n->len, n->str);
+		l->failed = 1;
+	}
+}
+
 static void load_from (ImportLoader *l, uint32_t idx)
 {
 	AST *ast = &l->c->parser.ast;
@@ -854,6 +1092,11 @@ static void load_from (ImportLoader *l, uint32_t idx)
 		uint32_t local = it->child != NO_NODE ? it->child : item;
 		const char *lname = ast->nodes[local].str;
 		uint16_t llen = ast->nodes[local].len;
+
+		if (it->len == 1 && it->str && it->str[0] == '*') {
+			load_wildcard(l, idx, item);
+			continue;
+		}
 		if (load_from_sub(l, idx, item)) continue;
 		if (mod == NO_MODULE
 				&& find_in_dirs(l, n->str, n->len, &FIND_FILE)) {
@@ -870,12 +1113,32 @@ static void load_from (ImportLoader *l, uint32_t idx)
 		}
 		ImportedDecl *decl = import_find_item(&l->c->sema.modules[mod], it->str, it->len);
 		if (!decl) {
+			ImportModule *mm = l->c->sema.modules + mod;
+			int found = 0;
+
+			for (uint32_t e = 0; e < mm->reexport_count; e++) {
+				Reexport *re = mm->reexports + e;
+				uint32_t origin;
+				ImportedDecl *od;
+
+				if (re->len != it->len || memcmp(re->name, it->str, it->len))
+					continue;
+				origin = import_find_module(&l->c->sema,
+						re->origin, re->origin_len);
+				if (origin == NO_MODULE) continue;
+				od = import_find_item(l->c->sema.modules + origin,
+						re->name, re->len);
+				if (!od) continue;
+				add_binding(l, origin, lname, llen, od, item, 1);
+				found = 1;
+			}
+			if (found) continue;
 			error_report(&l->c->err, ERR_ERROR, use_loc(l, item), "module '%.*s' does not export '%.*s'",
 					(int)n->len, n->str, (int)it->len, it->str);
 			l->failed = 1;
 			continue;
 		}
-		add_binding(l, mod, lname, llen, decl, item);
+		add_binding(l, mod, lname, llen, decl, item, 0);
 	}
 }
 
@@ -907,6 +1170,31 @@ static void load_deps (ImportLoader *l, const R2iHeader *h, uint32_t use)
 	}
 }
 
+static void register_alias_reexports (ImportLoader *l, uint32_t idx,
+		const char *prefix, uint16_t plen, uint32_t use)
+{
+	Sema *s = &l->c->sema;
+	ImportModule *m = s->modules + idx;
+
+	for (uint32_t i = 0; i < m->alias_reexport_count; i++) {
+		Reexport *e = m->alias_reexports + i;
+		uint32_t origin = import_find_module(s, e->origin, e->origin_len);
+		ModName base = { prefix, plen };
+		ModName synth = {0};
+		int exists = 0;
+
+		if (origin == NO_MODULE) continue;
+		join_name(l, &base, e->name, e->len, &synth);
+		for (uint32_t a = 0; a < s->alias_count; a++) {
+			if (s->aliases[a].len == synth.len
+					&& !memcmp(s->aliases[a].name, synth.str, synth.len))
+				exists = 1;
+		}
+		if (!exists)
+			(void)add_alias(l, origin, synth.str, synth.len, use);
+	}
+}
+
 static uint32_t reuse_module (ImportLoader *l, uint32_t idx, const ImportRequest *req)
 {
 	Sema *s = &l->c->sema;
@@ -919,8 +1207,10 @@ static uint32_t reuse_module (ImportLoader *l, uint32_t idx, const ImportRequest
 		return NO_MODULE;
 	}
 	s->modules[idx].direct |= (uint8_t)req->direct;
-	if (req->alias && add_alias(l, idx, req->alias, req->alias_len, req->use))
+	if (req->alias && add_alias_req(l, idx, req))
 		return NO_MODULE;
+	if (req->alias)
+		register_alias_reexports(l, idx, req->alias, req->alias_len, req->use);
 	return idx;
 }
 
@@ -936,6 +1226,10 @@ static void module_set (ImportLoader *l, uint32_t idx, const ImportRequest *req,
 		m->source = copy_name(l, h->source, (uint16_t)h->source_len);
 	m->has_init = (uint8_t)h->has_init;
 	m->has_destroy = (uint8_t)h->has_destroy;
+	m->reexports = h->reexports;
+	m->reexport_count = (uint16_t)h->reexport_count;
+	m->alias_reexports = h->alias_reexports;
+	m->alias_reexport_count = (uint16_t)h->alias_reexport_count;
 	if (h->alloc_link)
 		m->alloc_link = copy_name(l, h->alloc_link, (uint16_t)h->alloc_link_len);
 	if (h->dealloc_link)
@@ -969,7 +1263,7 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 	uint32_t idx = module_new(s, req->name, req->len);
 
 	module_set(l, idx, req, path, h);
-	if (req->alias && add_alias(l, idx, req->alias, req->alias_len, req->use)) {
+	if (req->alias && add_alias_req(l, idx, req)) {
 		l->c->sema.module_count--;
 		l->failed = 1;
 		return NO_MODULE;
@@ -997,6 +1291,8 @@ static uint32_t load_module (ImportLoader *l, const ImportRequest *req)
 	load_deps(l, &h, req->use);
 	l->header = NULL;
 	s->modules[idx].loading = 0;
+	if (req->alias)
+		register_alias_reexports(l, idx, req->alias, req->alias_len, req->use);
 	return idx;
 }
 

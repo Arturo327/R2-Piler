@@ -292,7 +292,8 @@ static uint32_t parse_case (Parser *p)
 {
 	uint16_t line = p->curr.line;
 	uint16_t col = p->curr.col;
-	consume(p, TOK_CASE, "expected 'case'");
+
+	advance(p);
 
 	uint32_t node = new_node(p, NODE_CASE, line, col);
 	uint32_t last = NO_NODE;
@@ -317,7 +318,8 @@ static uint32_t parse_default (Parser *p)
 {
 	uint16_t line = p->curr.line;
 	uint16_t col = p->curr.col;
-	consume(p, TOK_DEFAULT, "expected 'default'");
+
+	advance(p);
 
 	uint32_t node = new_node(p, NODE_DEFAULT, line, col);
 	uint32_t body = parse_clause_body(p);
@@ -339,9 +341,10 @@ static uint32_t parse_switch (Parser *p)
 	append_child(p, node, &last, cond);
 	consume(p, TOK_LKEY, "expected '{' after the switch condition");
 	while (p->curr.type != TOK_RKEY && p->curr.type != TOK_EOF) {
-		if (p->curr.type == TOK_CASE) {
+		if (contextual_kw(p->curr, "case")
+				&& parser_peek(p, 0).type == TOK_LPAREN) {
 			append_child(p, node, &last, parse_case(p));
-		} else if (p->curr.type == TOK_DEFAULT) {
+		} else if (contextual_kw(p->curr, "default")) {
 			append_child(p, node, &last, parse_default(p));
 		} else {
 			if (!p->panic_mode)
@@ -575,27 +578,42 @@ uint32_t parse_statement_inner (Parser *p, int root)
 		if (alloc || (p->curr.len == 11 && memcmp(p->curr.str, "deallocator", 11) == 0))
 			return parse_alloc_decl(p);
 	}
+	if (contextual_kw(p->curr, "module")
+			&& parser_peek(p, 0).type == TOK_LIT_STR)
+		return parse_module(p);
+	if (contextual_kw(p->curr, "depends")
+			&& parser_peek(p, 0).type == TOK_LIT_STR)
+		return parse_depends(p);
+	if (contextual_kw(p->curr, "from")
+			&& parser_peek(p, 0).type == TOK_LIT_STR)
+		return parse_from(p, root);
+	if (contextual_kw(p->curr, "pub") && pub_peek_target(p))
+		return parse_pub(p, root);
+	if (contextual_kw(p->curr, "type") && parser_peek(p, 0).type == TOK_ID
+			&& parser_peek(p, 1).type == TOK_ASSIGN)
+		return parse_type_dec(p, 0);
+	if (contextual_kw(p->curr, "newtype")
+			&& parser_peek(p, 0).type == TOK_ID
+			&& parser_peek(p, 1).type == TOK_ASSIGN)
+		return parse_type_dec(p, 1);
+	if (contextual_kw(p->curr, "priv")
+			&& (parser_peek(p, 0).type == TOK_FN
+				|| contextual_kw(parser_peek(p, 0), "op")))
+		return parse_priv_method(p);
 	switch (p->curr.type)
 	{
 	case TOK_IMPORT: return parse_import(p, root);
-	case TOK_FROM: return parse_from(p, root);
 	case TOK_VAR: return parse_decl(p, 0);
 	case TOK_CONST: return error_const_prefix(p);
 	case TOK_STATIC: return parse_static_decl(p);
-	case TOK_MODULE: return parse_module(p);
-	case TOK_DEPENDS: return parse_depends(p);
-	case TOK_PUB: return parse_pub(p, root);
 	case TOK_EXPORT: return parse_export(p, root);
 	case TOK_ARR: return parse_decl(p, 1);
 	case TOK_LKEY: return parse_block(p);
 	case TOK_FN: return parse_fn_decl(p);
 	case TOK_EXTERN: return parse_extern_decl(p);
 	case TOK_ENUM: return parse_enum(p);
-	case TOK_TYPE: return parse_type_dec(p, 0);
-	case TOK_NEWTYPE: return parse_type_dec(p, 1);
 	case TOK_STRUCT: case TOK_UNION: return parse_struct(p, 0);
 	case TOK_CLASS: return parse_class(p);
-	case TOK_PRIV: return parse_priv_method(p);
 	case TOK_PACKED: return parse_packed(p);
 	case TOK_RET: return parse_return(p);
 	case TOK_BREAK: return parse_loop_jump(p, NODE_BREAK, "expected ';' after 'break'");

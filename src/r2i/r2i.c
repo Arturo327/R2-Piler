@@ -333,6 +333,59 @@ void r2i_make_c_namespaces (R2i *r)
 	r2i_printf(r, "\n");
 }
 
+static void r2i_make_reexports (R2i *r, Sema *sema)
+{
+	int first = 1;
+
+	for (uint32_t i = 0; i < sema->binding_count; i++) {
+		ImportBinding *b = sema->bindings + i;
+		ImportModule *om = sema->modules + b->module;
+		int dup = 0;
+
+		if (om->c_namespace) continue;
+		if (b->item->len >= 6 && !memcmp(b->item->name, "_r2_d_", 6))
+			continue;
+		for (uint32_t j = 0; j < i; j++) {
+			ImportBinding *p = sema->bindings + j;
+
+			if (p->module == b->module && p->item->len == b->item->len
+					&& !memcmp(p->item->name, b->item->name, b->item->len))
+				dup = 1;
+		}
+		if (dup) continue;
+		r2i_printf(r, "%s%.*s@%.*s", first ? "// reexports: " : ", ",
+				(int)b->item->len, b->item->name,
+				(int)om->name_len, om->name);
+		first = 0;
+	}
+	if (!first) r2i_printf(r, "\n");
+}
+
+static void r2i_make_alias_reexports (R2i *r, Sema *sema)
+{
+	int first = 1;
+
+	for (uint32_t i = 0; i < sema->alias_reexport_count; i++) {
+		AliasReexport *e = sema->alias_reexports + i;
+		ImportModule *om = sema->modules + e->module;
+		int dup = 0;
+
+		if (om->c_namespace) continue;
+		for (uint32_t j = 0; j < i; j++) {
+			AliasReexport *p = sema->alias_reexports + j;
+
+			if (p->module == e->module && p->len == e->len
+					&& !memcmp(p->name, e->name, e->len))
+				dup = 1;
+		}
+		if (dup) continue;
+		r2i_printf(r, "%s%.*s@%.*s", first ? "// reexport-aliases: " : ", ",
+				(int)e->len, e->name, (int)om->name_len, om->name);
+		first = 0;
+	}
+	if (!first) r2i_printf(r, "\n");
+}
+
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
 	r2i_printf(r, "// r2i v4\n// source: %s\n// target: %s\n// module: %s\n"
@@ -349,6 +402,8 @@ static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 		first = 0;
 	}
 	r2i_printf(r, "\n");
+	r2i_make_reexports(r, sema);
+	r2i_make_alias_reexports(r, sema);
 	if (sema->alloc_sym != NO_SYMBOL) {
 		Symbol *a = sema->table.symbols + sema->alloc_sym;
 		Symbol *d = sema->table.symbols + sema->dealloc_sym;

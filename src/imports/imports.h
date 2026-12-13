@@ -19,6 +19,19 @@ typedef struct ImportedDecl {
 	uint16_t col;
 } ImportedDecl;
 
+typedef struct Reexport {
+	const char *name;
+	uint16_t len;
+	const char *origin;
+	uint16_t origin_len;
+} Reexport;
+
+typedef struct AliasReexport {
+	const char *name;
+	uint16_t len;
+	uint32_t module;
+} AliasReexport;
+
 typedef struct ImportModule {
 	const char *name;
 	uint16_t name_len;
@@ -34,6 +47,10 @@ typedef struct ImportModule {
 	uint16_t item_count;
 	uint16_t item_cap;
 	NameIndex item_index;
+	Reexport *reexports;
+	uint16_t reexport_count;
+	Reexport *alias_reexports;
+	uint16_t alias_reexport_count;
 	uint8_t has_init;
 	uint8_t has_destroy;
 	uint8_t direct;
@@ -53,6 +70,7 @@ typedef struct ImportBinding {
 	ImportedDecl *item;
 	uint32_t module;
 	uint32_t node;
+	uint8_t wild;
 } ImportBinding;
 
 struct Compiler;

@@ -37,6 +37,10 @@ typedef struct R2iHeader {
 	const char **deps;
 	uint16_t *dep_lens;
 	uint32_t dep_count;
+	Reexport *reexports;
+	uint32_t reexport_count;
+	Reexport *alias_reexports;
+	uint32_t alias_reexport_count;
 	DeclPos *poses;
 	uint32_t pose_count;
 	uint32_t pose_cap;
@@ -55,6 +59,10 @@ typedef struct ImportLoader {
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);
 ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len);
+ImportedDecl *import_find_reexport (Sema *s, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *origin);
+int imports_reexport_module (Sema *s, ImportModule *m, const char *name,
+		uint16_t len, uint32_t *origin);
 void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item);
 uint32_t imports_new_c_module (Sema *s, Arena *a, const char *name, uint16_t len);
 int imports_add_c_alias (Sema *s, uint32_t module, const char *name, uint16_t len);

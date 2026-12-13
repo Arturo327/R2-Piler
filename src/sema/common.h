@@ -11,6 +11,7 @@ TypeId sema_lookup_type (Sema *s, const char *name, uint16_t len, int in_import)
 ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len);
 int imports_qualified_module (Sema *s, const char *name, uint16_t len, uint32_t *mod, uint16_t *sep);
 int imports_bound_item (Sema *s, const char *name, uint16_t len, uint32_t *mod, ImportedDecl **item);
+int imports_reexport_module (Sema *s, ImportModule *m, const char *name, uint16_t len, uint32_t *origin);
 void imports_check_collisions (Sema *s);
 TypeId resolve_type_node (Sema *s, ASTNode *n);
 TypeId resolve_type_spec (Sema *s, ASTNode *owner, uint8_t *done, int *deferred);

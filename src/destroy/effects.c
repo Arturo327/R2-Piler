@@ -234,6 +234,15 @@ static const char *resolve_source_name (Destroyer *d, const char *name, uint16_t
 	if (imports_qualified_module(d->sema, name, len, &mod, &sep)) {
 		scan_module(d, d->sema->modules + mod, name + sep + 2,
 				(uint16_t)(len - sep - 2), &found, &count);
+		if (!count) {
+			uint32_t origin;
+
+			if (imports_reexport_module(d->sema, d->sema->modules + mod,
+					name + sep + 2, (uint16_t)(len - sep - 2), &origin))
+				scan_module(d, d->sema->modules + origin,
+						name + sep + 2,
+						(uint16_t)(len - sep - 2), &found, &count);
+		}
 	} else {
 		scan_local(d, name, len, &found, &count);
 		ImportedDecl *item;

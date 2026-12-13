@@ -342,6 +342,7 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k);
 int32_t defer_snap_by_root (FnState *st, int32_t root);
 int32_t defer_snap_by_reg (FnState *st, uint32_t reg);
 int defer_snap_id (FnState *st, int32_t id);
+int entry_row_exists (FnState *st, uint32_t b, int32_t id);
 int defer_home_reg (FnState *st, uint32_t reg);
 int defer_ident_redefined (FnState *st, int32_t id, uint32_t from, uint32_t extra);
 void analyze_instr (FnState *st, uint32_t k);

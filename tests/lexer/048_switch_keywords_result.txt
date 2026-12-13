@@ -1,6 +1,6 @@
 TOK_SWITCH
-TOK_CASE
-TOK_DEFAULT
+TOK_ID case
+TOK_ID default
 TOK_ID switchx
 TOK_ID casey
 TOK_ID defaultz

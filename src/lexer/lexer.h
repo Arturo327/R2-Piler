@@ -10,9 +10,8 @@ typedef enum {
 	TOK_NONE = 0, TOK_INVALID, TOK_EOF,					// misc.
 
 	TOK_VAR, TOK_ARR, TOK_ID, TOK_FN, TOK_ENUM, TOK_STRUCT,
-	TOK_TYPE, TOK_NEWTYPE, TOK_EXTERN, TOK_EXPORT, TOK_STATIC,		// Declarations
-	TOK_MODULE, TOK_UNION, TOK_PUB, TOK_DEPENDS, TOK_CONST,
-	TOK_CLASS, TOK_PRIV,							// classes
+	TOK_EXTERN, TOK_EXPORT, TOK_STATIC, TOK_UNION, TOK_CONST,		// Declarations
+	TOK_CLASS,								// classes
 	TOK_NEW, TOK_DELETE, TOK_DROP, TOK_RESET, TOK_DEFER,			// heap/lifetime
 
 	TOK_SEMCOL, TOK_COMMA, TOK_COL, TOK_DOT, TOK_QUESTION, TOK_ELLIPSIS,	// Punctuation, Symbols
@@ -24,7 +23,7 @@ typedef enum {
 
 	TOK_IF, TOK_ELSE, TOK_ELIF, TOK_WHILE, TOK_FOR, TOK_RET, TOK_AS,	// Control, Branching
 	TOK_BREAK, TOK_CONTINUE,						// loop control
-	TOK_SWITCH, TOK_CASE, TOK_DEFAULT,					// switch & cases
+	TOK_SWITCH,								// switch
 
 	TOK_ADD, TOK_SUB, TOK_STAR, TOK_SLASH, TOK_PERCENT,			// Operations
 	TOK_AND_A, TOK_OR_A, TOK_XOR, TOK_RS, TOK_LS, TOK_NOT_A,		// Bitwise operations
@@ -39,7 +38,7 @@ typedef enum {
 
 	TOK_PTR, TOK_NULL, TOK_SIZEOF, TOK_AT, TOK_DOLLAR,			// Pointers
 	TOK_PACKED, TOK_ALIGNOF, TOK_OFFSETOF,					// layout
-	TOK_IMPORT, TOK_FROM, TOK_PATHSEP,					// modules
+	TOK_IMPORT, TOK_PATHSEP,						// modules
 	TOK_COUNT
 } TokenType;
 
