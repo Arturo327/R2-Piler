@@ -114,12 +114,11 @@ static OptLevel get_opt_level (const char *s)
 static char *default_out (const char *path)
 {
 	const char *base = strrchr(path, '/');
-	const char *dot;
 	size_t stem;
 	char *out;
 
 	base = base ? base + 1 : path;
-	dot = strrchr(base, '.');
+	const char *dot = strrchr(base, '.');
 	stem = (dot && dot != base) ? (size_t)(dot - path) : strlen(path);
 
 	out = malloc(stem + 3);
@@ -282,9 +281,9 @@ static void parse_opts (OptCtx *ctx, int argc, char *argv[])
 	}
 }
 
-static CompilerOpts parse_args (int argc, char *argv[])
+static void parse_args (int argc, char *argv[], CompilerOpts *args)
 {
-	CompilerOpts args = { .r2i_dir = "modules", .header_dir = "include",
+	*args = (CompilerOpts){ .r2i_dir = "modules", .header_dir = "include",
 			.arch = ARCH_X86_64, .opt_level = OPT_BASIC, .r2i = 1 };
 	int interp = 0;
 	int opt_spec = 0;
@@ -297,30 +296,30 @@ static CompilerOpts parse_args (int argc, char *argv[])
 	const char **c_defines = NULL;
 	int c_define_count = 0;
 	int c_define_cap = 0;
-	OptCtx ctx = { &args, &paths, &path_count, &path_cap,
+	OptCtx ctx = { args, &paths, &path_count, &path_cap,
 			&c_includes, &c_include_count, &c_include_cap,
 			&c_defines, &c_define_count, &c_define_cap,
 			&interp, &opt_spec };
 
 	parse_opts(&ctx, argc, argv);
-	if (args.dump_tokens + args.dump_ast + args.dump_symbols
-			+ args.dump_ir + args.dump_opt + args.dump_destroy > 1)
+	if (args->dump_tokens + args->dump_ast + args->dump_symbols
+			+ args->dump_ir + args->dump_opt + args->dump_destroy > 1)
 		fprintf(stderr, "Warning: multiple dump flags given; only the first stage will be printed\n");
-	resolve_paths(&args, argc, argv);
-	if (interp) args.arch = ARCH_INTERP;
-	if (args.dump_opt && !opt_spec) args.opt_level = OPT_FULL;
-	args.import_paths = paths;
-	args.import_path_count = path_count;
-	args.c_include_paths = c_includes;
-	args.c_include_count = c_include_count;
-	args.c_defines = c_defines;
-	args.c_define_count = c_define_count;
-	return args;
+	resolve_paths(args, argc, argv);
+	if (interp) args->arch = ARCH_INTERP;
+	if (args->dump_opt && !opt_spec) args->opt_level = OPT_FULL;
+	args->import_paths = paths;
+	args->import_path_count = path_count;
+	args->c_include_paths = c_includes;
+	args->c_include_count = c_include_count;
+	args->c_defines = c_defines;
+	args->c_define_count = c_define_count;
 }
 
 int main (int argc, char *argv[])
 {
-	CompilerOpts opts = parse_args(argc, argv);
+	CompilerOpts opts;
+	parse_args(argc, argv, &opts);
 
 	Compiler comp;
 	compiler_init(&comp);

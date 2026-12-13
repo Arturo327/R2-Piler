@@ -31,7 +31,7 @@ fn main(0 params, 26 regs) : i64
     r9 = ld_global.ptr i64 @n
     r10 = const.nil 0
     r11 = eq.ptr i64 r9, r10
-    jz r11 -> L0
+    jz r11 -> L3
     r12 = move.i64 r8
     r13 = const.i64 1
     r14 = add.i64 r12, r13
@@ -40,7 +40,7 @@ fn main(0 params, 26 regs) : i64
     r15 = ld_global.ptr void @v
     r16 = const.nil 0
     r17 = ne.ptr void r15, r16
-    jz r17 -> L1
+    jz r17 -> L4
     r18 = move.i64 r8
     r19 = const.i64 2
     r20 = add.i64 r18, r19
@@ -53,4 +53,8 @@ fn main(0 params, 26 regs) : i64
     r25 = add.i64 r23, r24
     ret.i64 r25
     ret
+  L3:
+    jmp -> L0
+  L4:
+    jmp -> L1
 

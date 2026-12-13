@@ -28,11 +28,11 @@ fn f(2 params, 36 regs) : f64
     r19 = move.f64 r5
     r20 = const.f64 4607182418800017408
     r21 = gt.f64 r19, r20
-    jz r21 -> L0
+    jz r21 -> L2
     r22 = move.f32 r18
     r23 = const.f32 0
     r24 = ne.f32 r22, r23
-    jz r24 -> L0
+    jz r24 -> L3
     r25 = move.i64 r16
     r26 = const.i64 1
     r27 = add.i64 r25, r26
@@ -48,6 +48,10 @@ fn f(2 params, 36 regs) : f64
     r35 = add.f64 r32, r34
     ret.f64 r35
     ret
+  L2:
+    jmp -> L0
+  L3:
+    jmp -> L0
 
 fn main(0 params, 4 regs) : i64
     r0 = const.f32 1069547520

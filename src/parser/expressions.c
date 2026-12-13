@@ -457,11 +457,10 @@ static uint32_t parse_ternary (Parser *p, uint32_t cond, Token op)
 	uint32_t node = new_node(p, NODE_TERNARY, op.line, op.col);
 	uint32_t last = NO_NODE;
 	uint32_t then_arm = parse_expr(p, 0);
-	uint32_t else_arm;
 
 	p->ast.nodes[node].len = op.len;
 	consume(p, TOK_COL, "expected ':' in ternary expression");
-	else_arm = parse_expr(p, binop_prec[TOK_QUESTION]);
+	uint32_t else_arm = parse_expr(p, binop_prec[TOK_QUESTION]);
 	append_child(p, node, &last, cond);
 	append_child(p, node, &last, then_arm);
 	append_child(p, node, &last, else_arm);
@@ -510,11 +509,10 @@ uint32_t parse_cast (Parser *p)
 	while (p->curr.type == TOK_AS && enter_depth(p, "expression or statement")) {
 		uint16_t line = p->curr.line;
 		uint16_t col = p->curr.col;
-		uint32_t cast;
 
 		extra++;
 		advance(p);
-		cast = new_node(p, NODE_CAST, line, col);
+		uint32_t cast = new_node(p, NODE_CAST, line, col);
 		p->ast.nodes[cast].len = 2;
 		uint16_t type_node;
 		TypeId type = parse_type(p, 0, cast, &type_node);

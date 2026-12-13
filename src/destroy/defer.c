@@ -1,5 +1,6 @@
 #include "destroy/destroy.h"
 #include "destroy/buf.h"
+#include "ir/cfg.h"
 #include "ir/internal.h"
 
 #include <string.h>
@@ -80,4 +81,125 @@ void expand_defer_anchors (IR *ir, int tracked)
 	for (uint32_t i = 0; i < ir->defer_count; i++)
 		if (newpos[i] >= 0) ir->defers[i].body_start = (uint32_t)newpos[i];
 	ir->defer_expanded = 1;
+}
+
+static int tramp_has_defer (IR *ir, uint32_t fidx)
+{
+	for (uint32_t i = 0; i < ir->defer_count; i++)
+		if (ir->defers[i].fn == fidx) return 1;
+	return 0;
+}
+
+static uint32_t tramp_scan (IR *ir, IRFn *fn, int32_t *newlab)
+{
+	Cfg cfg;
+	uint32_t marked = 0;
+
+	cfg_label_span(ir, fn, &cfg.lbase, &cfg.lcount);
+	uint32_t labels = cfg.lcount ? cfg.lcount : 1;
+
+	cfg.blocks = arena_alloc(ir->arena, sizeof(CfgBlock) * fn->count);
+	cfg.lmap = arena_alloc(ir->arena, sizeof(uint32_t) * labels);
+	cfg.lrefs = arena_alloc(ir->arena, sizeof(uint32_t) * labels);
+	cfg.work = arena_alloc(ir->arena, sizeof(uint32_t) * fn->count);
+	memset(cfg.lmap, 0xFF, sizeof(uint32_t) * labels);
+	cfg_fill_blocks(ir->arena, ir, fn, cfg.blocks, &cfg.block_count);
+	cfg_build_lmap(ir, &cfg);
+	cfg_build_edges(ir, &cfg);
+	cfg_mark_reachable(&cfg);
+	uint32_t *preds = arena_alloc(ir->arena, sizeof(uint32_t) * cfg.block_count);
+
+	memset(preds, 0, sizeof(uint32_t) * cfg.block_count);
+	for (uint32_t b = 0; b < cfg.block_count; b++) {
+		if (!cfg.blocks[b].reachable) continue;
+		for (uint32_t s = 0; s < cfg.blocks[b].succ_count; s++)
+			preds[cfg.blocks[b].succ[s]]++;
+	}
+	for (uint32_t b = 0; b < cfg.block_count; b++) {
+		CfgBlock *blk = cfg.blocks + b;
+
+		if (!blk->reachable || !blk->count) continue;
+		IRInstr *last = ir->instrs + blk->start + blk->count - 1;
+
+		if (last->op != IR_JZ && last->op != IR_JNZ) continue;
+		uint32_t tb = cfg_label_block(ir, &cfg, last->target);
+
+		if (tb == CFG_NO_BLOCK || tb == b + 1 || preds[tb] < 2) continue;
+		newlab[blk->start - fn->start + blk->count - 1] = (int32_t)ir->label_count++;
+		marked++;
+	}
+	return marked;
+}
+
+static void tramp_push (IR *ir, IRBuf *b, uint32_t label, uint32_t target)
+{
+	IRInstr lab = { .dst = NO_REG, .src1 = NO_REG, .src2 = NO_REG };
+
+	lab.op = IR_LABEL;
+	lab.target = label;
+	buf_push(ir, b, &lab, IR_ORIGIN_NONE, NO_REG);
+	IRInstr jmp = lab;
+
+	jmp.op = IR_JMP;
+	jmp.target = target;
+	buf_push(ir, b, &jmp, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void tramp_remap_defers (IR *ir, const uint32_t *starts,
+		const uint32_t *counts, const int32_t *deltas)
+{
+	for (uint32_t i = 0; i < ir->defer_count; i++)
+		for (uint32_t f = 0; f < ir->fn_count; f++)
+			if (ir->defers[i].body_start >= starts[f]
+					&& ir->defers[i].body_start < starts[f] + counts[f]) {
+				ir->defers[i].body_start += (uint32_t)deltas[f];
+				break;
+			}
+}
+
+void expand_edge_trampolines (IR *ir)
+{
+	if (!ir->instr_count || !ir->fn_count) return;
+
+	uint32_t *starts = arena_alloc(ir->arena, sizeof(uint32_t) * ir->fn_count);
+	uint32_t *counts = arena_alloc(ir->arena, sizeof(uint32_t) * ir->fn_count);
+	int32_t *deltas = arena_alloc(ir->arena, sizeof(int32_t) * ir->fn_count);
+	IRBuf b;
+
+	buf_init(ir, &b, ir->instr_count + 64);
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+		uint32_t start = fn->start;
+		uint32_t count = fn->count;
+
+		starts[f] = start;
+		counts[f] = count;
+		int32_t *newlab = arena_alloc(ir->arena,
+				sizeof(int32_t) * (count ? count : 1));
+
+		memset(newlab, 0xFF, sizeof(int32_t) * (count ? count : 1));
+		/* Los trampolines rompen la colocación de filas defer en las
+		 * entradas de bloque; las funciones con defers quedan fuera. */
+		if (count && !tramp_has_defer(ir, f)) tramp_scan(ir, fn, newlab);
+		fn->start = b.count;
+		for (uint32_t k = 0; k < count; k++) {
+			IRInstr c = ir->instrs[start + k];
+
+			if (newlab[k] >= 0) c.target = (uint32_t)newlab[k];
+			buf_push(ir, &b, &c, ir->origins[start + k],
+					ir->origin_ids[start + k]);
+		}
+		for (uint32_t k = 0; k < count; k++)
+			if (newlab[k] >= 0)
+				tramp_push(ir, &b, (uint32_t)newlab[k],
+						ir->instrs[start + k].target);
+		fn->count = b.count - fn->start;
+		deltas[f] = (int32_t)(fn->start - start);
+	}
+	ir->instrs = b.instrs;
+	ir->origins = b.origins;
+	ir->origin_ids = b.ids;
+	ir->instr_count = b.count;
+	ir->instr_cap = b.cap;
+	tramp_remap_defers(ir, starts, counts, deltas);
 }

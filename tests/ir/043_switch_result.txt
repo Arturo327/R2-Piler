@@ -6,10 +6,10 @@ fn classify(1 params, 11 regs) : i64
     r1 = move.i64 r0
     r2 = const.i64 1
     r3 = eq.i64 r1, r2
-    jnz r3 -> L1
+    jnz r3 -> L4
     r4 = const.i64 2
     r5 = eq.i64 r1, r4
-    jnz r5 -> L1
+    jnz r5 -> L5
     r6 = const.i64 3
     r7 = eq.i64 r1, r6
     jnz r7 -> L2
@@ -28,6 +28,10 @@ fn classify(1 params, 11 regs) : i64
     jmp -> L0
   L0:
     ret
+  L4:
+    jmp -> L1
+  L5:
+    jmp -> L1
 
 fn main(0 params, 2 regs) : i64
     r0 = const.i64 3

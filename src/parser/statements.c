@@ -46,10 +46,8 @@ static uint32_t parse_index_init (Parser *p)
 	uint32_t count = 0;
 
 	while (p->curr.type == TOK_LBRACE && !p->panic_mode) {
-		uint32_t dim;
-
 		advance(p);
-		dim = parse_expr(p, 0);
+		uint32_t dim = parse_expr(p, 0);
 		consume(p, TOK_RBRACE, "expected ']' after the initializer index");
 		if (last == NO_NODE) first = dim;
 		else p->ast.nodes[last].next_bro = dim;

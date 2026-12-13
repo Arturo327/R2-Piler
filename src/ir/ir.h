@@ -104,6 +104,7 @@ typedef struct IRFn {
 	uint8_t *param_cell;
 	TypeId *param_cell_type;
 	const char **param_cell_release;
+	uint8_t *param_pointee_written;
 	uint8_t *ret_cell;
 	const char **ret_cell_release;
 	uint32_t field_rec_count;

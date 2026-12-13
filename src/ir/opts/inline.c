@@ -353,6 +353,29 @@ static void inl_prepare (Inliner *n, IRFn *old, uint32_t regs)
 		memcpy(n->addressed, old->addressed, old->reg_count);
 }
 
+static int inl_one (Inliner *n, uint32_t idx, IRInstr *in, uint32_t *map, uint32_t j)
+{
+	IRFn *fn = n->ir->fns + idx;
+	IRFn *old = n->fns + idx;
+	uint32_t hi;
+	uint32_t argc;
+	CallSite cs;
+
+	if (in->op != IR_CALL || !n->elig[in->target]) return -1;
+	hi = j + 1 < old->count && in[1].op == IR_RETHI ? in[1].dst : NO_REG;
+	argc = in->argc;
+	cs = (CallSite){ .hi = hi, .live = n->live_at[idx][j], .depth = 0 };
+	if (!inl_call(n, in, &cs)) return -1;
+	if (map) {
+		uint32_t k = argc <= j ? j - argc : 0;
+
+		for (; k <= j; k++) map[k] = n->count - fn->start;
+		if (hi != NO_REG && j + 1 < old->count)
+			map[j + 1] = n->count - fn->start;
+	}
+	return hi != NO_REG;
+}
+
 static void inl_fn (Inliner *n, uint32_t idx)
 {
 	IRFn *fn = n->ir->fns + idx;
@@ -375,24 +398,13 @@ static void inl_fn (Inliner *n, uint32_t idx)
 	fn->start = n->count;
 	for (uint32_t j = 0; j < old->count; j++) {
 		IRInstr *in = n->src + old->start + j;
+		int extra;
 
 		if (map) map[j] = n->count - fn->start;
-		if (in->op == IR_CALL && n->elig[in->target]) {
-			uint32_t hi = j + 1 < old->count && in[1].op == IR_RETHI ? in[1].dst : NO_REG;
-			uint32_t argc = in->argc;
-			CallSite cs = { .hi = hi, .live = n->live_at[idx][j], .depth = 0 };
-
-			if (inl_call(n, in, &cs)) {
-				if (map) {
-					uint32_t k = argc <= j ? j - argc : 0;
-
-					for (; k <= j; k++) map[k] = n->count - fn->start;
-					if (hi != NO_REG && j + 1 < old->count)
-						map[j + 1] = n->count - fn->start;
-				}
-				j += hi != NO_REG;
-				continue;
-			}
+		extra = inl_one(n, idx, in, map, j);
+		if (extra >= 0) {
+			j += (uint32_t)extra;
+			continue;
 		}
 		n->out[n->count++] = *in;
 	}

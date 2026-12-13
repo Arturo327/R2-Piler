@@ -402,39 +402,35 @@ static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 	sweep_label(d, b, lend);
 }
 
-static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
+static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
 {
-	Ident *id = d->idents + ins->ident;
 	IR *ir = d->ir;
+	uint32_t addr = new_reg(ir, TYPE_i64);
 
-	if (id->container) {
-		make_sweep(d, b, ins);
-		return;
+	make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	if (ins->off) {
+		uint32_t c = new_reg(ir, TYPE_i64);
+		uint32_t sum = new_reg(ir, TYPE_i64);
+		IRInstr ci = blank(IR_CONST);
+		IRInstr ai = blank(IR_ADD);
+
+		ci.dst = c;
+		ci.imm64 = ins->off;
+		ci.data_type = TYPE_i64;
+		buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
+		ai.dst = sum;
+		ai.src1 = addr;
+		ai.src2 = c;
+		ai.data_type = TYPE_i64;
+		buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
+		addr = sum;
 	}
-	if (id->kind == IDENT_STACK) {
-		uint32_t addr = new_reg(ir, TYPE_i64);
+	make_destroy(d, b, id->destroy_sym, addr);
+}
 
-		make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
-		if (ins->off) {
-			uint32_t c = new_reg(ir, TYPE_i64);
-			uint32_t sum = new_reg(ir, TYPE_i64);
-			IRInstr ci = blank(IR_CONST);
-			IRInstr ai = blank(IR_ADD);
-
-			ci.dst = c;
-			ci.imm64 = ins->off;
-			ci.data_type = TYPE_i64;
-			buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
-			ai.dst = sum;
-			ai.src1 = addr;
-			ai.src2 = c;
-			ai.data_type = TYPE_i64;
-			buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
-			addr = sum;
-		}
-		make_destroy(d, b, id->destroy_sym, addr);
-		return;
-	}
+static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+{
+	IR *ir = d->ir;
 	uint32_t ptr = ins->reg;
 
 	if (ins->cell) {
@@ -444,7 +440,6 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
 		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
 	}
-
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
@@ -457,6 +452,19 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 		make_release(d, b, ptr, id->release_sym, ins);
 }
 
+static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	Ident *id = d->idents + ins->ident;
+
+	if (id->container) {
+		make_sweep(d, b, ins);
+		return;
+	}
+	if (id->kind == IDENT_STACK)
+		make_stack_ident_ins(d, b, ins, id);
+	else
+		make_heap_ident_ins(d, b, ins, id);
+}
 static void make_global_ins (IR *ir, IRBuf *b, uint8_t op, uint32_t dst, uint32_t g, TypeId type)
 {
 	IRInstr i = blank(op);

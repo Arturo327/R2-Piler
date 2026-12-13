@@ -5,14 +5,14 @@ fn main(0 params, 16 regs) : i64
     r0 = const.i64 1
     r1 = const.i64 0
     r2 = move.i64 r0
-    jz r2 -> L0
+    jz r2 -> L8
     r3 = move.i64 r1
-    jz r3 -> L0
+    jz r3 -> L9
     r4 = const.i64 1
     ret.i64 r4
   L0:
     r5 = move.i64 r0
-    jnz r5 -> L2
+    jnz r5 -> L10
     r6 = move.i64 r1
     jz r6 -> L1
   L2:
@@ -20,9 +20,9 @@ fn main(0 params, 16 regs) : i64
     ret.i64 r7
   L1:
     r8 = move.i64 r0
-    jz r8 -> L4
+    jz r8 -> L11
     r9 = move.i64 r1
-    jz r9 -> L4
+    jz r9 -> L12
     r10 = move.i64 r0
     jnz r10 -> L3
   L4:
@@ -35,11 +35,23 @@ fn main(0 params, 16 regs) : i64
     r1 = move.i64 r12
   L6:
     r13 = move.i64 r0
-    jz r13 -> L7
+    jz r13 -> L13
     r14 = move.i64 r1
     jz r14 -> L5
   L7:
     r15 = move.i64 r1
     ret.i64 r15
     ret
+  L8:
+    jmp -> L0
+  L9:
+    jmp -> L0
+  L10:
+    jmp -> L2
+  L11:
+    jmp -> L4
+  L12:
+    jmp -> L4
+  L13:
+    jmp -> L7
 

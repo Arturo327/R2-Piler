@@ -1,0 +1,720 @@
+#include "destroy/analysis.h"
+static void set_ret_class (FnState *st)
+{
+	IR *ir = st->ir;
+
+	if (st->fn->decl == NO_NODE || st->fn->decl >= ir->ast->count) return;
+	ASTNode *decl = ir->ast->nodes + st->fn->decl;
+
+	if (decl->child == NO_NODE) return;
+	uint32_t ret = ir->ast->nodes[decl->child].next_bro;
+
+	if (ret != NO_NODE)
+		st->ret_class = type_kind(ir->ast->nodes[ret].data_type) == TK_CLASS;
+}
+
+int fn_eligible (Destroyer *d, uint32_t f)
+{
+	IRFn *fn = d->ir->fns + f;
+
+	if (fn->is_extern || fn->is_destroy || fn->count < 2) return 0;
+	if (fn->reg_count == 0) return 0;
+	if (d->defer_mode == DESTROY_BLOCK)
+		for (uint32_t i = 0; i < d->ir->defer_count; i++)
+			if (d->ir->defers[i].fn == f) return 0;
+	return 1;
+}
+
+static void setup_params (FnState *st, int summary)
+{
+	st->param_n = st->fn->param_count;
+	st->param_ids = alloc_minus1(st->ir, st->param_n);
+	st->param_regs = (uint32_t *)alloc_minus1(st->ir, st->param_n);
+	st->param_pointee_ids = alloc_minus1(st->ir, st->param_n);
+	for (uint32_t k = 0; k < cfg_entry_len(st->ir, st->fn); k++) {
+		IRInstr *in = st->ir->instrs + st->start + k;
+
+		if (in->op != IR_PARAM || in->dst == st->fn->sret) continue;
+		if (in->target >= st->param_n || type_kind(in->data_type) != TK_PTR)
+			continue;
+		uint32_t slot = in->target;
+
+		st->param_regs[slot] = in->dst;
+		int own = st->fn->param_releases && slot < st->fn->param_count
+				&& st->fn->param_releases[slot];
+		int hoist = st->fn->hoist_escape_valid
+				&& slot == st->fn->hoist_escape_arg;
+
+		if (!summary && !own && !hoist) continue;
+		int32_t id = new_ident(st, IDENT_PARAM, k, in->dst);
+
+		if (id < 0) continue;
+		st->param_ids[slot] = id;
+		if (own || hoist) {
+			Ident *p = st->d->idents + id;
+			TypeId base = types[in->data_type].base;
+			uint32_t sym = type_kind(base) == TK_CLASS
+					? class_destroy_sym(st->d, base) : NO_SYMBOL;
+
+			p->owned = 1;
+			p->release_sym = own ? st->fn->param_releases[slot]
+					: st->fn->hoist_release_sym;
+			if (sym != NO_SYMBOL) {
+				p->inited = 1;
+				p->destroy_sym = sym;
+			}
+		}
+	}
+}
+
+static void setup_ret (FnState *st)
+{
+	uint32_t ret = fn_ret_node(st->ir, st->fn);
+	uint32_t n = 1;
+
+	st->summary = 1;
+	if (ret == NO_NODE) n = 0;
+	else for (uint32_t c = st->ir->ast->nodes[ret].child; c != NO_NODE;
+			c = st->ir->ast->nodes[c].next_bro) n++;
+	st->ret_n = n;
+	st->ret_ids = alloc_minus1(st->ir, n ? n : 1);
+	st->ret_pointee_ids = alloc_minus1(st->ir, n ? n : 1);
+	st->ret_offs = alloc_bytes(st->ir, sizeof(uint32_t) * (n ? n : 1));
+	for (uint32_t i = 0; i < n; i++)
+		st->ret_offs[i] = ret_off(st->ir, ret, i);
+}
+
+static uint8_t ident_effect (const Ident *p)
+{
+	if (p->escaped) return IR_EFFECT_ESCAPE;
+	if (p->may_released) return IR_EFFECT_ESCAPE;
+	if (p->released) return IR_EFFECT_RELEASED;
+	if (p->dropped) return IR_EFFECT_DROPPED;
+	if (p->inited) return IR_EFFECT_REINIT;
+	return IR_EFFECT_NONE;
+}
+
+static uint8_t ret_effect_from (FnState *st, int32_t id, const char **release)
+{
+	if (id < 0) return IR_RET_NONE;
+	Ident *p = st->d->idents + id;
+
+	if (p->kind != IDENT_HEAP || !p->owned) return IR_RET_NONE;
+	if (p->inited && p->destroy_sym != NO_SYMBOL) return IR_RET_DELETE;
+	*release = p->release_sym;
+	return IR_RET_RELEASE;
+}
+
+static int write_slot_release (FnState *st, uint32_t i, const char *release)
+{
+	IRFn *fn = st->fn;
+
+	if (st->ret_n > 1 && !fn->ret_releases)
+		fn->ret_releases = arena_alloc(st->ir->arena, sizeof(char *) * st->ret_n);
+	const char **slot = st->ret_n > 1 ? fn->ret_releases + i : &fn->ret_release;
+
+	if (*slot == release) return 0;
+	*slot = release;
+	return 1;
+}
+
+static int pointee_ptr_like (TypeId t)
+{
+	switch (type_kind(type_repr(t)))
+	{
+	case TK_PTR: case TK_SLICE: case TK_ARRAY: return 1;
+	default: return 0;
+	}
+}
+
+static void ensure_param_cells_inf (FnState *st, IRFn *fn)
+{
+	if (!fn->param_pointee_written) {
+		uint32_t nw = fn->param_count ? fn->param_count : 1;
+
+		fn->param_pointee_written = arena_alloc(st->ir->arena, nw);
+		memset(fn->param_pointee_written, 0, nw);
+	}
+	if (fn->param_cell) return;
+	uint32_t n = fn->param_count ? fn->param_count : 1;
+
+	fn->param_cell = arena_alloc(st->ir->arena, n);
+	fn->param_cell_type = arena_alloc(st->ir->arena, sizeof(TypeId) * n);
+	fn->param_cell_release = arena_alloc(st->ir->arena, sizeof(char *) * n);
+	memset(fn->param_cell, 0, n);
+	memset(fn->param_cell_type, 0, sizeof(TypeId) * n);
+	memset(fn->param_cell_release, 0, sizeof(char *) * n);
+}
+
+static void ensure_ret_cells_inf (FnState *st, IRFn *fn, uint32_t n)
+{
+	if (fn->ret_cell) return;
+	fn->ret_cell = arena_alloc(st->ir->arena, n ? n : 1);
+	fn->ret_cell_release = arena_alloc(st->ir->arena, sizeof(char *) * (n ? n : 1));
+	memset(fn->ret_cell, 0, n ? n : 1);
+	memset(fn->ret_cell_release, 0, sizeof(char *) * (n ? n : 1));
+}
+
+static int infer_param_cell_slot (FnState *st, uint32_t slot)
+{
+	IRFn *fn = st->fn;
+	int32_t id = st->param_pointee_ids[slot];
+	uint32_t reg = st->param_regs[slot];
+	TypeId t;
+	TypeId pointee;
+	Ident *p;
+	uint8_t written;
+	uint8_t kind = 0;
+	const char *rel = NULL;
+
+	if (id < 0 || reg >= st->nn) return 0;
+	t = fn->reg_types[reg];
+	if (type_kind(t) != TK_PTR) return 0;
+	pointee = types[t].base;
+	if (!pointee_ptr_like(pointee)) return 0;
+	p = st->d->idents + id;
+	ensure_param_cells_inf(st, fn);
+	written = p->owned && !p->escaped && !p->dropped && !p->released;
+	if (fn->param_pointee_written[slot] != written) {
+		fn->param_pointee_written[slot] = written;
+		return 1;
+	}
+	if (fn->param_annot && slot < fn->param_count
+			&& (fn->param_annot[slot] & IR_PARAM_CELL)) return 0;
+	if (p->released) kind = 1;
+	else if (p->owned && !p->escaped && !p->dropped) {
+		kind = 2;
+		rel = p->release_sym;
+	} else return 0;
+	int changed = fn->param_cell[slot] != kind;
+
+	fn->param_cell[slot] = kind;
+	if (kind == 2) {
+		if (fn->param_cell_type[slot] != pointee) {
+			fn->param_cell_type[slot] = pointee;
+			changed = 1;
+		}
+		if (fn->param_cell_release[slot] != rel) {
+			fn->param_cell_release[slot] = rel;
+			changed = 1;
+		}
+	}
+	return changed;
+}
+
+static int infer_param_cells (FnState *st)
+{
+	int changed = 0;
+
+	if (!st->param_pointee_ids || !st->param_regs) return 0;
+	for (uint32_t slot = 0; slot < st->param_n; slot++)
+		changed |= infer_param_cell_slot(st, slot);
+	return changed;
+}
+static const char *defer_ret_release (FnState *st, int32_t id)
+{
+	if (id < 0) return NULL;
+	for (uint32_t slot = 0; slot < st->defer_n; slot++) {
+		if (st->snap_ident[slot] != id) continue;
+		IRDefer *df = st->ir->defers + st->defer_list[slot];
+		if (!df->smart || !df->returns_value) continue;
+		const char *name = defer_release_name(st->d, st->defer_list[slot]);
+		if (name) return name;
+	}
+	return NULL;
+}
+
+static uint8_t ret_join_effect (FnState *st, uint32_t slot, int pointee,
+		const char **release)
+{
+	int64_t *list = pointee ? st->ret_plist : st->ret_list;
+	uint32_t n = pointee ? st->ret_plist_n : st->ret_list_n;
+	uint8_t eff = IR_RET_NONE;
+	const char *rel = NULL;
+	int seen = 0;
+
+	for (uint32_t k = 0; k < n; k++) {
+		int32_t id;
+		const char *r2 = NULL;
+		uint8_t e2;
+
+		if ((uint32_t)(list[k] >> 32) != slot + 1) continue;
+		id = (int32_t)(uint32_t)list[k];
+		if (id < 0) return IR_RET_NONE;
+		e2 = ret_effect_from(st, id, &r2);
+		if (e2 == IR_RET_NONE) return IR_RET_NONE;
+		if (!seen) {
+			eff = e2;
+			rel = r2;
+			seen = 1;
+		} else if (e2 != eff || !release_same(rel, r2)) return IR_RET_NONE;
+	}
+	if (!seen) return IR_RET_NONE;
+	*release = rel;
+	return eff;
+}
+
+static int ret_cell_infer (FnState *st, uint32_t i, TypeId t, int32_t pid,
+		int *changed)
+{
+	IRFn *fn = st->fn;
+	const char *rel = NULL;
+
+	if (type_kind(type_repr(t)) != TK_PTR
+			|| !pointee_ptr_like(types[type_repr(t)].base))
+		return 0;
+	if (pid >= 0) {
+		Ident *p = st->d->idents + pid;
+
+		if (!p->owned || p->escaped || p->released || p->dropped) return 0;
+		rel = p->release_sym;
+	} else if (pid == -2) {
+		uint8_t peff = ret_join_effect(st, i, 1, &rel);
+
+		if (peff != IR_RET_RELEASE && peff != IR_RET_DELETE) return 0;
+	} else return 0;
+	ensure_ret_cells_inf(st, fn, st->ret_n > 1 ? st->ret_n : 1);
+	if (!fn->ret_cell[i]) {
+		fn->ret_cell[i] = 1;
+		*changed = 1;
+	}
+	if (fn->ret_cell_release[i] != rel) {
+		fn->ret_cell_release[i] = rel;
+		*changed = 1;
+	}
+	return 1;
+}
+
+static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred,
+		const char **release)
+{
+	const char *drel = defer_ret_release(st, st->ret_ids[i]);
+
+	if (drel) {
+		*release = drel;
+		return IR_RET_RELEASE;
+	}
+	if (inferred) return IR_RET_NONE;
+	if (st->ret_n == 1 && type_kind(t) == TK_CLASS) return IR_RET_DROP;
+	if (st->ret_ids[i] >= 0) return ret_effect_from(st, st->ret_ids[i], release);
+	if (st->ret_ids[i] == RET_CONFLICT) return ret_join_effect(st, i, 0, release);
+	return IR_RET_NONE;
+}
+
+static int write_ret_effects (FnState *st)
+{
+	IRFn *fn = st->fn;
+	int changed = 0;
+
+	for (uint32_t i = 0; i < st->ret_n; i++) {
+		uint8_t eff;
+		const char *release = NULL;
+		TypeId t = fn_ret_type_at(st->ir, fn, i);
+
+		if (fn->ret_annot && i < (fn->ret_count > 1 ? fn->ret_count : 1)
+				&& fn->ret_annot[i]) continue;
+		int32_t pid = st->ret_pointee_ids ? st->ret_pointee_ids[i] : -1;
+		int inferred_cell = ret_cell_infer(st, i, t, pid, &changed);
+
+		eff = ret_slot_effect(st, i, t, inferred_cell, &release);
+		if (st->ret_n == 1) {
+			if (fn->ret_effect != eff) {
+				fn->ret_effect = eff;
+				changed = 1;
+			}
+			changed |= write_slot_release(st, i, release);
+			continue;
+		}
+		if (!fn->ret_effects) {
+			fn->ret_effects = arena_alloc(st->ir->arena, st->ret_n);
+			memset(fn->ret_effects, IR_RET_NONE, st->ret_n);
+			fn->ret_count = (uint8_t)st->ret_n;
+			changed = 1;
+		}
+		if (fn->ret_effects[i] != eff) {
+			fn->ret_effects[i] = eff;
+			changed = 1;
+		}
+		changed |= write_slot_release(st, i, release);
+	}
+	return changed;
+}
+
+static void warn_contract (FnState *st, ASTNode *pn, uint32_t slot, uint8_t inferred)
+{
+	IRFn *fn = st->fn;
+	uint8_t ann = fn->param_effects[slot];
+	const char *rel = fn->param_releases ? fn->param_releases[slot] : NULL;
+	const char *def = st->ir->dealloc_fn != NO_REG
+			? st->ir->fns[st->ir->dealloc_fn].sym : "free";
+
+	if (rel || ann == inferred || (pn->len && pn->str && pn->str[0] == '_')) return;
+	if (ann == IR_EFFECT_NONE && inferred == IR_EFFECT_ESCAPE)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared 'borrow' but the value escapes",
+				(int)pn->len, pn->str, (int)fn->len, fn->name);
+	else if (ann == IR_EFFECT_NONE)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared 'borrow' but the body %s it",
+				(int)pn->len, pn->str, (int)fn->len, fn->name,
+				inferred == IR_EFFECT_DROPPED ? "drops" : "releases");
+	else if (rel && strcmp(rel, def) != 0)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared 'own(%s)' but the body does not release it",
+				(int)pn->len, pn->str, (int)fn->len, fn->name, rel);
+	else if (rel)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared 'own' but the body does not release it",
+				(int)pn->len, pn->str, (int)fn->len, fn->name);
+	else
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared 'consume' but the body does not release it",
+				(int)pn->len, pn->str, (int)fn->len, fn->name);
+}
+
+static void check_contract_param (FnState *st, ASTNode *pn, uint32_t slot)
+{
+	IRFn *fn = st->fn;
+
+	if (!(pn->flags & NODE_FLAG_SELF) && slot < fn->param_count && fn->param_annot
+			&& (fn->param_annot[slot] & IR_PARAM_ANNOTATED)
+			&& !(fn->param_annot[slot] & IR_PARAM_WARNED)) {
+		fn->param_annot[slot] |= IR_PARAM_WARNED;
+		if (slot < st->param_n && st->param_ids[slot] >= 0)
+			warn_contract(st, pn, slot,
+					ident_effect(st->d->idents + st->param_ids[slot]));
+	}
+	if (!(pn->flags & NODE_FLAG_SELF) && slot < fn->param_count
+			&& fn->param_cell && fn->param_cell[slot] == 3 && fn->param_annot
+			&& (fn->param_annot[slot] & IR_PARAM_CELL)
+			&& !(fn->param_annot[slot] & IR_PARAM_WARNED)
+			&& st->param_pointee_ids && slot < st->param_n
+			&& st->param_pointee_ids[slot] >= 0) {
+		Ident *p = st->d->idents + st->param_pointee_ids[slot];
+
+		fn->param_annot[slot] |= IR_PARAM_WARNED;
+		if (!(pn->len && pn->str && pn->str[0] == '_')
+				&& (p->escaped || p->released || p->dropped))
+			error_report(st->d->sema->err, ERR_WARNING,
+					(ErrorLoc){ pn->line, pn->col, 1 },
+					"parameter '%.*s' of '%.*s' is declared 'ptr borrow'"
+					" but the body %s the pointee",
+					(int)pn->len, pn->str, (int)fn->len, fn->name,
+					p->escaped ? "escapes" : (p->released ? "releases" : "drops"));
+	}
+}
+
+static const char *contract_defer_expl (FnState *st, IRDefer *df, int *is_param)
+{
+	IRFn *fn = st->fn;
+	const char *expl = NULL;
+
+	*is_param = 0;
+	if (st->param_regs && fn->param_releases)
+		for (uint32_t pslot = 0; pslot < st->param_n && pslot < fn->param_count; pslot++)
+			if (st->param_regs[pslot] == df->var_reg && fn->param_releases[pslot]) {
+				expl = fn->param_releases[pslot];
+				*is_param = 1;
+			}
+	if (!expl && fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
+			&& fn->ret_annot[df->ret_slot])
+		expl = fn->ret_count > 1
+				? (fn->ret_releases ? fn->ret_releases[df->ret_slot] : NULL)
+				: fn->ret_release;
+	return expl;
+}
+
+static void check_contract_defer (FnState *st, uint32_t idx)
+{
+	IRFn *fn = st->fn;
+	IRDefer *df = st->ir->defers + idx;
+	int is_param = 0;
+
+	if (!df->smart || !df->returns_value || df->warned) return;
+	const char *deduced = defer_release_name(st->d, idx);
+	if (!deduced && fn->is_pub) deduced = defer_syn_name(st->d, idx, df);
+	if (!deduced) return;
+	const char *expl = contract_defer_expl(st, df, &is_param);
+	if (!expl || strcmp(expl, deduced) == 0) return;
+	df->warned = 1;
+	if (df->var_name && df->var_name[0] == '_') return;
+
+	if (is_param) error_report(st->d->sema->err, ERR_WARNING,
+			(ErrorLoc){ df->line, df->col, df->var_len },
+			"parameter '%.*s' of '%.*s' is declared 'own(%s)'"
+			" but a 'defer (%.*s)' releases it with '%s'",
+			(int)df->var_len, df->var_name, (int)fn->len, fn->name, expl,
+			(int)df->var_len, df->var_name, deduced);
+	else error_report(st->d->sema->err, ERR_WARNING,
+			(ErrorLoc){ df->line, df->col, df->var_len },
+			"return of '%.*s' is declared 'own(%s)'"
+			" but a 'defer (%.*s)' releases it with '%s'",
+			(int)fn->len, fn->name, expl,
+			(int)df->var_len, df->var_name, deduced);
+}
+
+static void check_contracts (FnState *st)
+{
+	IRFn *fn = st->fn;
+	ASTNode *args;
+	uint32_t slot = 0;
+
+	if (fn->decl == NO_NODE || fn->decl >= st->ir->ast->count)
+		return;
+	args = st->ir->ast->nodes + st->ir->ast->nodes[fn->decl].child;
+	for (uint32_t p = args->child; p != NO_NODE; p = st->ir->ast->nodes[p].next_bro) {
+		ASTNode *pn = st->ir->ast->nodes + p;
+		uint32_t eight = struct_eightbytes(pn->data_type);
+
+		check_contract_param(st, pn, slot);
+		slot += eight ? eight : 1u + (uint32_t)type_dyn_rank(pn->data_type);
+	}
+	for (uint32_t s = 0; s < st->defer_n; s++)
+		check_contract_defer(st, st->defer_list[s]);
+}
+
+static int write_field_records (FnState *st)
+{
+	IRFn *fn = st->fn;
+	int changed = fn->field_rec_count != st->frec_n;
+	uint32_t n = st->frec_n ? st->frec_n : 1;
+
+	if (!changed)
+		for (uint32_t i = 0; i < st->frec_n; i++)
+			if (fn->field_rec_kind[i] != st->frec_kind[i]
+					|| fn->field_rec_slot[i] != st->frec_slot[i]
+					|| fn->field_rec_off[i] != st->frec_off[i]
+					|| fn->field_rec_type[i] != st->frec_type[i])
+				changed = 1;
+	if (!changed) return 0;
+	fn->field_rec_kind = arena_alloc(st->ir->arena, sizeof(uint8_t) * n);
+	fn->field_rec_slot = arena_alloc(st->ir->arena, sizeof(uint32_t) * n);
+	fn->field_rec_off = arena_alloc(st->ir->arena, sizeof(int64_t) * n);
+	fn->field_rec_type = arena_alloc(st->ir->arena, sizeof(TypeId) * n);
+	fn->field_rec_release = arena_alloc(st->ir->arena, sizeof(char *) * n);
+	fn->field_rec_destroy = arena_alloc(st->ir->arena, sizeof(uint32_t) * n);
+	for (uint32_t i = 0; i < st->frec_n; i++) {
+		fn->field_rec_kind[i] = st->frec_kind[i];
+		fn->field_rec_slot[i] = st->frec_slot[i];
+		fn->field_rec_off[i] = st->frec_off[i];
+		fn->field_rec_type[i] = st->frec_type[i];
+		fn->field_rec_release[i] = st->frec_release[i];
+		fn->field_rec_destroy[i] = st->frec_destroy[i];
+	}
+	fn->field_rec_count = st->frec_n;
+	return 1;
+}
+
+static int write_ret_alias (FnState *st)
+{
+	IRFn *fn = st->fn;
+	int alias_ok = 0;
+	uint16_t alias_arg = 0;
+
+	if (st->ret_n == 1 && st->ret_ids && st->ret_ids[0] >= 0)
+		for (uint32_t slot = 0; slot < st->param_n; slot++)
+			if (st->param_ids[slot] == st->ret_ids[0]) {
+				alias_ok = 1;
+				alias_arg = (uint16_t)slot;
+			}
+	int changed = alias_ok != fn->ret_alias_valid
+			|| (alias_ok && alias_arg != fn->ret_alias_arg);
+
+	fn->ret_alias_valid = (uint8_t)alias_ok;
+	fn->ret_alias_arg = alias_arg;
+	return changed;
+}
+
+static int write_param_effects (FnState *st)
+{
+	IRFn *fn = st->fn;
+	int changed = 0;
+
+	for (uint32_t slot = 0; slot < fn->effect_count; slot++) {
+		uint8_t eff = IR_EFFECT_NONE;
+
+		if (fn->param_annot && slot < fn->param_count
+				&& (fn->param_annot[slot] & IR_PARAM_ANNOTATED)) continue;
+		if (slot < st->param_n && st->param_ids[slot] >= 0)
+			eff = ident_effect(st->d->idents + st->param_ids[slot]);
+		if (fn->ret_alias_valid && slot == fn->ret_alias_arg)
+			eff = IR_EFFECT_ESCAPE;
+		if (fn->hoist_escape_valid && slot == fn->hoist_escape_arg)
+			eff = IR_EFFECT_ESCAPE;
+		if (fn->param_effects[slot] != eff) {
+			fn->param_effects[slot] = eff;
+			changed = 1;
+		}
+	}
+	return changed;
+}
+
+static void write_vararg_effect (FnState *st)
+{
+	IRFn *fn = st->fn;
+
+	if (!fn->has_vararg_effect && fn->decl != NO_NODE
+			&& fn->decl < st->ir->ast->count) {
+		ASTNode *args = st->ir->ast->nodes + st->ir->ast->nodes[fn->decl].child;
+
+		if (args->flags & (NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED)) {
+			fn->vararg_effect = fn->is_extern ? IR_EFFECT_NONE : IR_EFFECT_ESCAPE;
+			fn->has_vararg_effect = 1;
+		}
+	}
+}
+
+static int write_summary (FnState *st)
+{
+	IRFn *fn = st->fn;
+	int changed = 0;
+
+	if (!fn->has_effects) {
+		fn->effect_count = fn->param_count;
+		fn->param_effects = arena_alloc(st->ir->arena,
+				fn->effect_count ? fn->effect_count : 1);
+		memset(fn->param_effects, IR_EFFECT_NONE,
+				fn->effect_count ? fn->effect_count : 1);
+		fn->has_effects = 1;
+		changed = 1;
+	}
+	changed |= write_ret_alias(st);
+	changed |= write_param_effects(st);
+	write_vararg_effect(st);
+	if (st->d->check_contracts) check_contracts(st);
+	return write_ret_effects(st) | infer_param_cells(st) | write_field_records(st) | changed;
+}
+static void seed_body_block (FnState *st, uint32_t slot, uint32_t b)
+{
+	BlockState *bs = st->bs + b;
+
+	memcpy(bs->in, st->snap_regs[slot], sizeof(Repr) * st->nn);
+	memcpy(bs->in_use, st->snap_use[slot], sizeof(uint32_t) * st->nn);
+	memcpy(bs->in_root, st->snap_roots[slot], sizeof(int32_t) * st->nn);
+	memcpy(bs->in_cells, st->snap_cells[slot], sizeof(Cell) * st->snap_ncell[slot]);
+	bs->in_ncell = st->snap_ncell[slot];
+}
+
+static void analyze_defer_body (FnState *st, uint32_t slot)
+{
+	IRDefer *df = st->ir->defers + st->defer_list[slot];
+	uint32_t rel;
+	uint32_t b0;
+	uint32_t b1;
+	int again = 1;
+
+	if (!st->snap_done[slot] || !df->body_count) return;
+	rel = df->body_start - st->start;
+	if (rel >= st->count) return;
+	b0 = st->block_of[rel];
+	b1 = st->block_of[rel + df->body_count - 1] + 1;
+	if (st->snap_ident[slot] >= 0) {
+		Ident *p = st->d->idents + st->snap_ident[slot];
+
+		p->released = 0;
+		p->escaped = 0;
+		p->dropped = 0;
+	}
+	while (again) {
+		again = 0;
+		for (uint32_t b = b0; b < b1; b++) {
+			if (b == b0) seed_body_block(st, slot, b);
+			else {
+				int merged = merge_in(st, b);
+
+				if (merged < 0) continue;
+				again |= merged;
+			}
+			run_block(st, b);
+			again |= save_out(st, b);
+			st->processed[b] = 1;
+		}
+	}
+	if (st->snap_ident[slot] >= 0) {
+		Ident *p = st->d->idents + st->snap_ident[slot];
+
+		df->body_releases = p->released;
+		df->body_drops = p->dropped;
+		df->body_escapes = p->escaped;
+		if (!st->summary) {
+			p->released = 0;
+			p->escaped = 0;
+		}
+	}
+}
+
+static void analyze_defer_bodies (FnState *st)
+{
+	int saved;
+
+	if (!st->defer_n || st->d->defer_mode == DESTROY_BLOCK) return;
+	saved = st->record;
+	st->record = 0;
+	for (uint32_t s = 0; s < st->defer_n; s++) analyze_defer_body(st, s);
+	st->record = saved;
+}
+
+int analyze_body (Destroyer *d, uint32_t f, int summary)
+{
+	IRFn *fn = d->ir->fns + f;
+	FnState st;
+
+	memset(&st, 0, sizeof(st));
+	st.d = d;
+	st.ir = d->ir;
+	st.fn = fn;
+	st.fidx = f;
+	st.start = fn->start;
+	st.count = fn->count;
+	st.nn = fn->reg_count;
+	st.insert_mark = d->insert_count;
+	st.ident_mark = d->ident_count;
+	setup_cfg(&st);
+	if (!alloc_states(&st)) {
+		if (d->cap_warned && f < d->cap_warned_n && !d->cap_warned[f]) {
+			uint16_t line = fn->decl != NO_NODE && fn->decl < d->ir->ast->count
+					? d->ir->ast->nodes[fn->decl].line : 1;
+
+			d->cap_warned[f] = 1;
+			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+					"function '%.*s' is too large for destruction analysis;"
+					" automatic destruction skipped", (int)fn->len, fn->name);
+		}
+		return 0;
+	}
+	destroy_build_preds(&st);
+	for (uint32_t b = 0; b < st.block_n; b++) {
+		uint32_t lo = st.cfg.blocks[b].start - st.start;
+		uint32_t hi = lo + st.cfg.blocks[b].count;
+
+		for (uint32_t k = lo; k < hi; k++) st.block_of[k] = b;
+	}
+	set_ret_class(&st);
+	setup_params(&st, summary);
+	scan_fnptrs(&st);
+	if (summary) setup_ret(&st);
+	if (!summary)
+		for (uint32_t i = 0; i < d->ir->defer_count; i++)
+			if (d->ir->defers[i].fn == f) {
+				d->ir->defers[i].fired = 0;
+				d->ir->defers[i].snap_seen = 0;
+				d->ir->defers[i].snap_id = NO_REG;
+			}
+	solve_fn(&st);
+	analyze_defer_bodies(&st);
+	if (summary == 2) {
+		write_field_records(&st);
+		return 0;
+	}
+	if (!summary) {
+		record_fn(&st);
+		return 0;
+	}
+	return write_summary(&st);
+}
+
+int analyze_summary (Destroyer *d, uint32_t f)
+{
+	return analyze_body(d, f, 1);
+}
+

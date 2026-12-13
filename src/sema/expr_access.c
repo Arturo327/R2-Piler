@@ -362,11 +362,9 @@ static TypeId check_dot_value (Sema *s, uint32_t idx)
 	}
 	TypeId repr = type_ptr_repr(type);
 	if (repr != TYPE_ERROR && type_is_struct_like(types[repr].base)) {
-		uint32_t deref;
-
 		warn_null_deref(s, idx, n->child);
 		type = types[repr].base;
-		deref = sema_wrap_deref(s, n->child, type);
+		uint32_t deref = sema_wrap_deref(s, n->child, type);
 		s->ast->nodes[idx].child = deref;
 		n = s->ast->nodes + idx;
 	}

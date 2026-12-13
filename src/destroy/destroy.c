@@ -32,6 +32,7 @@ void clean_defer (Destroyer *d)
 	d->defer_mode = DESTROY_BLOCK;
 	warn_degraded(d);
 	expand_defer_anchors(d->ir, 0);
+	expand_edge_trampolines(d->ir);
 	summarize_effects(d);
 	d->defer_mode = DESTROY_DEFER_ONLY;
 	d->diag_globals = 1;
@@ -44,6 +45,7 @@ void clean_defer (Destroyer *d)
 void run_destroyer (Destroyer *d)
 {
 	expand_defer_anchors(d->ir, 1);
+	expand_edge_trampolines(d->ir);
 	summarize_effects(d);
 	analyze_all(d);
 	insert_destroyers(d);

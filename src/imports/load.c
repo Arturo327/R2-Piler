@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include "imports/internal.h"
 #include "sema/common.h"
@@ -408,7 +407,7 @@ static int parse_decl_pos (ImportLoader *l, const char *path, const char *val, s
 	return 0;
 }
 
-static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iHeader *h, HeaderScan *scan)
+static int header_field_core (const char *path, TextLine *line, R2iHeader *h, HeaderScan *scan)
 {
 	const char *val;
 	size_t len;
@@ -452,6 +451,16 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 		h->dealloc_link_len = len;
 		return 0;
 	}
+	return -1;
+}
+
+static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iHeader *h, HeaderScan *scan)
+{
+	const char *val;
+	size_t len;
+	int handled = header_field_core(path, line, h, scan);
+
+	if (handled >= 0) return handled;
 	if (line_value(line, "// decl-pos:", &val, &len))
 		return parse_decl_pos(l, path, val, len, h);
 	if (line_value(line, "// imports:", &val, &len)) {
@@ -462,7 +471,6 @@ static int header_field (ImportLoader *l, const char *path, TextLine *line, R2iH
 	}
 	return 0;
 }
-
 static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader *h)
 {
 	char *cursor = src;

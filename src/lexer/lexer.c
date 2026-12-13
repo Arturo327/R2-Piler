@@ -253,13 +253,40 @@ static Token handle_leading_dot_float (Lexer *l)
 	return make_float_token(l, start, line, col);
 }
 
+static int handle_decimal_float (Lexer *l, char *start, int start_line,
+		int start_col, Token *out)
+{
+	int frac = 0;
+
+	if (*l->cursor == '.' && isdigit((unsigned char)l->cursor[1])) {
+		l->cursor++;
+		scan_frac_digits(l);
+		frac = 1;
+	}
+	if (*l->cursor == 'e' || *l->cursor == 'E') {
+		if (scan_exponent(l)) {
+			*out = make_token(TOK_INVALID, NULL,
+					(uint16_t)(l->cursor - start), start_line, start_col);
+			return 1;
+		}
+		frac = 1;
+	}
+	if (!frac) return 0;
+	if (check_invalid_trailing(l, start, start_line, start_col)) {
+		*out = make_token(TOK_INVALID, NULL,
+				(uint16_t)(l->cursor - start), start_line, start_col);
+		return 1;
+	}
+	*out = make_float_token(l, start, start_line, start_col);
+	return 1;
+}
+
 static Token handle_num_literal (Lexer *l)
 {
 	char *start = l->cursor;
 	int start_line = l->line;
 	int start_col = (int)(start - l->line_start) + 1;
 	int base = numeric_prefix_base(l);
-
 	uint64_t value = 0;
 	int overflow = 0;
 	int had_digits = scan_digits(l, base, &value, &overflow);
@@ -269,39 +296,20 @@ static Token handle_num_literal (Lexer *l)
 				(int)(l->cursor - start)), "expected digits after numeric literal prefix");
 		return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start), start_line, start_col);
 	}
-
 	if (base == 10) {
-		int frac = 0;
+		Token tok;
 
-		if (*l->cursor == '.' && isdigit((unsigned char)l->cursor[1])) {
-			l->cursor++;
-			scan_frac_digits(l);
-			frac = 1;
-		}
-		if (*l->cursor == 'e' || *l->cursor == 'E') {
-			if (scan_exponent(l))
-				return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start),
-						start_line, start_col);
-			frac = 1;
-		}
-		if (frac) {
-			if (check_invalid_trailing(l, start, start_line, start_col))
-				return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start),
-						start_line, start_col);
-			return make_float_token(l, start, start_line, start_col);
-		}
+		if (handle_decimal_float(l, start, start_line, start_col, &tok))
+			return tok;
 	}
-
 	uint8_t is_unsigned = consume_unsigned_suffix(l);
 
 	if (check_invalid_trailing(l, start, start_line, start_col))
 		return make_token(TOK_INVALID, NULL, (uint16_t)(l->cursor - start), start_line, start_col);
-
 	if (overflow) error_report(l->err, ERR_WARNING, loc_at(start_line, start_col,
 			(int)(l->cursor - start)),
 			"literal does not fit in 64 bits, truncated to %llu",
 			(unsigned long long)value);
-
 	Token token = {
 		.type = is_unsigned ? TOK_LIT_u64 : TOK_LIT_i64,
 		.line = start_line,
@@ -311,7 +319,6 @@ static Token handle_num_literal (Lexer *l)
 	};
 	return token;
 }
-
 static int decode_hex_escape (Lexer *l, char *out, ErrorLoc loc)
 {
 	int hi = digit_value(l->cursor[0]);

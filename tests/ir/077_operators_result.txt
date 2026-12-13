@@ -86,7 +86,7 @@ fn V::op$eq(3 params, 22 regs) : i64
     r10 = move.ptr V r4
     r11 = ld_ptr.i64 r10
     r12 = eq.i64 r9, r11
-    jz r12 -> L0
+    jz r12 -> L2
     r13 = move.ptr V r0
     r14 = const.i64 8
     r15 = add.i64 r13, r14
@@ -96,7 +96,7 @@ fn V::op$eq(3 params, 22 regs) : i64
     r19 = add.i64 r17, r18
     r20 = ld_ptr.i64 r19
     r21 = eq.i64 r16, r20
-    jz r21 -> L0
+    jz r21 -> L3
     r7 = const.i64 1
     jmp -> L1
   L0:
@@ -104,6 +104,10 @@ fn V::op$eq(3 params, 22 regs) : i64
   L1:
     ret.i64 r7
     ret
+  L2:
+    jmp -> L0
+  L3:
+    jmp -> L0
 
 fn V::op$index(2 params, 7 regs) : ptr i64
     r0 = param.ptr V #0

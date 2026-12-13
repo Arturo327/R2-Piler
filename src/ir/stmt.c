@@ -121,7 +121,7 @@ static void defer_cell_target (IR *ir, IRDefer *d, uint32_t tnode)
 		d->var_space = 2;
 }
 
-static void defer_register (IR *ir, ASTNode *n)
+static uint32_t defer_new_slot (IR *ir, ASTNode *n)
 {
 	if (ir->defer_count == ir->defer_cap) {
 		uint32_t old_cap = ir->defer_cap;
@@ -132,7 +132,6 @@ static void defer_register (IR *ir, ASTNode *n)
 	}
 	uint32_t id = ir->defer_count++;
 	IRDefer *d = ir->defers + id;
-	uint32_t after = ir->label_count++;
 
 	d->fn = ir->cur_fn;
 	d->node = (uint32_t)(n - ir->ast->nodes);
@@ -154,26 +153,38 @@ static void defer_register (IR *ir, ASTNode *n)
 	d->cell_target = 0;
 	d->var_space = 0;
 	d->var_off = 0;
-	if (d->smart) {
-		uint32_t tnode = n->child;
-		ASTNode *t = ir->ast->nodes + tnode;
+	return id;
+}
 
-		while (t->type == NODE_CAST && t->child != NO_NODE) {
-			tnode = t->child;
-			t = ir->ast->nodes + tnode;
-		}
-		if (t->type == NODE_ID) {
-			Symbol *s = ir->symtab->symbols + t->sym;
+static void defer_smart_target (IR *ir, IRDefer *d, ASTNode *n)
+{
+	uint32_t tnode = n->child;
+	ASTNode *t = ir->ast->nodes + tnode;
 
-			d->var_reg = s->ir_id;
-			d->var_name = s->name;
-			d->var_len = s->len;
-			d->var_type = s->type;
-			d->direct_release = defer_direct_release(ir, n, t->sym);
-		} else {
-			defer_cell_target(ir, d, tnode);
-		}
+	while (t->type == NODE_CAST && t->child != NO_NODE) {
+		tnode = t->child;
+		t = ir->ast->nodes + tnode;
 	}
+	if (t->type == NODE_ID) {
+		Symbol *s = ir->symtab->symbols + t->sym;
+
+		d->var_reg = s->ir_id;
+		d->var_name = s->name;
+		d->var_len = s->len;
+		d->var_type = s->type;
+		d->direct_release = defer_direct_release(ir, n, t->sym);
+	} else {
+		defer_cell_target(ir, d, tnode);
+	}
+}
+
+static void defer_register (IR *ir, ASTNode *n)
+{
+	uint32_t id = defer_new_slot(ir, n);
+	IRDefer *d = ir->defers + id;
+	uint32_t after = ir->label_count++;
+
+	if (d->smart) defer_smart_target(ir, d, n);
 	make_jump(ir, IR_JMP, NO_REG, after);
 	d->body_start = ir->instr_count;
 	gen_stmt(ir, ir->ast->nodes + (uint32_t)n->u64);
@@ -182,7 +193,6 @@ static void defer_register (IR *ir, ASTNode *n)
 	ir->no_tail = 1;
 	defer_push(ir, id);
 }
-
 static void gen_desc_dec (IR *ir, ASTNode *n, Symbol *s)
 {
 	uint32_t reg = new_reg(ir, s->view ? type_array_of(TYPE_u64,

@@ -1,0 +1,10 @@
+effects Inner::init: 0=reinit 1=escape ret=none
+effects Inner::destroy: 0=dropped ret=none
+effects Outer::init: 0=reinit ret=none
+effects Outer::cleanup: 0=escape ret=none
+effects Outer::destroy: 0=dropped ret=none
+effects main: ret=none
+ident 0: fn 0, global escaped 'dc', birth +1, death +14, line 1:1
+ident 1: fn 3, heap escaped, birth +4, death +9, line 12:1, release free
+ident 2: fn 6, stack destroy, birth +2, death +5, line 19:1
+insert 0: fn 6, stack destroy id 2 at +5

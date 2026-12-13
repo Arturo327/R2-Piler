@@ -144,59 +144,59 @@ static void dw_abbrev (CodeGen *c, unsigned code, unsigned tag, unsigned kids,
 	cg_printf(c, "\t.byte %u\n", 0);
 }
 
+static const uint8_t dw_ab_cu[] = { 3,8, 0x10,6, 0x11,1, 0x12,1, 0x25,8, 0x1b,8, 0x13,0x0b };
+static const uint8_t dw_ab_fn[] = { 3,8, 0x11,1, 0x12,1, 0x40,0x18, 0x49,0x13 };
+static const uint8_t dw_ab_base[] = { 3,8, 0x0b,0x0b, 0x3e,0x0b };
+static const uint8_t dw_ab_ref[] = { 0x49,0x13 };
+static const uint8_t dw_ab_ub[] = { 0x2f,7 };
+static const uint8_t dw_ab_st[] = { 3,8, 0x0b,6 };
+static const uint8_t dw_ab_mem[] = { 3,8, 0x49,0x13, 0x38,6 };
+static const uint8_t dw_ab_bitmem[] = { 3,8, 0x49,0x13, 0x38,6, 0x0d,0x0b, 0x0c,0x0b };
+static const uint8_t dw_ab_loc[] = { 3,8, 0x49,0x13, 2,0x17, 0x3a,0x0b, 0x3b,6 };
+static const uint8_t dw_ab_glob[] = { 3,8, 0x49,0x13, 2,0x18, 0x3a,0x0b, 0x3b,6 };
+static const uint8_t dw_ab_param[] = { 3,8, 0x49,0x13, 2,0x17 };
+static const uint8_t dw_ab_inl[] = { 0x31,0x13, 0x11,1, 0x12,1, 0x58,0x0b, 0x59,6 };
+static const uint8_t dw_ab_en[] = { 3,8, 0x1c,7 };
+static const uint8_t dw_ab_enc_st[] = { 3,8, 0x3e,0x0b, 0x0b,0x06 };
+static const uint8_t dw_ab_formal[] = { 3,8, 0x49,0x13 };
+static const uint8_t dw_ab_lex[] = { 0x11,1, 0x12,1 };
+static const uint8_t dw_ab_lconst[] = { 3,8, 0x49,0x13, 0x1c,7, 0x3a,0x0b, 0x3b,6 };
+static const uint8_t dw_ab_pconst[] = { 3,8, 0x49,0x13, 0x1c,7 };
+static const uint8_t dw_ab_retst[] = { 0x0b,6 };
+
 static void dw_make_abbrevs (CodeGen *c)
 {
-	static const uint8_t cu[] = { 3,8, 0x10,6, 0x11,1, 0x12,1, 0x25,8, 0x1b,8, 0x13,0x0b };
-	static const uint8_t fn[] = { 3,8, 0x11,1, 0x12,1, 0x40,0x18, 0x49,0x13 };
-	static const uint8_t base[] = { 3,8, 0x0b,0x0b, 0x3e,0x0b };
-	static const uint8_t ref[] = { 0x49,0x13 };
-	static const uint8_t ub[] = { 0x2f,7 };
-	static const uint8_t st[] = { 3,8, 0x0b,6 };
-	static const uint8_t mem[] = { 3,8, 0x49,0x13, 0x38,6 };
-	static const uint8_t bitmem[] = { 3,8, 0x49,0x13, 0x38,6, 0x0d,0x0b, 0x0c,0x0b };
-	static const uint8_t loc[] = { 3,8, 0x49,0x13, 2,0x17, 0x3a,0x0b, 0x3b,6 };
-	static const uint8_t glob[] = { 3,8, 0x49,0x13, 2,0x18, 0x3a,0x0b, 0x3b,6 };
-	static const uint8_t param[] = { 3,8, 0x49,0x13, 2,0x17 };
-	static const uint8_t inl[] = { 0x31,0x13, 0x11,1, 0x12,1, 0x58,0x0b, 0x59,6 };
-	static const uint8_t en[] = { 3,8, 0x1c,7 };
-	static const uint8_t enc_st[] = { 3,8, 0x3e,0x0b, 0x0b,0x06 };
-	static const uint8_t formal[] = { 3,8, 0x49,0x13 };
-	static const uint8_t lex[] = { 0x11,1, 0x12,1 };
-	static const uint8_t lconst[] = { 3,8, 0x49,0x13, 0x1c,7, 0x3a,0x0b, 0x3b,6 };
-	static const uint8_t pconst[] = { 3,8, 0x49,0x13, 0x1c,7 };
-	static const uint8_t retst[] = { 0x0b,6 };
 
 	cg_printf(c, "\t.section .debug_abbrev,\"\",@progbits\n.Ldw_abbrev:\n");
-	dw_abbrev(c, DW_A_CU, 0x11, 1, cu, sizeof(cu)/2);
-	dw_abbrev(c, DW_A_FN, 0x2e, 1, fn, sizeof(fn)/2);
-	dw_abbrev(c, DW_A_BASE, 0x24, 0, base, sizeof(base)/2);
-	dw_abbrev(c, DW_A_PTR, 0x0f, 0, ref, 1);
-	dw_abbrev(c, DW_A_ARRAY, 0x01, 1, ref, 1);
-	dw_abbrev(c, DW_A_SUBRANGE, 0x21, 0, ub, 1);
-	dw_abbrev(c, DW_A_STRUCT, 0x13, 1, st, 2);
-	dw_abbrev(c, DW_A_MEMBER, 0x0d, 0, mem, 3);
-	dw_abbrev(c, DW_A_BITMEMBER, 0x0d, 0, bitmem, 5);
-	dw_abbrev(c, DW_A_ENUM, 0x04, 1, enc_st, 3);
-	dw_abbrev(c, DW_A_ENUMERATOR, 0x28, 0, en, 2);
-	dw_abbrev(c, DW_A_TYPEDEF, 0x16, 0, ref, 1);
-	dw_abbrev(c, DW_A_LOCAL, 0x34, 0, loc, 5);
-	dw_abbrev(c, DW_A_GLOBAL, 0x34, 0, glob, 5);
-	dw_abbrev(c, DW_A_PARAM, 0x05, 0, param, 3);
-	dw_abbrev(c, DW_A_SUBROUTINE, 0x15, 1, ref, 1);
-	dw_abbrev(c, DW_A_INLINED, 0x1d, 0, inl, 5);
-	dw_abbrev(c, DW_A_UNION, 0x17, 1, st, 2);
-	dw_abbrev(c, DW_A_CLASS, 0x02, 1, st, 2);
-	dw_abbrev(c, DW_A_ENUMV, 0x28, 0, en, 2);
-	dw_abbrev(c, DW_A_FORMAL, 0x05, 0, formal, 2);
-	dw_abbrev(c, DW_A_LOCAL_FIXED, 0x34, 0, glob, 5);
-	dw_abbrev(c, DW_A_PARAM_FIXED, 0x05, 0, glob, 5);
-	dw_abbrev(c, DW_A_LEX, 0x0b, 1, lex, 2);
-	dw_abbrev(c, DW_A_LOCAL_CONST, 0x34, 0, lconst, 5);
-	dw_abbrev(c, DW_A_PARAM_CONST, 0x05, 0, pconst, 3);
-	dw_abbrev(c, DW_A_RETSTRUCT, 0x13, 1, retst, 1);
+	dw_abbrev(c, DW_A_CU, 0x11, 1, dw_ab_cu, sizeof(dw_ab_cu)/2);
+	dw_abbrev(c, DW_A_FN, 0x2e, 1, dw_ab_fn, sizeof(dw_ab_fn)/2);
+	dw_abbrev(c, DW_A_BASE, 0x24, 0, dw_ab_base, sizeof(dw_ab_base)/2);
+	dw_abbrev(c, DW_A_PTR, 0x0f, 0, dw_ab_ref, 1);
+	dw_abbrev(c, DW_A_ARRAY, 0x01, 1, dw_ab_ref, 1);
+	dw_abbrev(c, DW_A_SUBRANGE, 0x21, 0, dw_ab_ub, 1);
+	dw_abbrev(c, DW_A_STRUCT, 0x13, 1, dw_ab_st, 2);
+	dw_abbrev(c, DW_A_MEMBER, 0x0d, 0, dw_ab_mem, 3);
+	dw_abbrev(c, DW_A_BITMEMBER, 0x0d, 0, dw_ab_bitmem, 5);
+	dw_abbrev(c, DW_A_ENUM, 0x04, 1, dw_ab_enc_st, 3);
+	dw_abbrev(c, DW_A_ENUMERATOR, 0x28, 0, dw_ab_en, 2);
+	dw_abbrev(c, DW_A_TYPEDEF, 0x16, 0, dw_ab_ref, 1);
+	dw_abbrev(c, DW_A_LOCAL, 0x34, 0, dw_ab_loc, 5);
+	dw_abbrev(c, DW_A_GLOBAL, 0x34, 0, dw_ab_glob, 5);
+	dw_abbrev(c, DW_A_PARAM, 0x05, 0, dw_ab_param, 3);
+	dw_abbrev(c, DW_A_SUBROUTINE, 0x15, 1, dw_ab_ref, 1);
+	dw_abbrev(c, DW_A_INLINED, 0x1d, 0, dw_ab_inl, 5);
+	dw_abbrev(c, DW_A_UNION, 0x17, 1, dw_ab_st, 2);
+	dw_abbrev(c, DW_A_CLASS, 0x02, 1, dw_ab_st, 2);
+	dw_abbrev(c, DW_A_ENUMV, 0x28, 0, dw_ab_en, 2);
+	dw_abbrev(c, DW_A_FORMAL, 0x05, 0, dw_ab_formal, 2);
+	dw_abbrev(c, DW_A_LOCAL_FIXED, 0x34, 0, dw_ab_glob, 5);
+	dw_abbrev(c, DW_A_PARAM_FIXED, 0x05, 0, dw_ab_glob, 5);
+	dw_abbrev(c, DW_A_LEX, 0x0b, 1, dw_ab_lex, 2);
+	dw_abbrev(c, DW_A_LOCAL_CONST, 0x34, 0, dw_ab_lconst, 5);
+	dw_abbrev(c, DW_A_PARAM_CONST, 0x05, 0, dw_ab_pconst, 3);
+	dw_abbrev(c, DW_A_RETSTRUCT, 0x13, 1, dw_ab_retst, 1);
 	cg_printf(c, "\t.byte %u\n", 0);
 }
-
 static void dw_base_type (CodeGen *c, Type *ty)
 {
 	dw_uleb(c, DW_A_BASE);

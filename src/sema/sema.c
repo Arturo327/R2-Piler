@@ -1,6 +1,7 @@
 #include "sema/common.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RESERVED_PREFIX "__r2_"
@@ -226,6 +227,10 @@ uint32_t sema_new_node (Sema *s, const ASTNode *node)
 
 	if (idx >= s->ast->cap) {
 		uint32_t new_cap = s->ast->cap ? s->ast->cap << 1 : 64;
+
+		if (getenv("R2P_NO_REALLOC"))
+			fprintf(stderr, "warning: AST array reallocated during sema at node %u (cap %u)\n",
+					idx, s->ast->cap);
 		s->ast->nodes = arena_realloc(s->arena, s->ast->nodes,
 				(size_t)s->ast->cap * sizeof(ASTNode), (size_t)new_cap * sizeof(ASTNode));
 		s->ast->cap = new_cap;
@@ -332,16 +337,18 @@ uint32_t sema_wrap_addr (Sema *s, uint32_t child)
 }
 
 /* Inserciones posibles en sema: envoltorios (cast/deref/addr) como mucho
- * unos pocos por nodo, y desugar_class_compound clona el subárbol izquierdo
- * dos veces (2L+1 inserciones para un statement de ~L nodos). Reservar
- * 4*count+64 deja margen para ambos; los sitios que guardan un ASTNode *
- * a través de una llamada insertante deben usar índices igualmente
+ * tres por nodo, y desugar_class_compound clona el subárbol izquierdo ya
+ * envuelto dos veces (2L+1 inserciones para un statement de ~L nodos):
+ * el peor caso es 2*(1+3)=8 inserciones por nodo original, más los
+ * desazucarados puntuales de new/delete/drop/return. Reservar
+ * 8*count+64 cubre ambos; los sitios que guardan un ASTNode * a través
+ * de una llamada insertante deben usar índices igualmente
  * (check_elif_chain, clone_subtree, inc_dec_class), por si aun así
- * sema_new_node realoca. */
+ * sema_new_node realoca (R2P_NO_REALLOC avisa de cada realocación). */
 void reserve_cast_nodes (Sema *s)
 {
 	uint32_t old_cap = s->ast->cap;
-	uint64_t want = (uint64_t)s->ast->count * 4 + 64;
+	uint64_t want = (uint64_t)s->ast->count * 8 + 64;
 	uint32_t new_cap = want > UINT32_MAX ? UINT32_MAX : (uint32_t)want;
 
 	if (new_cap <= old_cap) return;

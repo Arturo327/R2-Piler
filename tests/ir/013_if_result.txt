@@ -6,7 +6,7 @@ fn main(0 params, 10 regs) : i64
     r1 = move.i64 r0
     r2 = const.i64 1
     r3 = eq.i64 r1, r2
-    jz r3 -> L0
+    jz r3 -> L3
     r4 = const.i64 2
     r0 = move.i64 r4
   L0:
@@ -22,4 +22,6 @@ fn main(0 params, 10 regs) : i64
     ret.i64 r9
   L1:
     ret
+  L3:
+    jmp -> L0
 

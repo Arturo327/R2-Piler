@@ -38,7 +38,7 @@ fn main(0 params, 28 regs) : i64
     r17 = move.ptr void r16
     r18 = const.nil 0
     r19 = eq.ptr void r17, r18
-    jz r19 -> L0
+    jz r19 -> L2
     r20 = move.i64 r13
     r21 = const.i64 100
     r22 = add.i64 r20, r21
@@ -53,4 +53,6 @@ fn main(0 params, 28 regs) : i64
     r27 = add.i64 r25, r26
     ret.i64 r27
     ret
+  L2:
+    jmp -> L0
 

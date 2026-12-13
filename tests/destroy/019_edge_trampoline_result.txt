@@ -1,0 +1,7 @@
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects f: 0=none ret=none
+effects main: ret=none
+ident 0: fn 3, heap free+destroy, birth +3, death +14, line 10:1, name 'p', release free
+insert 0: fn 3, heap free+destroy id 0 at +14
+insert 1: fn 3, heap free+destroy id 0 at +20

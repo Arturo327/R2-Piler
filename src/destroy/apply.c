@@ -1,0 +1,517 @@
+#include "destroy/analysis.h"
+static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
+{
+	Repr *r;
+	const char *what = NULL;
+	IRInstr *in;
+
+	if (!st->record || !(reg < st->nn) || !callee) return;
+	r = st->regs + reg;
+	in = st->ir->instrs + st->start + k;
+	if (!in->line) return;
+	if (r->gref == -2) what = "a string literal";
+	else if (r->gref >= 0) {
+		Ident *gp = st->d->idents + r->gref;
+
+		if (!((gp->foreign && gp->owned)
+				|| (gp->pub && gp->is_const && (gp->owned || gp->inited))))
+			what = "a global or static variable";
+	}
+	else if (r->alias >= 0) what = "a local variable";
+	else if (r->prov >= 0 && st->d->idents[r->prov].kind == IDENT_STACK)
+		what = "a stack value";
+	else if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
+			&& st->root_init[r->load_root] >= 0
+			&& st->d->idents[st->root_init[r->load_root]].kind == IDENT_STACK)
+		what = "stack storage";
+	else if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
+			&& type_kind(st->fn->reg_types[r->load_root]) == TK_SLICE) {
+		for (int32_t i = (int32_t)k - 1; i >= 0 && !what; i--) {
+			IRInstr *si = st->ir->instrs + st->start + i;
+
+			if ((si->op == IR_STR_PTR || si->op == IR_STR_LOCAL)
+					&& si->imm64 == 0 && si->src1 < st->nn
+					&& si->src2 < st->nn
+					&& st->regs[si->src1].alias == r->load_root
+					&& st->regs[si->src2].alias >= 0
+					&& (uint32_t)st->regs[si->src2].alias < st->nn
+					&& type_kind(st->fn->reg_types[st->regs[si->src2].alias])
+						== TK_ARRAY)
+				what = "stack storage";
+		}
+	}
+	if (!what) return;
+	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+			"passing a pointer to %s to '%.*s', which releases it;"
+			" the memory does not come from the allocator",
+			what, (int)callee->len, callee->name);
+}
+
+static void release_value (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
+{
+	record_release(st, reg, k);
+	warn_bad_release(st, reg, callee, k);
+	Repr *r = st->regs + reg;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+	warn_stack_array(st, r, callee, k);
+	if (id >= 0) {
+		Ident *p = st->d->idents + id;
+
+		release_elem_cells(st, r, k);
+		p->released = 1;
+		global_by(p, callee);
+		destroy_mark_dead(st, id);
+		return;
+	}
+	if (r->gref >= 0) {
+		Ident *p = st->d->idents + r->gref;
+
+		global_diag(st, r->gref, k);
+		p->released = 1;
+		global_by(p, callee);
+		destroy_mark_dead(st, r->gref);
+		return;
+	}
+	if (r->alias >= 0 && st->root_init[r->alias] >= 0)
+		st->d->idents[st->root_init[r->alias]].released = 1;
+}
+
+void param_consume (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
+{
+	Repr *r = st->regs + reg;
+
+	if (r->alias >= 0) {
+		int32_t at = find_cell(st, (uint32_t)r->alias, r->alias_off, 0);
+
+		if (at >= 0) {
+			int32_t id = (int32_t)st->cells[at].ident;
+			Ident *p = st->d->idents + id;
+
+			p->released = 1;
+			global_by(p, callee);
+			destroy_mark_dead(st, id);
+			return;
+		}
+		if ((uint32_t)r->alias < st->nn && st->regs[r->alias].prov >= 0) {
+			int32_t id = st->regs[r->alias].prov;
+			Ident *p = st->d->idents + id;
+
+			p->released = 1;
+			global_by(p, callee);
+			destroy_mark_dead(st, id);
+			return;
+		}
+	} else {
+		int64_t off = 0;
+		int32_t root = pointee_root(st, reg, &off);
+
+		if (root >= 0) {
+			int32_t at = find_cell(st, (uint32_t)root, off, 1);
+
+			if (at >= 0) {
+				int32_t id = (int32_t)st->cells[at].ident;
+				Ident *p = st->d->idents + id;
+
+				p->released = 1;
+				global_by(p, callee);
+				destroy_mark_dead(st, id);
+				return;
+			}
+		}
+	}
+	release_value(st, reg, callee, k);
+}
+
+static void param_own_old (FnState *st, IRFn *fn, CellRef *c, uint32_t slot, int32_t old)
+{
+	uint32_t root = c->root;
+	int64_t off = c->off;
+	uint32_t k = c->k;
+	uint8_t space = c->space;
+	int32_t at = find_cell(st, root, off, space);
+	int annotated = fn->param_annot && slot < fn->param_count
+			&& (fn->param_annot[slot] & IR_PARAM_CELL);
+	int written = fn->param_pointee_written && slot < fn->param_count
+			&& fn->param_pointee_written[slot];
+
+	if (written && fn->count > 0) {
+		if (at >= 0)
+			kill_cell(st, root, off, k, space);
+		else if (!holder_live_after(st, old, root, k)) {
+			Death dth = { .ident = old, .reg = root, .use_k = k,
+					.at = k, .cell = 0, .before = 1, .owns = 1,
+					.space = space };
+
+			st->d->idents[old].exit_scheduled = 1;
+			destroy_mark_dead(st, old);
+			add_insert(st, &dth);
+		} else
+			st->d->idents[old].escaped = 1;
+	} else if (at >= 0) {
+		if (fn->count > 0 && !annotated)
+			kill_cell(st, root, off, k, space);
+		else
+			st->d->idents[old].escaped = 1;
+	} else {
+		st->d->idents[old].escaped = 1;
+		if (!has_other_holder(st, old, root))
+			destroy_mark_dead(st, old);
+	}
+}
+
+void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
+{
+	Repr *r = st->regs + reg;
+	uint32_t root;
+	int64_t off = 0;
+	uint8_t space = 0;
+
+	if (r->alias >= 0) {
+		root = (uint32_t)r->alias;
+		off = r->alias_off;
+	} else {
+		int32_t proot = pointee_root(st, reg, &off);
+
+		if (proot < 0) return;
+		root = (uint32_t)proot;
+		space = 1;
+	}
+	uint32_t np = st->pcell_stride ? st->pcell_stride : 1;
+	int32_t id = st->pcell_ids[k * np + slot];
+
+	if (id < 0) {
+		id = new_ident(st, IDENT_HEAP, k, root);
+		if (id < 0) return;
+		st->pcell_ids[k * np + slot] = id;
+	}
+	int32_t at = find_cell(st, root, off, space);
+	int32_t old = at >= 0 ? (int32_t)st->cells[at].ident : -1;
+
+	if (old < 0 && !space && off == 0 && root < st->nn)
+		old = st->regs[root].prov;
+	if (old >= 0 && old != id) {
+		CellRef c = { .root = root, .off = off, .k = k, .space = space };
+
+		param_own_old(st, fn, &c, slot, old);
+	}
+	Ident *p = st->d->idents + id;
+
+	p->owned = 1;
+	p->pointee_owned = 0;
+	p->release_sym = fn->param_cell_release[slot];
+	p->cell_type = fn->param_cell_type[slot];
+	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
+	if (!space && off == 0 && root < st->nn && !st->regs[root].dead) {
+		st->regs[root].prov = id;
+		st->regs[root].derived = -1;
+	}
+	touch_ident(st, id, k);
+}
+static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
+{
+	record_release(st, reg, k);
+	Repr *r = st->regs + reg;
+	int32_t id = value_ident(st, reg);
+
+	if (id < 0) {
+		if (r->gref >= 0) {
+			Ident *g = st->d->idents + r->gref;
+
+			global_diag(st, r->gref, k);
+			g->dropped = 1;
+			global_by(g, callee);
+			destroy_mark_dead(st, r->gref);
+			return;
+		}
+		if (r->alias >= 0 && st->root_init[r->alias] >= 0)
+			st->d->idents[st->root_init[r->alias]].dropped = 1;
+		return;
+	}
+	Ident *p = st->d->idents + id;
+
+	release_elem_cells(st, r, k);
+	p->dropped = 1;
+	if (!p->by && callee) {
+		p->by = callee->name;
+		p->by_len = callee->len;
+	}
+	Death dth = {
+		.ident = id, .reg = reg, .off = 0, .use_k = k, .at = k,
+		.cell = 0, .before = 0, .owns = r->prov >= 0
+	};
+
+	destroy_mark_dead(st, id);
+	if (!has_holder(st, id)) add_insert(st, &dth);
+}
+
+static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
+{
+	Repr *r = st->regs + reg;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+	if ((sym == NO_SYMBOL || sym == 0) && reg < st->nn)
+		sym = class_sym_of(st->d, st->fn->reg_types[reg]);
+
+	if (id >= 0) {
+		Ident *p = st->d->idents + id;
+
+		p->inited = 1;
+		p->dropped = 0;
+		if (sym != NO_SYMBOL) p->destroy_sym = sym;
+		mark_live(st, id);
+		purge_inserts(st, id);
+		return;
+	}
+	if (r->gref >= 0) {
+		Ident *p = st->d->idents + r->gref;
+
+		p->inited = 1;
+		p->dropped = 0;
+		if (sym != NO_SYMBOL) p->destroy_sym = sym;
+		mark_live(st, r->gref);
+		purge_inserts(st, r->gref);
+		touch_ident(st, r->gref, k);
+		return;
+	}
+	if (r->alias >= 0 && st->root_init[r->alias] >= 0) mark_live(st, st->root_init[r->alias]);
+	make_stack_ident(st, reg, sym, k);
+}
+
+void apply_effect (FnState *st, EffectSpec *e)
+{
+	uint32_t reg = e->reg;
+	uint8_t eff = e->eff;
+	uint32_t sym = e->sym;
+	uint32_t k = e->k;
+	IRFn *callee = e->callee;
+	int cells = e->cells;
+
+	if (!(reg < st->nn)) return;
+	switch (eff)
+	{
+	case IR_EFFECT_RELEASED:
+		release_value(st, reg, callee, k);
+		break;
+	case IR_EFFECT_DROPPED:
+		drop_value(st, reg, k, callee);
+		break;
+	case IR_EFFECT_REINIT: reinit_value(st, reg, sym, k); break;
+	case IR_EFFECT_NONE: break;
+	default: escape_arg(st, st->regs + reg, cells, reg); break;
+	}
+}
+
+static void warn_dead_use (FnState *st, int32_t id, uint32_t k, Ident *p)
+{
+	IRInstr *in = st->ir->instrs + st->start + k;
+	uint16_t len = 0;
+	const char *name = in->line ? ident_name(st, id, &len) : NULL;
+
+	if (!name || !st->record || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	p->warned = 1;
+	const char *by = p->by ? p->by : "?";
+	uint16_t by_len = p->by ? p->by_len : 1;
+
+	if (p->released)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+				"'%.*s' was released by '%.*s'; use after releasing",
+				(int)len, name, (int)by_len, by);
+	else if (p->may_released && !p->released && !p->dropped)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+				"'%.*s' may have been released on some paths"
+				" ('%.*s'); possible use after releasing",
+				(int)len, name, (int)by_len, by);
+	else
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+				"'%.*s' was dropped by '%.*s'; use after dropping",
+				(int)len, name, (int)by_len, by);
+}
+
+void touch_reg (FnState *st, uint32_t reg, uint32_t k)
+{
+	if (!(reg < st->nn)) return;
+	Repr *r = st->regs + reg;
+
+	int32_t warn_id = r->prov >= 0 ? r->prov : r->gref;
+
+	if (!st->in_args && r->dead && warn_id >= 0) {
+		Ident *p = st->d->idents + warn_id;
+
+		if (!p->warned && (p->released || p->dropped))
+			warn_dead_use(st, warn_id, k, p);
+	}
+	if (!st->in_args && r->may_dead && warn_id >= 0) {
+		Ident *p = st->d->idents + warn_id;
+
+		if (!p->warned && p->may_released && !p->released && !p->dropped)
+			warn_dead_use(st, warn_id, k, p);
+	}
+	if (r->prov >= 0) touch_ident(st, r->prov, k);
+	if (r->derived >= 0) touch_ident(st, r->derived, k);
+	if (r->gref >= 0) touch_ident(st, r->gref, k);
+	if (r->alias >= 0) touch_root(st, (uint32_t)r->alias, k);
+	if (warn_id >= 0 && !st->d->idents[warn_id].name) {
+		uint16_t len = 0;
+		const char *name = local_name(st->d, reg, &len);
+
+		if (!name && r->load_root >= 0)
+			name = local_name(st->d, (uint32_t)r->load_root, &len);
+		if (name) {
+			st->d->idents[warn_id].name = name;
+			st->d->idents[warn_id].name_len = len;
+		}
+	}
+	st->use_k[reg] = k;
+}
+
+static int cast_loses (FnState *st, uint32_t dst, uint32_t src)
+{
+	TypeId dt = type_repr(st->fn->reg_types[dst]);
+	TypeId sct = type_repr(st->fn->reg_types[src]);
+
+	if (dt == TYPE_ANY && sct != TYPE_ANY) return 1;
+	if (type_kind(dt) == TK_PTR && types[dt].base == TYPE_VOID && sct != dt) return 1;
+	return 0;
+}
+
+
+static void defer_move_fire (FnState *st, uint32_t dst, uint32_t src, uint32_t k)
+{
+	if (!st->record) return;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+		int alias_alive = 0;
+
+		if (!df->smart || df->cell_target || df->var_reg != dst) continue;
+		if (type_kind(type_repr(df->var_type)) != TK_PTR) continue;
+		if (st->snap_ident[s] < 0) continue;
+		if (dst >= st->nn || st->regs[dst].prov != st->snap_ident[s]) continue;
+		if (st->snap_gen[s] != st->root_gen[dst]) continue;
+		if (value_ident(st, src) == st->snap_ident[s]) continue;
+		for (uint32_t r = 0; r < st->nn; r++) {
+			if (r == dst || st->regs[r].dead
+					|| st->regs[r].prov != st->snap_ident[s])
+				continue;
+			if (reg_live_out(st, st->block_of[k], r)) alias_alive = 1;
+			for (uint32_t u = k + 1; u < st->bend && !alias_alive; u++) {
+				IRInstr *ui = st->ir->instrs + st->start + u;
+				uint8_t org = st->ir->origins[st->start + u];
+
+				if (org == IR_ORIGIN_DEFER_CLONE || org == IR_ORIGIN_DEFER_ANCHOR)
+					continue;
+				if (ui->dst == r) break;
+				if (ui->src1 == r || ui->src2 == r
+						|| (ui->op == IR_SELECT && ui->cond == r))
+					alias_alive = 1;
+			}
+		}
+		if (alias_alive) continue;
+		RowSpec rs = { .id = st->snap_ident[s], .reg = dst, .point = k, .before = 1 };
+
+		add_defer_rows(st, &rs);
+		st->root_gen[dst]++;
+	}
+}
+
+void copy_repr (FnState *st, uint32_t dst, uint32_t src, uint32_t k, uint8_t op)
+{
+	if (op == IR_MOVE) defer_move_fire(st, dst, src, k);
+	kill_reg(st, dst, k);
+	if (!(dst < st->nn) || !(src < st->nn)) return;
+	Repr *d = st->regs + dst;
+
+	*d = st->regs[src];
+	if (op == IR_MOVE || op == IR_CVT || op == IR_EXTEND) {
+		TypeId dt = type_repr(st->fn->reg_types[dst]);
+		TypeId sct = type_repr(st->fn->reg_types[src]);
+		int dt_loss = dt == TYPE_ANY
+				|| (type_kind(dt) == TK_PTR && types[dt].base == TYPE_VOID);
+		int sct_loss = sct == TYPE_ANY
+				|| (type_kind(sct) == TK_PTR && types[sct].base == TYPE_VOID);
+
+		if (cast_loses(st, dst, src)) d->cast_loss = 1;
+		else if (!dt_loss && sct_loss) d->cast_loss = 0;
+	}
+	if (op != IR_MOVE) {
+		d->is_const = 0;
+		d->const_val = 0;
+	}
+	if (d->origin < 0) d->origin = (int32_t)src;
+	st->use_k[dst] = k;
+}
+
+void handle_const (FnState *st, IRInstr *in, uint32_t k)
+{
+	kill_reg(st, in->dst, k);
+	if (!(in->dst < st->nn)) return;
+	st->regs[in->dst].is_const = 1;
+	st->regs[in->dst].const_val = in->imm64;
+}
+
+void handle_addr_local (FnState *st, IRInstr *in, uint32_t k)
+{
+	touch_reg(st, in->src1, k);
+	kill_reg(st, in->dst, k);
+	if (!(in->dst < st->nn) || !(in->src1 < st->nn)) return;
+	st->regs[in->dst].alias = (int32_t)in->src1;
+	touch_root(st, in->src1, k);
+}
+
+void handle_global_read (FnState *st, IRInstr *in, uint32_t k)
+{
+	int32_t id = global_ident(st, in->target, k);
+
+	kill_reg(st, in->dst, k);
+	if (id < 0 || !(in->dst < st->nn)) return;
+	st->regs[in->dst].gref = id;
+	st->use_k[in->dst] = k;
+}
+
+static void take_global_owner (Destroyer *d, int32_t gid, Repr *r)
+{
+	Ident *g = d->idents + gid;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+	if (id >= 0) {
+		Ident *p = d->idents + id;
+
+		g->owned |= p->owned;
+		g->inited |= p->inited;
+		if (p->owned) g->release_sym = p->release_sym;
+		if (p->destroy_sym != NO_SYMBOL) g->destroy_sym = p->destroy_sym;
+		p->escaped = 1;
+		p->returned = 1;
+		return;
+	}
+	if (r->gref >= 0) d->idents[r->gref].escaped = 1;
+}
+
+void handle_store_global (FnState *st, IRInstr *in, uint32_t k)
+{
+	int32_t gid = global_ident(st, in->target, k);
+
+	touch_reg(st, in->src1, k);
+	if (st->summary) {
+		Repr *v0 = in->src1 < st->nn ? st->regs + in->src1 : NULL;
+		int32_t vid0 = v0 && v0->prov >= 0 ? v0->prov : (v0 ? v0->derived : -1);
+
+		if (vid0 >= 0)
+			escape_ident(st->d, vid0, v0 && v0->cast_loss ? ESC_WHY_CAST : ESC_WHY_NONE);
+		return;
+	}
+	if (gid < 0 || !st->record) return;
+	IRGlobal *gl = st->ir->globals + in->target;
+	Ident *p = st->d->idents + gid;
+	int adopt = !p->stored && !gl->is_extern && !(gl->is_pub && !gl->is_const);
+	Repr *v = in->src1 < st->nn ? st->regs + in->src1 : NULL;
+	int32_t vid = v && v->prov >= 0 ? v->prov : (v ? v->derived : -1);
+	int owned = (v && v->gref >= 0) || (vid >= 0
+			&& (st->d->idents[vid].owned || st->d->idents[vid].inited));
+
+	if (adopt) take_global_owner(st->d, gid, v);
+	else if (owned) escape_repr(st, v, st->root_init);
+	p->stored = 1;
+	if (!adopt && (owned || p->owned || p->inited)) p->escaped = 1;
+}
+

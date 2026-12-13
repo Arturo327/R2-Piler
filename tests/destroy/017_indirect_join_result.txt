@@ -1,4 +1,4 @@
 effects fw1: 0=released ret=none
 effects fw2: 0=released ret=none
 effects main: 0=none ret=none
-ident 0: fn 5, heap released, birth +4, death +15, line 9:1, name 'p', release free
+ident 0: fn 5, heap released, birth +4, death +15, line 9:1, name 'p', release free, by 'fw2'

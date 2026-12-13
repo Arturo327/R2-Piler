@@ -2,7 +2,6 @@
 #include "sema/expr_internal.h"
 #include "sema/overload.h"
 
-#include <limits.h>
 #include <string.h>
 
 typedef struct FnCand {

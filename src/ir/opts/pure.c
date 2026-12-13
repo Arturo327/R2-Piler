@@ -128,6 +128,21 @@ static void memo_put (Pure *p, uint32_t fi, uint32_t argc, const uint64_t *args,
 }
 
 static int pure_eval (Pure *p, uint32_t fi, const uint64_t *args,
+		uint32_t argc, uint32_t depth, uint64_t *out);
+
+static int pure_eval_call (Pure *p, IRInstr *in, const uint64_t *callargs,
+		uint64_t *r, uint32_t depth)
+{
+	uint64_t v;
+
+	if (in->argc > PURE_MAX_ARGS || in->target >= p->ir->fn_count
+			|| !p->pure[in->target]) return 0;
+	if (!pure_eval(p, in->target, callargs, in->argc, depth + 1, &v)) return 0;
+	if (in->dst != NO_REG) r[in->dst] = v;
+	return 1;
+}
+
+static int pure_eval (Pure *p, uint32_t fi, const uint64_t *args,
 		uint32_t argc, uint32_t depth, uint64_t *out)
 {
 	IRFn *fn = p->ir->fns + fi;
@@ -162,16 +177,10 @@ static int pure_eval (Pure *p, uint32_t fi, const uint64_t *args,
 		case IR_JMP: pc = p->lpos[in->target]; break;
 		case IR_JZ: pc = r[in->src1] ? pc + 1 : p->lpos[in->target]; break;
 		case IR_JNZ: pc = r[in->src1] ? p->lpos[in->target] : pc + 1; break;
-		case IR_CALL: {
-			uint64_t v;
-
-			if (in->argc > PURE_MAX_ARGS || in->target >= p->ir->fn_count
-					|| !p->pure[in->target]) return 0;
-			if (!pure_eval(p, in->target, callargs, in->argc, depth + 1, &v)) return 0;
-			if (in->dst != NO_REG) r[in->dst] = v;
+		case IR_CALL:
+			if (!pure_eval_call(p, in, callargs, r, depth)) return 0;
 			pc++;
 			break;
-		}
 		case IR_RET:
 			*out = in->src1 != NO_REG ? r[in->src1] : 0;
 			memo_put(p, fi, argc, args, *out);
