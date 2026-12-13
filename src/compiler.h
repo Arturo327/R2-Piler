@@ -18,6 +18,7 @@ typedef struct CompilerOpts {
 	char *path;
 	char *out;
 	int out_owned;
+	int out_explicit;
 	const char *r2i_dir;
 	const char *header_dir;
 	const char **import_paths;

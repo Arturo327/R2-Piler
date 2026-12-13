@@ -1,7 +1,0 @@
-code.r2:2:12: WARNING: public global 'contador' is not const; it is not destroyed at module exit
-      2 | export var contador : i64 = 5;
-        |            ^~~~~~~~
-code.r2:3:12: WARNING: public global 'tabla' is not const; it is not destroyed at module exit
-      3 | export arr tabla : i64[3] = {10, 20, 30};
-        |            ^~~~~
-0 errors, 2 warnings

@@ -55,6 +55,22 @@ static void make_destroy (Destroyer *d, IRBuf *b, uint32_t sym, uint32_t ptr)
 	make_call_ins(ir, b, ir->symtab->symbols[sym].ir_id, argc);
 }
 
+static void make_destroy_guarded (Destroyer *d, IRBuf *b, uint32_t sym, uint32_t ptr)
+{
+	IR *ir = d->ir;
+	uint32_t skip = ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	j.src1 = ptr;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	make_destroy(d, b, sym, ptr);
+	IRInstr l = blank(IR_LABEL);
+
+	l.target = skip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+}
+
 static uint32_t make_cell_load (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
@@ -68,6 +84,21 @@ static uint32_t make_cell_load (Destroyer *d, IRBuf *b, Insertion *ins)
 	if (ins->space == 1) {
 		i.dst = val;
 		i.src1 = ins->reg;
+		i.imm64 = ins->off;
+		i.data_type = ptr_t;
+		buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+		return val;
+	}
+	if (ins->space == 2) {
+		uint32_t data = new_reg(ir, TYPE_i64);
+		make_addr_ins(ir, b, addr, ins->reg, root_t);
+		i.dst = data;
+		i.src1 = addr;
+		i.imm64 = 0;
+		i.data_type = TYPE_i64;
+		buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+		i.dst = val;
+		i.src1 = data;
 		i.imm64 = ins->off;
 		i.data_type = ptr_t;
 		buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
@@ -88,6 +119,16 @@ static uint32_t find_release (IR *ir, const char *sym)
 	for (uint32_t i = 0; i < ir->fn_count; i++)
 		if (strcmp(ir->fns[i].sym, sym) == 0) return i;
 	return NO_REG;
+}
+
+static void release_missing (Destroyer *d, const Insertion *ins, const char *sym)
+{
+	Ident *id = d->idents + ins->ident;
+	uint16_t line = id->birth_line ? id->birth_line : 1;
+	uint16_t col = id->birth_col ? id->birth_col : 1;
+
+	error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ line, col, 1 },
+			"release function '%s' not found; ownership leak", sym ? sym : "?");
 }
 
 static uint32_t rel_guard (Destroyer *d, IRBuf *b, uint32_t val, const char *sym)
@@ -159,12 +200,15 @@ static void make_release_wide (Destroyer *d, IRBuf *b, uint32_t ptr, const char 
 	rel_label(d, b, skip);
 }
 
-static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
+static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
 {
 	IR *ir = d->ir;
 	uint32_t fn = find_release(ir, sym);
 
-	if (fn == NO_REG) return;
+	if (fn == NO_REG) {
+		release_missing(d, ins, sym);
+		return;
+	}
 	IRFn *rf = ir->fns + fn;
 
 	if (rf->param_count > 1) {
@@ -190,12 +234,15 @@ static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
 	rel_label(d, b, skip);
 }
 
-static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym)
+static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
 {
 	IR *ir = d->ir;
 	uint32_t fn = find_release(ir, sym);
 
-	if (fn == NO_REG) return;
+	if (fn == NO_REG) {
+		release_missing(d, ins, sym);
+		return;
+	}
 	TypeId pt = type_repr(ir->reg_types[ptr]);
 	TypeId pointee = type_kind(pt) == TK_PTR ? types[pt].base : TYPE_i64;
 	uint32_t skip = ir->label_count++;
@@ -219,11 +266,106 @@ static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const ch
 	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
+static uint32_t sweep_const (Destroyer *d, IRBuf *b, int64_t v)
+{
+	IRInstr i = blank(IR_CONST);
+	uint32_t r = new_reg(d->ir, TYPE_i64);
+
+	i.dst = r;
+	i.imm64 = v;
+	i.data_type = TYPE_i64;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	return r;
+}
+
+static void sweep_bin (Destroyer *d, IRBuf *b, uint8_t op, uint32_t dst,
+		uint32_t a, uint32_t c)
+{
+	IRInstr i = blank(op);
+
+	i.dst = dst;
+	i.src1 = a;
+	i.src2 = c;
+	i.data_type = TYPE_i64;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void sweep_jump (Destroyer *d, IRBuf *b, uint8_t op, uint32_t src, uint32_t label)
+{
+	IRInstr i = blank(op);
+
+	i.src1 = src;
+	i.target = label;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void sweep_label (Destroyer *d, IRBuf *b, uint32_t label)
+{
+	IRInstr i = blank(IR_LABEL);
+
+	i.target = label;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+	Ident *id = d->idents + ins->ident;
+	TypeId rt = ir->reg_types[ins->reg];
+	TypeId elem = type_repr(types[rt].base);
+	uint64_t esz = types[elem].size;
+	uint64_t count = types[rt].count;
+
+	if (!esz || !count) return;
+	uint32_t base = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, base, ins->reg, rt);
+	uint32_t idx = new_reg(ir, TYPE_i64);
+	uint32_t zero = sweep_const(d, b, 0);
+
+	sweep_bin(d, b, IR_MOVE, idx, zero, NO_REG);
+	uint32_t cnt = sweep_const(d, b, (int64_t)count);
+	uint32_t eszr = sweep_const(d, b, (int64_t)esz);
+	uint32_t one = sweep_const(d, b, 1);
+	uint32_t ltop = ir->label_count++;
+	uint32_t lend = ir->label_count++;
+	uint32_t lnext = ir->label_count++;
+
+	sweep_label(d, b, ltop);
+	uint32_t cond = new_reg(ir, TYPE_i64);
+
+	sweep_bin(d, b, IR_LT, cond, idx, cnt);
+	sweep_jump(d, b, IR_JZ, cond, lend);
+	uint32_t off = new_reg(ir, TYPE_i64);
+
+	sweep_bin(d, b, IR_MUL, off, idx, eszr);
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	sweep_bin(d, b, IR_ADD, addr, base, off);
+	uint32_t val = new_reg(ir, elem);
+	IRInstr ld = blank(IR_LD_PTR);
+
+	ld.dst = val;
+	ld.src1 = addr;
+	ld.data_type = elem;
+	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+	sweep_jump(d, b, IR_JZ, val, lnext);
+	make_release(d, b, val, id->release_sym, ins);
+	sweep_label(d, b, lnext);
+	sweep_bin(d, b, IR_ADD, idx, idx, one);
+	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
+	sweep_label(d, b, lend);
+}
+
 static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	Ident *id = d->idents + ins->ident;
 	IR *ir = d->ir;
 
+	if (id->container) {
+		make_sweep(d, b, ins);
+		return;
+	}
 	if (id->kind == IDENT_STACK) {
 		uint32_t addr = new_reg(ir, TYPE_i64);
 
@@ -251,21 +393,23 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	uint32_t ptr = ins->reg;
 
 	if (ins->cell) {
-		Ident *cid = d->idents + ins->ident;
-		TypeId rt = ir->reg_types[ins->reg];
+		uint32_t rfn = find_release(ir, id->release_sym);
+		int wide = id->cell_type && types[id->cell_type].size > 8;
 
-		if (!(types[rt].size > 8 && ins->off == 0 && !ident_pointee(cid)))
-			ptr = make_cell_load(d, b, ins);
+		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
+		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
 	}
 
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
-		make_pointee_release(d, b, ptr, id->release_sym);
+		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
-	if (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited))
-		make_destroy(d, b, id->destroy_sym, ptr);
+	if (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited)) {
+		if (id->may_null) make_destroy_guarded(d, b, id->destroy_sym, ptr);
+		else make_destroy(d, b, id->destroy_sym, ptr);
+	}
 	if (ident_owned(id) || (ins->edge && id->owned))
-		make_release(d, b, ptr, id->release_sym);
+		make_release(d, b, ptr, id->release_sym, ins);
 }
 
 static void make_global_ins (IR *ir, IRBuf *b, uint8_t op, uint32_t dst, uint32_t g, TypeId type)
@@ -297,7 +441,7 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	make_global_ins(ir, b, IR_LD_GLOBAL, val, ins->reg, t);
 	if (ident_destroy(id)) make_destroy(d, b, id->destroy_sym, val);
 	if (!ident_owned(id)) return;
-	make_release(d, b, val, id->release_sym);
+	make_release(d, b, val, id->release_sym, ins);
 }
 
 static uint32_t make_defer_value (Destroyer *d, IRBuf *b, Insertion *ins, IRDefer *df)
@@ -331,7 +475,8 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 	IRDefer *df = ir->defers + ins->defer;
 	uint32_t holder = ins->reg;
 
-	if (ins->cell && !(ins->space == 0 && types[df->var_type].size > 8))
+	if (!df->cell_target && ins->cell
+			&& !(ins->space == 0 && types[df->var_type].size > 8))
 		holder = make_defer_value(d, b, ins, df);
 	uint32_t map_count = ir->label_count;
 	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
@@ -351,10 +496,11 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 				&& c.target < map_count && map[c.target] != NO_LABEL)
 			c.target = map[c.target];
-		if (c.dst == df->var_reg) c.dst = holder;
-		if (c.src1 == df->var_reg) c.src1 = holder;
-		if (c.src2 == df->var_reg) c.src2 = holder;
-		if (c.op == IR_SELECT && c.cond == df->var_reg) c.cond = holder;
+		if (!df->cell_target && c.dst == df->var_reg) c.dst = holder;
+		if (!df->cell_target && c.src1 == df->var_reg) c.src1 = holder;
+		if (!df->cell_target && c.src2 == df->var_reg) c.src2 = holder;
+		if (!df->cell_target && c.op == IR_SELECT && c.cond == df->var_reg)
+			c.cond = holder;
 		buf_push(ir, b, &c, ir->origins[at], ir->origin_ids[at]);
 	}
 }

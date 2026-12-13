@@ -5,13 +5,13 @@ effects make: 0=none ret=release
 effects makeq: 0=none ret=release
 effects makez: 0=none ret=release
 effects main: ret=none
-ident 0: fn 0, global escaped 'seen', birth +1, death +14
-ident 1: fn 1, heap escaped, birth +3, death +20
-ident 2: fn 2, heap escaped, birth +3, death +20
-ident 3: fn 3, heap escaped, birth +3, death +13
-ident 4: fn 4, heap free, birth +2, death +10
-ident 5: fn 4, heap free, birth +5, death +12
-ident 6: fn 4, heap free, birth +8, death +15
+ident 0: fn 0, global escaped 'seen', birth +1, death +14, line 1:1
+ident 1: fn 1, heap escaped, birth +3, death +20, line 6:1, name 'p', release free, by 'free'
+ident 2: fn 2, heap escaped, birth +3, death +20, line 16:1, name 'p', release free, by 'free'
+ident 3: fn 3, heap escaped, birth +3, death +13, line 26:1, name 'p', release free, by 'free'
+ident 4: fn 4, heap free, birth +2, death +10, line 33:1, name 'q', release free
+ident 5: fn 4, heap free, birth +5, death +12, line 34:1, name 'w', release free
+ident 6: fn 4, heap free, birth +8, death +15, line 35:1, name 'z', release free
 insert 0: fn 4, heap free id 4 at +10
 insert 1: fn 4, heap free id 5 at +12
 insert 2: fn 4, heap free id 6 at +15

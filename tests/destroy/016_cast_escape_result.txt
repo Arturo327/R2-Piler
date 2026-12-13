@@ -1,0 +1,2 @@
+effects main: ret=none
+ident 0: fn 3, heap escaped, birth +2, death +5, line 5:1, name 'p', release free, why cast

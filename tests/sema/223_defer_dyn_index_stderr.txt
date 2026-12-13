@@ -1,0 +1,7 @@
+tests/sema/223_defer_dyn_index_src.r2:1:10: WARNING: unused parameter 'q'
+      1 | fn sink (q : ptr i64) : void { }
+        |          ^
+tests/sema/223_defer_dyn_index_src.r2:7:10: ERROR: the target of 'defer (x)' with a dynamic index is not supported; use a constant index
+      7 |         defer (a[k]) sink (a[k]);
+        |                 ^
+1 error, 1 warning

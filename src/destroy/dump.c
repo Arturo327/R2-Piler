@@ -64,20 +64,36 @@ static void dump_effects (Destroyer *d)
 	}
 }
 
+static const char *escape_why_name (const Ident *id)
+{
+	if (id->escape_why == ESC_WHY_CAST) return "cast";
+	if (id->escape_why == ESC_WHY_INDIRECT) return "indirect";
+	if (id->escape_why == ESC_WHY_SLICE) return "dyn-index";
+	return NULL;
+}
+
 static void dump_idents (Destroyer *d)
 {
 	for (uint32_t i = 0; i < d->ident_count; i++) {
 		Ident *id = d->idents + i;
 		char act[32];
+		const char *why = escape_why_name(id);
 
 		ident_action(id, act, sizeof(act));
 		if (id->global && id->root < d->ir->global_count) {
 			IRGlobal *g = d->ir->globals + id->root;
 
-			printf("ident %u: fn %u, %s '%.*s', birth +%u, death +%u\n", i, id->fn,
+			printf("ident %u: fn %u, %s '%.*s', birth +%u, death +%u", i, id->fn,
 					act, (int)g->len, g->name, id->birth, id->last_use);
 		} else
-			printf("ident %u: fn %u, %s, birth +%u, death +%u\n", i, id->fn, act, id->birth, id->last_use);
+			printf("ident %u: fn %u, %s, birth +%u, death +%u", i, id->fn, act, id->birth, id->last_use);
+		if (id->birth_line) printf(", line %u:%u", id->birth_line, id->birth_col);
+		if (!id->global && id->name)
+			printf(", name '%.*s'", (int)id->name_len, id->name);
+		if (id->release_sym) printf(", release %s", id->release_sym);
+		if (why) printf(", why %s", why);
+		if (id->by) printf(", by '%.*s'", (int)id->by_len, id->by);
+		printf("\n");
 	}
 }
 

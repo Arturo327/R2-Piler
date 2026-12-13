@@ -30,16 +30,16 @@ fn fwd(1 params, 23 regs) : i32
     r7 = const.i64 0
     r11 = const.i64 4
     r13 = move.i64 r0
-    jmp -> L3
-  L2:
+    jmp -> L4
+  L3:
     r14 = ld_ptr.i32 r13
     r6 = add.i32 r6, r14
     r17 = const.i64 1
     r7 = add.i64 r7, r17
     r13 = add.i64 r13, r11
-  L3:
+  L4:
     r21 = lt.i64 r7, r5
-    jnz r21 -> L2
+    jnz r21 -> L3
     ret.i32 r6
     ret
 
@@ -50,16 +50,16 @@ fn main(0 params, 49 regs) : i64
     r10 = const.i64 0
     r14 = const.i64 4
     r16 = move.i64 r0
-    jmp -> L6
-  L5:
+    jmp -> L7
+  L6:
     r17 = ld_ptr.i32 r16
     r9 = add.i32 r9, r17
     r20 = const.i64 1
     r10 = add.i64 r10, r20
     r16 = add.i64 r16, r14
-  L6:
+  L7:
     r24 = lt.i64 r10, r8
-    jnz r24 -> L5
+    jnz r24 -> L6
     r2 = move.i32 r9
     r3 = addr_global.i32[3] @ga
     r31 = const.i64 3
@@ -67,16 +67,16 @@ fn main(0 params, 49 regs) : i64
     r33 = const.i64 0
     r37 = const.i64 4
     r39 = move.i64 r3
-    jmp -> L10
-  L9:
+    jmp -> L11
+  L10:
     r40 = ld_ptr.i32 r39
     r32 = add.i32 r32, r40
     r43 = const.i64 1
     r33 = add.i64 r33, r43
     r39 = add.i64 r39, r37
-  L10:
+  L11:
     r47 = lt.i64 r33, r31
-    jnz r47 -> L9
+    jnz r47 -> L10
     r5 = add.i32 r2, r32
     r6 = extend.i64 r5
     ret.i64 r6

@@ -77,6 +77,14 @@ extern fn bsearch(5 params, 0 regs) : ptr void
 
 extern fn system(1 params, 0 regs) : i32
 
+extern fn strdup(1 params, 0 regs) : ptr i8
+
+extern fn strndup(2 params, 0 regs) : ptr i8
+
+extern fn getline(3 params, 0 regs) : i64
+
+extern fn asprintf(2 params, 0 regs) : i32
+
 extern fn exit(1 params, 0 regs) : void
 
 extern fn abort(0 params, 0 regs) : void

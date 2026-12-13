@@ -1,0 +1,9 @@
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects both: 0=none ret=none
+effects just_then: 0=none ret=none
+effects main: ret=none
+ident 0: fn 3, heap free+destroy, birth +3, death +26
+ident 1: fn 4, heap free+destroy, birth +8, death +14
+insert 0: fn 3, heap free+destroy id 0 before +28
+insert 1: fn 4, heap free+destroy id 1 at +14

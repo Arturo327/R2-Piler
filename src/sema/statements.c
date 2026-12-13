@@ -845,8 +845,54 @@ static int defer_forbidden (Sema *s, uint32_t idx)
 	return 0;
 }
 
+static int defer_index_const (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	return n->type == NODE_LIT_i64 || n->type == NODE_LIT_u64
+			|| n->type == NODE_LIT_CHAR;
+}
+
+static int defer_same_path (Sema *s, uint32_t a, uint32_t b)
+{
+	ASTNode *na = s->ast->nodes + a;
+	ASTNode *nb = s->ast->nodes + b;
+
+	while (na->type == NODE_CAST && na->child != NO_NODE) {
+		a = na->child;
+		na = s->ast->nodes + a;
+	}
+	while (nb->type == NODE_CAST && nb->child != NO_NODE) {
+		b = nb->child;
+		nb = s->ast->nodes + b;
+	}
+	if (na->type != nb->type) return 0;
+	if (na->type == NODE_ID) return na->sym == nb->sym;
+	if (na->type == NODE_DOT)
+		return na->len == nb->len && !memcmp(na->str, nb->str, na->len)
+				&& defer_same_path(s, na->child, nb->child);
+	if (na->type == NODE_INDEX) {
+		uint32_t ia;
+		uint32_t ib;
+
+		if (!defer_same_path(s, na->child, nb->child)) return 0;
+		ia = s->ast->nodes[na->child].next_bro;
+		ib = s->ast->nodes[nb->child].next_bro;
+		while (ia != NO_NODE && ib != NO_NODE) {
+			if (!defer_index_const(s, ia) || !defer_index_const(s, ib)) return 0;
+			if (s->ast->nodes[ia].u64 != s->ast->nodes[ib].u64) return 0;
+			ia = s->ast->nodes[ia].next_bro;
+			ib = s->ast->nodes[ib].next_bro;
+		}
+		return ia == NO_NODE && ib == NO_NODE;
+	}
+	return 0;
+}
+
 typedef struct DeferWalk {
 	uint32_t xsym;
+	uint32_t target;
+	int cell;
 	int reported;
 	int assigned;
 } DeferWalk;
@@ -856,13 +902,15 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 	ASTNode *n = s->ast->nodes + idx;
 	Symbol *xs = s->table.symbols + w->xsym;
 
+	if (w->target != NO_NODE && defer_same_path(s, idx, w->target)) return;
 	if (n->type == NODE_ID && n->sym != NO_SYMBOL && n->sym != w->xsym && !w->reported) {
 		Symbol *sp = s->table.symbols + n->sym;
 
 		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0) {
 			w->reported = 1;
 			error_report(s->err, ERR_ERROR, node_loc(n),
-					"a 'defer (%.*s)' body cannot use local '%.*s'",
+					"a 'defer (%.*s)' body cannot use local '%.*s'"
+					" (copy it to a new variable before the 'defer', or use a global)",
 					(int)xs->len, xs->name, (int)n->len, n->str);
 		}
 	}
@@ -870,8 +918,11 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 			|| n->type == NODE_INC || n->type == NODE_DEC)
 			&& n->child != NO_NODE && !w->assigned) {
 		ASTNode *c = s->ast->nodes + n->child;
+		int is_tgt = c->type == NODE_ID && c->sym == w->xsym;
 
-		if (c->type == NODE_ID && c->sym == w->xsym) {
+		if (!is_tgt && w->target != NO_NODE)
+			is_tgt = defer_same_path(s, n->child, w->target);
+		if (is_tgt) {
 			w->assigned = 1;
 			error_report(s->err, ERR_ERROR, node_loc(n),
 					"a 'defer (%.*s)' body cannot assign to '%.*s'",
@@ -882,13 +933,54 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 		defer_walk_node(s, w, k);
 }
 
-static uint32_t defer_target_sym (Sema *s, uint32_t target)
+static uint32_t defer_path_root (Sema *s, uint32_t cur, int *cell)
+{
+	ASTNode *n = s->ast->nodes + cur;
+
+	while (n->type == NODE_DOT || n->type == NODE_INDEX) {
+		if (n->type == NODE_INDEX) {
+			for (uint32_t ix = s->ast->nodes[n->child].next_bro; ix != NO_NODE;
+					ix = s->ast->nodes[ix].next_bro)
+				if (!defer_index_const(s, ix)) {
+					error_report(s->err, ERR_ERROR, node_loc(n),
+							"the target of 'defer (x)' with a dynamic index is"
+							" not supported; use a constant index");
+					return NO_NODE;
+				}
+		}
+		if (n->type == NODE_DOT && (n->flags & NODE_FLAG_BITFIELD)) {
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"the target of 'defer (x)' cannot be a bitfield");
+			return NO_NODE;
+		}
+		*cell = 1;
+		cur = n->child;
+		n = s->ast->nodes + cur;
+		while (n->type == NODE_CAST && n->child != NO_NODE) {
+			cur = n->child;
+			n = s->ast->nodes + cur;
+		}
+	}
+	return cur;
+}
+
+static uint32_t defer_target_root (Sema *s, uint32_t target, int *cell, uint32_t *root_node)
 {
 	ASTNode *n = s->ast->nodes + target;
 	Symbol *sp;
+	uint32_t cur = target;
 
+	*cell = 0;
 	finalize_type(s, target, check_expr(s, target));
 	n = s->ast->nodes + target;
+	while (n->type == NODE_CAST && n->child != NO_NODE) {
+		cur = n->child;
+		n = s->ast->nodes + cur;
+	}
+	*root_node = cur;
+	cur = defer_path_root(s, cur, cell);
+	if (cur == NO_NODE) return NO_SYMBOL;
+	n = s->ast->nodes + cur;
 	if (n->type != NODE_ID || n->sym == NO_SYMBOL) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"the target of 'defer (x)' must be a local variable");
@@ -912,7 +1004,10 @@ void check_defer (Sema *s, uint32_t idx, int top)
 
 	n->data_type = TYPE_VOID;
 	if (body == NO_NODE) return;
-	if (n->child != NO_NODE) xsym = defer_target_sym(s, n->child);
+	uint32_t target = NO_NODE;
+	int cell = 0;
+
+	if (n->child != NO_NODE) xsym = defer_target_root(s, n->child, &cell, &target);
 	if (top && (s->ast->nodes[body].type == NODE_VAR_DEC
 			|| s->ast->nodes[body].type == NODE_ARR_DEC))
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + body),
@@ -920,7 +1015,7 @@ void check_defer (Sema *s, uint32_t idx, int top)
 	defer_forbidden(s, body);
 	check_statement(s, body);
 	if (xsym != NO_SYMBOL) {
-		DeferWalk w = { xsym, 0, 0 };
+		DeferWalk w = { xsym, target, cell, 0, 0 };
 
 		defer_walk_node(s, &w, body);
 	}

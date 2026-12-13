@@ -1,4 +1,0 @@
-src/const.r2:2:9: WARNING: public global 'b' is not const; it is not destroyed at module exit
-      2 | pub var b : ptr i8 = "hi";
-        |         ^
-0 errors, 1 warning

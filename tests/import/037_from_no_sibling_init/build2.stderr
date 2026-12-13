@@ -1,4 +1,0 @@
-lib/dyn.r2:3:9: WARNING: public global 'g' is not const; it is not destroyed at module exit
-      3 | pub var g : i64 = seed(41);
-        |         ^
-0 errors, 1 warning

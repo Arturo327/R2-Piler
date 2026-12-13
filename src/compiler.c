@@ -215,6 +215,7 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	Destroyer d;
 	init_destroyer(&d, &c->ir, &c->sema);
 	d.leak_report = opts->leak_report;
+	d.skip_summaries = !opts->r2i && !opts->header && !opts->leak_report && !opts->dump_destroy;
 	if (opts->no_destroy) clean_defer(&d);
 	else if (opts->dump_ir) {
 		d.defer_mode = DESTROY_DEFER_ONLY;
@@ -223,8 +224,10 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 
 	if (opts->dump_destroy) {
 		dump_destroy(&d);
-		print_err_count(c);
-		return c->err.err_count ? 1 : 0;
+		if (!opts->out_explicit) {
+			print_err_count(c);
+			return c->err.err_count ? 1 : 0;
+		}
 	}
 	if (c->ir.dwarf) debug_build(&c->ir, &c->sema);
 
@@ -284,7 +287,7 @@ static int compile_backend (Compiler *c, R2i *r2i, CHeader *header)
 int compile (Compiler *c, CompilerOpts *opts)
 {
 	int dumping = opts->dump_tokens || opts->dump_ast || opts->dump_symbols
-			|| opts->dump_ir || opts->dump_opt || opts->dump_destroy;
+			|| opts->dump_ir || opts->dump_opt;
 
 	werror_enabled = opts->werror;
 	if (compile_setup(c, opts, dumping)) return 1;

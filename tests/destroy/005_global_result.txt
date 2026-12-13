@@ -1,11 +1,11 @@
 effects C::init: 0=reinit 1=escape ret=none
 effects C::destroy: 0=dropped ret=none
 effects main: ret=none
-ident 0: fn 0, heap escaped, birth +2, death +7
-ident 1: fn 0, global free+destroy 'g', birth +7, death +7
-ident 2: fn 0, heap escaped, birth +10, death +15
-ident 3: fn 0, global free+destroy 'private_p', birth +15, death +15
+ident 0: fn 0, heap escaped, birth +2, death +7, line 1:1, release free
+ident 1: fn 0, global free+destroy 'g', birth +7, death +7, line 1:1, release free
+ident 2: fn 0, heap escaped, birth +10, death +15, line 1:1, release free
+ident 3: fn 0, global free+destroy 'private_p', birth +15, death +15, line 1:1, release free
 insert 0: fn 3, global free+destroy id 3 before +5
-insert 1: fn 20, global free+destroy id 1 before +0
+insert 1: fn 24, global free+destroy id 1 before +0
 owns-heap: g
-destroy fn: __r2_destroy_
+destroy fn: __r2_destroy_5tests7destroy14005_global_src

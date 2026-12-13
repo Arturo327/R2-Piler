@@ -1,4 +1,0 @@
-a.r2:9:12: WARNING: public global 'g' is not const; it is not destroyed at module exit
-      9 | export var g : f64 = 3.25;
-        |            ^
-0 errors, 1 warning

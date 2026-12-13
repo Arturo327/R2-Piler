@@ -1,0 +1,6 @@
+fn sink [1:4] depth=0 type=void
+fn main [3:8] depth=0 type=i64
+param q [1:10] depth=1 type=ptr i64
+param argc [3:14] depth=1 type=i64
+var a [4:6] depth=1 type=ptr i64[2]
+var k [5:6] depth=1 type=i64

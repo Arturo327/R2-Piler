@@ -1,12 +1,12 @@
 defer 0: fn 2, node 24, tracked 'p' release free
-defer 1: fn 3, node 46, tracked 'p' syn _r2_d__5make2_1p_1
+defer 1: fn 3, node 46, tracked 'p' syn _r2_d_5tests7destroy17012_defer_syn_src_5make2_1p_1
 effects sink: 0=none ret=none
 effects make: 0=none ret=release
 effects make2: 0=none ret=release
 effects main: ret=none
-ident 0: fn 2, heap escaped, birth +3, death +13
-ident 1: fn 3, heap escaped, birth +3, death +19
-ident 2: fn 4, heap free, birth +2, death +7
-ident 3: fn 4, heap free, birth +5, death +9
+ident 0: fn 2, heap escaped, birth +3, death +13, line 6:1, name 'p', release free, by 'free'
+ident 1: fn 3, heap escaped, birth +3, death +19, line 13:1, name 'p', release free, by 'free'
+ident 2: fn 4, heap free, birth +2, death +7, line 23:1, name 'q', release free
+ident 3: fn 4, heap free, birth +5, death +9, line 24:1, name 'w', release _r2_d_5tests7destroy17012_defer_syn_src_5make2_1p_1
 insert 0: fn 4, heap free id 2 at +7
 insert 1: fn 4, heap free id 3 at +9

@@ -208,7 +208,7 @@ static void handle_value_opt (OptCtx *c, int opt, char *arg)
 {
 	switch (opt)
 	{
-	case 'o': c->args->out = arg; break;
+	case 'o': c->args->out = arg; c->args->out_explicit = 1; break;
 	case 'm':
 		if (!arg[0]) {
 			fprintf(stderr, "Error: --modules-dir cannot be empty\n");

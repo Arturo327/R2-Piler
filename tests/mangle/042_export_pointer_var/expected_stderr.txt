@@ -1,4 +1,0 @@
-ptr.r2:1:12: WARNING: public global 'msg' is not const; it is not destroyed at module exit
-      1 | export var msg : ptr i8 = "hi";
-        |            ^~~
-0 errors, 1 warning

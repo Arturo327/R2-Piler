@@ -1,4 +1,0 @@
-lib.r2:3:12: WARNING: public global 'c_count' is not const; it is not destroyed at module exit
-      3 | export var c_count : i64;
-        |            ^~~~~~~
-0 errors, 1 warning

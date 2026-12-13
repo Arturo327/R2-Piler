@@ -3,9 +3,9 @@ effects C::destroy: 0=dropped ret=none
 effects body: 0=none ret=none
 effects exits: 0=none ret=none
 effects main: ret=none
-ident 0: fn 3, heap free+destroy, birth +4, death +34
-ident 1: fn 3, heap free+destroy, birth +13, death +20
-ident 2: fn 4, heap free+destroy, birth +7, death +14
+ident 0: fn 3, heap free+destroy, birth +4, death +34, line 11:1, name 'o', release free
+ident 1: fn 3, heap free+destroy, birth +13, death +20, line 13:1, name 'q', release free
+ident 2: fn 4, heap free+destroy, birth +7, death +14, line 23:1, name 'q', release free
 insert 0: fn 3, heap free+destroy id 1 at +20
 insert 1: fn 3, heap free+destroy id 0 at +34
 insert 2: fn 4, heap free+destroy id 2 at +14

@@ -1,7 +1,0 @@
-a.r2:6:12: WARNING: public global 'c_count' is not const; it is not destroyed at module exit
-      6 | export var c_count : i64 = 1;
-        |            ^~~~~~~
-a.r2:7:12: WARNING: public global 'c_table' is not const; it is not destroyed at module exit
-      7 | export arr c_table : i64[2] = {1, 2};
-        |            ^~~~~~~
-0 errors, 2 warnings

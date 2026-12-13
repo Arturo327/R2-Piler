@@ -51,6 +51,7 @@ void make_ret2 (IR *ir, uint32_t lo, uint32_t hi, TypeId type);
 void ir_scan_structs (IR *ir);
 void make_arg_dec (IR *ir, uint32_t dst, uint32_t idx, TypeId type);
 void declare_globals (IR *ir);
+uint32_t ir_declare_scratch_global (IR *ir, const char *name);
 void make_arg (IR *ir, uint32_t val, uint32_t idx);
 void make_const_into (IR *ir, uint32_t dst, int64_t val, TypeId type);
 uint32_t make_const (IR *ir, int64_t val, TypeId type);

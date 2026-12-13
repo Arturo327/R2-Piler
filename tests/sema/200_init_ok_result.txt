@@ -28,6 +28,10 @@ fn strtoull [1:1] depth=0 type=u64
 fn qsort [1:1] depth=0 type=void
 fn bsearch [1:1] depth=0 type=ptr void
 fn system [1:1] depth=0 type=i32
+fn strdup [1:1] depth=0 type=ptr i8
+fn strndup [1:1] depth=0 type=ptr i8
+fn getline [1:1] depth=0 type=i64
+fn asprintf [1:1] depth=0 type=i32
 fn exit [1:1] depth=0 type=void
 fn abort [1:1] depth=0 type=void
 param self [6:8] depth=1 type=ptr P

@@ -1,4 +1,0 @@
-a.r2:6:9: WARNING: public global 'g' is not const; it is not destroyed at module exit
-      6 | pub var g : i64 = seed();
-        |         ^
-0 errors, 1 warning

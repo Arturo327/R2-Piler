@@ -1,0 +1,11 @@
+effects bad: 0=none ret=none
+effects ok: 0=none ret=none
+effects take: 0=released ret=none
+effects leak: 0=released ret=none
+effects main: ret=none
+ident 0: fn 5, heap free, birth +2, death +5
+ident 1: fn 5, heap free, birth +8, death +11
+ident 2: fn 5, heap released, birth +14, death +17
+ident 3: fn 5, heap released, birth +20, death +23
+insert 0: fn 5, heap free id 0 at +5
+insert 1: fn 5, heap free id 1 at +11

@@ -59,6 +59,68 @@ static const char *defer_direct_release (IR *ir, ASTNode *n, uint32_t xsym)
 	return ir->fns[cs->ir_id].sym;
 }
 
+static uint32_t defer_root_sym (IR *ir, uint32_t node, int64_t *off, TypeId *type)
+{
+	ASTNode *n = ir->ast->nodes + node;
+
+	if (n->type == NODE_ID) {
+		*type = ir->symtab->symbols[n->sym].type;
+		return n->sym;
+	}
+	if (n->type == NODE_CAST) return defer_root_sym(ir, n->child, off, type);
+	uint32_t root = defer_root_sym(ir, n->child, off, type);
+	TypeId cur = type_repr(*type);
+
+	if (n->type == NODE_DOT) {
+		const StructField *f = find_field(cur, n->str, n->len);
+
+		if (f) {
+			*off += f->offset;
+			*type = f->type;
+		}
+		return root;
+	}
+	TypeId elem = types[cur].base;
+
+	for (uint32_t ix = ir->ast->nodes[n->child].next_bro; ix != NO_NODE;
+			ix = ir->ast->nodes[ix].next_bro) {
+		*off += (int64_t)ir->ast->nodes[ix].u64
+				* (int64_t)types[type_repr(elem)].size;
+		if (ir->ast->nodes[ix].next_bro != NO_NODE)
+			elem = types[type_repr(elem)].base;
+	}
+	*type = elem;
+	return root;
+}
+
+static void defer_cell_target (IR *ir, IRDefer *d, uint32_t tnode)
+{
+	int64_t off = 0;
+	TypeId type = TYPE_VOID;
+	uint32_t root = defer_root_sym(ir, tnode, &off, &type);
+	Symbol *s = ir->symtab->symbols + root;
+	uint32_t cur = tnode;
+	uint32_t above = NO_NODE;
+	ASTNode *cn = ir->ast->nodes + cur;
+
+	d->cell_target = 1;
+	d->var_reg = s->ir_id;
+	d->var_name = s->name;
+	d->var_len = s->len;
+	d->var_type = type;
+	d->var_off = off;
+	d->direct_release = NULL;
+	while (cn->type == NODE_DOT || cn->type == NODE_INDEX
+			|| cn->type == NODE_CAST) {
+		if (cn->type != NODE_CAST) above = cur;
+		cur = cn->child;
+		cn = ir->ast->nodes + cur;
+	}
+	if (above != NO_NODE && ir->ast->nodes[above].type == NODE_INDEX
+			&& type_kind(type_repr(s->type)) == TK_SLICE)
+		d->var_space = 2;
+}
+
 static void defer_register (IR *ir, ASTNode *n)
 {
 	if (ir->defer_count == ir->defer_cap) {
@@ -89,15 +151,28 @@ static void defer_register (IR *ir, ASTNode *n)
 	d->body_drops = 0;
 	d->body_escapes = 0;
 	d->warned = 0;
+	d->cell_target = 0;
+	d->var_space = 0;
+	d->var_off = 0;
 	if (d->smart) {
-		ASTNode *t = ir->ast->nodes + n->child;
-		Symbol *s = ir->symtab->symbols + t->sym;
+		uint32_t tnode = n->child;
+		ASTNode *t = ir->ast->nodes + tnode;
 
-		d->var_reg = s->ir_id;
-		d->var_name = s->name;
-		d->var_len = s->len;
-		d->var_type = s->type;
-		d->direct_release = defer_direct_release(ir, n, t->sym);
+		while (t->type == NODE_CAST && t->child != NO_NODE) {
+			tnode = t->child;
+			t = ir->ast->nodes + tnode;
+		}
+		if (t->type == NODE_ID) {
+			Symbol *s = ir->symtab->symbols + t->sym;
+
+			d->var_reg = s->ir_id;
+			d->var_name = s->name;
+			d->var_len = s->len;
+			d->var_type = s->type;
+			d->direct_release = defer_direct_release(ir, n, t->sym);
+		} else {
+			defer_cell_target(ir, d, tnode);
+		}
 	}
 	make_jump(ir, IR_JMP, NO_REG, after);
 	d->body_start = ir->instr_count;
@@ -1008,6 +1083,44 @@ static int has_module_globals (IR *ir)
 	return 0;
 }
 
+static char *dup_suffix (IR *ir, const char *base, const char *suffix)
+{
+	size_t blen = strlen(base);
+	size_t slen = strlen(suffix);
+	char *p = arena_alloc(ir->arena, blen + slen + 1);
+
+	memcpy(p, base, blen);
+	memcpy(p + blen, suffix, slen + 1);
+	return p;
+}
+
+static void gen_destroy_all (IR *ir, uint32_t destroy_idx)
+{
+	const char *dsym = ir->fns[destroy_idx].sym;
+	uint32_t gid = ir_declare_scratch_global(ir, dup_suffix(ir, dsym, "_done"));
+	IRFn fn = {0};
+
+	fn.sym = dup_suffix(ir, dsym, "_all");
+	fn.name = fn.sym;
+	fn.len = (uint16_t)strlen(fn.sym);
+	fn.ret_type = TYPE_VOID;
+	fn.is_pub = 1;
+	fn.is_destroy = 1;
+	fn.no_tail = 1;
+	uint32_t fidx = push_fn(ir, &fn);
+
+	reset_fn_state(ir, fidx, NO_NODE);
+	uint32_t seen = make_ld_global(ir, gid, TYPE_i64);
+	uint32_t skip = ir->label_count++;
+
+	make_jump(ir, IR_JNZ, seen, skip);
+	make_str_global(ir, gid, make_const(ir, 1, TYPE_i64), TYPE_i64);
+	make_call(ir, destroy_idx, 0, TYPE_VOID);
+	make_label(ir, skip);
+	fn_end(ir, fidx);
+	ir->destroy_all_fn = fidx;
+}
+
 uint32_t gen_destroy_fn (IR *ir)
 {
 	uint32_t *nodes;
@@ -1037,6 +1150,7 @@ uint32_t gen_destroy_fn (IR *ir)
 		return NO_REG;
 	}
 	ir->destroy_fn = fidx;
+	gen_destroy_all(ir, fidx);
 	return fidx;
 }
 

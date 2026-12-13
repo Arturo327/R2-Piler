@@ -1,0 +1,4 @@
+tests/asm/283_defer_borrow_param_src.r2:6:2: WARNING: 'defer (p)' on borrowed parameter 'p' runs when the local handle dies; the value itself is not released automatically by the compiler
+      6 |         defer (p) sink (p);
+        |         ^
+0 errors, 1 warning

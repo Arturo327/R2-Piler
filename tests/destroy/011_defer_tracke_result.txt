@@ -1,0 +1,9 @@
+defer 0: fn 3, node 26, tracked 'n' release _r2_f_5tests7destroy21011_defer_tracked_src_3add
+defer 1: fn 3, node 30, tracked 'n'
+effects add: 0=none ret=none
+effects sink: 0=none ret=none
+effects main: ret=none
+ident 0: fn 0, global escaped 'seen', birth +1, death +21
+ident 1: fn 3, stack, birth +1, death +14
+insert 0: fn 3, stack id 1 defer 1 at +14
+insert 1: fn 3, stack id 1 defer 0 at +14

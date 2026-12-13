@@ -1,0 +1,3 @@
+effects main: ret=none
+ident 0: fn 3, heap free, birth +2, death +7, line 5:1, name 'p', release free
+insert 0: fn 3, heap free id 0 at +7

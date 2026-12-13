@@ -108,6 +108,13 @@ typedef struct IRFn {
 	const char **ret_cell_release;
 	uint8_t *ret_effects;
 	uint8_t ret_effect;
+	uint16_t ret_alias_arg;
+	uint16_t hoist_escape_arg;
+	uint32_t hoist_pred;
+	const char *hoist_release_sym;
+	uint8_t ret_alias_valid;
+	uint8_t hoist_escape_valid;
+	uint8_t hoist_valid;
 	uint8_t ret_count;
 	uint8_t *ret_annot;
 	uint8_t vararg_effect;
@@ -270,6 +277,9 @@ typedef struct IRDefer {
 	uint16_t col;
 	uint32_t ret_slot;
 	uint8_t smart;
+	uint8_t cell_target;
+	uint8_t var_space;
+	int64_t var_off;
 	uint8_t returns_value;
 	uint8_t body_releases;
 	uint8_t body_drops;
@@ -343,6 +353,7 @@ typedef struct IR {
 	uint32_t defer_depth;
 	uint32_t defer_stack_cap;
 	uint32_t destroy_fn;
+	uint32_t destroy_all_fn;
 	uint32_t cur_fn;
 	uint8_t defer_expanded;
 

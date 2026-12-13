@@ -2,4 +2,4 @@ effects bad_borrow: 0=none ret=none
 effects ok_borrow: 0=none ret=none
 effects quiet_borrow: 0=none ret=none
 effects main: ret=none
-ident 0: fn 4, heap released, birth +2, death +17
+ident 0: fn 4, heap released, birth +2, death +17, line 16:1, name 'p', release free, by 'free'

@@ -11,6 +11,13 @@ typedef enum {
 	IDENT_GLOBAL
 } IdentKind;
 
+enum {
+	ESC_WHY_NONE = 0,
+	ESC_WHY_CAST,
+	ESC_WHY_INDIRECT,
+	ESC_WHY_SLICE
+};
+
 typedef struct Ident {
 	uint32_t fn;
 	uint32_t birth;
@@ -41,9 +48,21 @@ typedef struct Ident {
 
 	const char *by;
 	const char *release_sym;
+	const char *name;
 	TypeId cell_type;
 	uint16_t by_len;
+	uint16_t name_len;
+	uint16_t birth_line;
+	uint16_t birth_col;
 	uint8_t pointee_owned;
+	uint8_t returned;
+	uint8_t may_released;
+	uint8_t hoisted;
+	uint8_t may_null;
+	uint8_t container;
+	uint8_t in_container;
+	uint8_t escape_why;
+	uint32_t hoist_pred;
 } Ident;
 
 typedef struct Insertion {
@@ -88,6 +107,7 @@ typedef struct Destroyer {
 	int check_contracts;
 	int diag_globals;
 	int leak_report;
+	int skip_summaries;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)

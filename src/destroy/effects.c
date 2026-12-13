@@ -572,7 +572,8 @@ static void apply_decl_effects (Destroyer *d, IRFn *fn)
 	}
 	if (args->flags & NODE_FLAG_VARARG) {
 		fn->vararg_effect = args->fx == FX_MARK_CONSUME ? IR_EFFECT_RELEASED
-				: (args->fx == FX_MARK_BORROW ? IR_EFFECT_NONE : IR_EFFECT_ESCAPE);
+				: (args->fx == FX_MARK_BORROW || fn->is_extern ? IR_EFFECT_NONE
+				: IR_EFFECT_ESCAPE);
 		fn->has_vararg_effect = 1;
 	} else if ((args->flags & NODE_FLAG_VARARG_TYPED) && slot) {
 		fn->vararg_effect = fn->param_effects[slot - 1];
@@ -644,6 +645,176 @@ static void resolve_global_releases (Destroyer *d)
 	}
 }
 
+enum {
+	FAM_NONE = 0,
+	FAM_ALLOC,
+	FAM_ALLOC_FCLOSE,
+	FAM_FREE,
+	FAM_REALLOC,
+	FAM_GETLINE,
+	FAM_ASPRINTF
+};
+
+static int fam_kind (const char *name, uint16_t len)
+{
+	static const struct {
+		const char *name;
+		int kind;
+	} tab[] = {
+		{ "malloc", FAM_ALLOC }, { "calloc", FAM_ALLOC },
+		{ "aligned_alloc", FAM_ALLOC }, { "strdup", FAM_ALLOC },
+		{ "strndup", FAM_ALLOC }, { "fopen", FAM_ALLOC_FCLOSE },
+		{ "fdopen", FAM_ALLOC_FCLOSE }, { "free", FAM_FREE },
+		{ "fclose", FAM_FREE }, { "realloc", FAM_REALLOC },
+		{ "reallocarray", FAM_REALLOC },
+		{ "getline", FAM_GETLINE }, { "asprintf", FAM_ASPRINTF }
+	};
+
+	for (uint32_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
+		uint32_t plen = (uint32_t)strlen(tab[i].name);
+
+		if (len < plen) continue;
+		if (memcmp(name + len - plen, tab[i].name, plen)) continue;
+		if (len == plen || (name[len - plen - 1] >= '0' && name[len - plen - 1] <= '9'))
+			return tab[i].kind;
+	}
+	return FAM_NONE;
+}
+
+static int fam_ret_ptr (IRFn *fn)
+{
+	return type_kind(type_repr(fn->ret_type)) == TK_PTR;
+}
+
+static void fam_setup (Destroyer *d, IRFn *fn, uint32_t effect0)
+{
+	IR *ir = d->ir;
+
+	fn->has_effects = 1;
+	fn->effect_count = fn->param_count;
+	fn->param_effects = arena_alloc(ir->arena,
+			fn->effect_count ? fn->effect_count : 1);
+	memset(fn->param_effects, IR_EFFECT_NONE,
+			fn->effect_count ? fn->effect_count : 1);
+	if (fn->effect_count) fn->param_effects[0] = (uint8_t)effect0;
+}
+
+static void fam_cell0 (Destroyer *d, IRFn *fn)
+{
+	IR *ir = d->ir;
+	int known;
+	TypeId t = fn_first_param(d, fn, &known);
+
+	if (!known || !fn->param_count) return;
+	fn->param_cell = arena_alloc(ir->arena, fn->param_count);
+	fn->param_cell_type = arena_alloc(ir->arena, sizeof(TypeId) * fn->param_count);
+	fn->param_cell_release = arena_alloc(ir->arena, sizeof(char *) * fn->param_count);
+	memset(fn->param_cell, 0, fn->param_count);
+	memset(fn->param_cell_type, 0, sizeof(TypeId) * fn->param_count);
+	memset(fn->param_cell_release, 0, sizeof(char *) * fn->param_count);
+	fn->param_cell[0] = 2;
+	fn->param_cell_type[0] = type_kind(type_repr(t)) == TK_PTR ? types[t].base : TYPE_i64;
+}
+
+static void apply_family_effect (Destroyer *d, IRFn *fn, int kind)
+{
+	if (kind == FAM_ALLOC && fam_ret_ptr(fn)) {
+		fam_setup(d, fn, IR_EFFECT_NONE);
+		fn->ret_effect = IR_RET_RELEASE;
+		ensure_ret_annot(d->ir, fn, 1);
+		fn->ret_annot[0] = 1;
+	} else if (kind == FAM_ALLOC_FCLOSE && fam_ret_ptr(fn)) {
+		fam_setup(d, fn, IR_EFFECT_NONE);
+		fn->ret_effect = IR_RET_RELEASE;
+		fn->ret_release = resolve_iface_sym(d, "fclose", 6, fn_line(d, fn));
+		ensure_ret_annot(d->ir, fn, 1);
+		fn->ret_annot[0] = 1;
+	} else if (kind == FAM_FREE && fn->param_count == 1
+			&& fn_param_ptr_like(d, fn)) {
+		fam_setup(d, fn, IR_EFFECT_RELEASED);
+	} else if (kind == FAM_REALLOC && fam_ret_ptr(fn) && fn->param_count == 2) {
+		fam_setup(d, fn, IR_EFFECT_RELEASED);
+		fn->ret_effect = IR_RET_RELEASE;
+		ensure_ret_annot(d->ir, fn, 1);
+		fn->ret_annot[0] = 1;
+	} else if (kind == FAM_GETLINE && fn->param_count == 3) {
+		fam_setup(d, fn, IR_EFFECT_NONE);
+		fam_cell0(d, fn);
+	} else if (kind == FAM_ASPRINTF && fn->param_count >= 2) {
+		fam_setup(d, fn, IR_EFFECT_NONE);
+		fam_cell0(d, fn);
+	}
+}
+
+static void apply_family_effects (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+		int kind;
+
+		if (fn->has_effects || !fn->is_extern) continue;
+		kind = fam_kind(fn->name, fn->len);
+		if (kind != FAM_NONE) apply_family_effect(d, fn, kind);
+	}
+}
+
+static void extern_vararg_defaults (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+		uint32_t args;
+
+		if (!fn->is_extern || fn->has_vararg_effect) continue;
+		if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) continue;
+		args = ir->ast->nodes[fn->decl].child;
+		if (args == NO_NODE) continue;
+		if (ir->ast->nodes[args].flags & (NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED)) {
+			fn->vararg_effect = IR_EFFECT_NONE;
+			fn->has_vararg_effect = 1;
+		}
+	}
+}
+
+static int release_known (Destroyer *d, const char *sym)
+{
+	IR *ir = d->ir;
+
+	if (!sym || strcmp(sym, "free") == 0) return 1;
+	for (uint32_t i = 0; i < ir->fn_count; i++)
+		if (strcmp(ir->fns[i].sym, sym) == 0) return 1;
+	return 0;
+}
+
+static void check_release (Destroyer *d, IRFn *fn, const char *sym)
+{
+	if (release_known(d, sym)) return;
+	error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ fn_line(d, fn), 1, 1 },
+			"unknown release function '%s'", sym);
+}
+
+static void validate_releases (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+
+		check_release(d, fn, fn->ret_release);
+		for (uint32_t i = 0; fn->ret_releases && i < fn->ret_count; i++)
+			check_release(d, fn, fn->ret_releases[i]);
+		for (uint32_t i = 0; fn->ret_cell_release && i < fn->ret_count; i++)
+			check_release(d, fn, fn->ret_cell_release[i]);
+		for (uint32_t i = 0; fn->param_releases && i < fn->param_count; i++)
+			check_release(d, fn, fn->param_releases[i]);
+		for (uint32_t i = 0; fn->param_cell_release && i < fn->param_count; i++)
+			check_release(d, fn, fn->param_cell_release[i]);
+	}
+}
+
 void compute_effects (Destroyer *d)
 {
 	IR *ir = d->ir;
@@ -659,8 +830,11 @@ void compute_effects (Destroyer *d)
 			set_self_effect(d, fn, n);
 		apply_decl_effects(d, fn);
 	}
+	apply_family_effects(d);
+	extern_vararg_defaults(d);
 	set_allocator_roles(d);
 	resolve_global_releases(d);
+	validate_releases(d);
 }
 
 const char *defer_release_name (Destroyer *d, uint32_t idx)
@@ -917,12 +1091,32 @@ static int summarizable (Destroyer *d, uint32_t f)
 	return 1;
 }
 
+static int any_param_annotated (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+
+		if (fn->is_extern || fn->decl == NO_NODE || fn->decl >= ir->ast->count) continue;
+		if (ir->ast->nodes[fn->decl].type != NODE_FN_DEC) continue;
+		for (uint32_t i = 0; fn->param_annot && i < fn->param_count; i++)
+			if (fn->param_annot[i] & IR_PARAM_ANNOTATED) return 1;
+		for (uint32_t i = 0; fn->ret_annot && i < fn->ret_count; i++)
+			if (fn->ret_annot[i]) return 1;
+	}
+	return 0;
+}
+
 void summarize_effects (Destroyer *d)
 {
 	uint32_t rounds = d->ir->fn_count + 2;
 
 	compute_effects(d);
 	alloc_ident_table(d);
+	if (d->defer_mode == DESTROY_BLOCK && d->skip_summaries
+			&& !any_param_annotated(d))
+		return;
 	for (uint32_t r = 0; r < rounds; r++) {
 		int changed = 0;
 

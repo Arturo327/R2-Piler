@@ -1,7 +1,0 @@
-a.r2:2:12: WARNING: public global 'n' is not const; it is not destroyed at module exit
-      2 | export var n : i64 = 4;
-        |            ^
-a.r2:4:12: WARNING: public global 'pc' is not const; it is not destroyed at module exit
-      4 | export var pc : ptr const i64 = NULL;
-        |            ^~
-0 errors, 2 warnings

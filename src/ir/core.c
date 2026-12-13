@@ -65,6 +65,17 @@ static uint32_t push_global (IR *ir, const IRGlobal *global)
 	return idx;
 }
 
+uint32_t ir_declare_scratch_global (IR *ir, const char *name)
+{
+	IRGlobal global = {0};
+
+	global.name = (char *)name;
+	global.sym = (char *)name;
+	global.len = (uint16_t)strlen(name);
+	global.type = TYPE_i64;
+	return push_global(ir, &global);
+}
+
 static uint32_t push_string (IR *ir, IRString string)
 {
 	if (ir->string_count >= ir->string_cap) {
@@ -185,6 +196,7 @@ static void init_buffers (IR *ir, Arena *arena)
 	ir->defer_depth = 0;
 	ir->defer_stack_cap = 0;
 	ir->destroy_fn = NO_REG;
+	ir->destroy_all_fn = NO_REG;
 	ir->cur_fn = NO_REG;
 	ir->defer_expanded = 0;
 
