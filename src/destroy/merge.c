@@ -338,13 +338,7 @@ int entry_row_exists (FnState *st, uint32_t b, int32_t id)
 {
 	uint32_t bstart = st->cfg.blocks[b].start - st->start;
 
-	for (uint32_t i = 0; i < st->d->insert_count; i++) {
-		Insertion *in = st->d->inserts + i;
-
-		if (in->fn == st->fidx && (int32_t)in->ident == id && in->point == bstart)
-			return 1;
-	}
-	return 0;
+	return row_hash_has_point(st, bstart, id);
 }
 
 typedef struct EdgeCtx {
@@ -514,22 +508,59 @@ void run_block (FnState *st, uint32_t b)
 	block_exit(st, b);
 }
 
+typedef struct SolveWork {
+	uint32_t *queue;
+	uint8_t *inq;
+	uint32_t cap;
+	uint32_t head;
+	uint32_t tail;
+} SolveWork;
+
+static void solve_push (SolveWork *w, uint32_t b)
+{
+	if (w->inq[b]) return;
+	w->queue[w->tail] = b;
+	w->tail = (w->tail + 1) % w->cap;
+	w->inq[b] = 1;
+}
+
+static void solve_push_succs (FnState *st, SolveWork *w, uint32_t b)
+{
+	CfgBlock *blk = st->cfg.blocks + b;
+
+	for (uint32_t i = 0; i < blk->succ_count; i++) {
+		uint32_t s = blk->succ[i];
+
+		if (st->cfg.blocks[s].reachable) solve_push(w, s);
+	}
+}
+
 void solve_fn (FnState *st)
 {
-	int again = 1;
+	SolveWork w;
 
-	while (again) {
-		again = 0;
-		for (uint32_t b = 0; b < st->block_n; b++) {
-			if (!st->cfg.blocks[b].reachable) continue;
-			int merged = b ? merge_in(st, b) : 0;
+	w.cap = st->block_n + 1;
+	w.queue = alloc_bytes(st->ir, sizeof(uint32_t) * w.cap);
+	w.inq = alloc_bytes(st->ir, st->block_n ? st->block_n : 1);
+	w.head = 0;
+	w.tail = 0;
+	for (uint32_t b = 0; b < st->block_n; b++)
+		if (st->cfg.blocks[b].reachable) solve_push(&w, b);
+	while (w.head != w.tail) {
+		uint32_t b = w.queue[w.head];
+		int merged;
+		int changed;
+		int first;
 
-			if (merged < 0) continue;
-			again |= merged;
-			run_block(st, b);
-			again |= save_out(st, b);
-			st->processed[b] = 1;
-		}
+		w.head = (w.head + 1) % w.cap;
+		w.inq[b] = 0;
+		merged = b ? merge_in(st, b) : 0;
+		if (merged < 0) continue;
+		run_block(st, b);
+		changed = save_out(st, b);
+		first = !st->processed[b];
+		st->processed[b] = 1;
+		if (changed || first) solve_push_succs(st, &w, b);
 	}
 }
 
@@ -610,6 +641,48 @@ static void alloc_state_tables (FnState *st)
 	st->stk = arena_alloc(ir->arena, sizeof(uint32_t) * st->block_n);
 	st->cells = arena_alloc(ir->arena, sizeof(Cell) * CELL_CAP);
 	st->args = alloc_bytes(ir, sizeof(Pending) * st->count);
+	st->def_start = alloc_bytes(ir, sizeof(uint32_t) * (st->nn + 1));
+	st->def_list = alloc_bytes(ir, sizeof(uint32_t) * st->count);
+	uint32_t *cursor = alloc_bytes(ir, sizeof(uint32_t) * (st->nn ? st->nn : 1));
+
+	for (uint32_t k = 0; k < st->count; k++) {
+		uint32_t dst = ir->instrs[st->start + k].dst;
+
+		if (dst < st->nn) st->def_start[dst + 1]++;
+	}
+	for (uint32_t r = 0; r < st->nn; r++) {
+		st->def_start[r + 1] += st->def_start[r];
+		cursor[r] = st->def_start[r];
+	}
+	for (uint32_t k = 0; k < st->count; k++) {
+		uint32_t dst = ir->instrs[st->start + k].dst;
+
+		if (dst < st->nn) st->def_list[cursor[dst]++] = k;
+	}
+}
+
+static void alloc_elem_ids (FnState *st)
+{
+	IR *ir = st->ir;
+	int any_class_elem = 0;
+
+	for (uint32_t r = 0; r < st->nn; r++) {
+		TypeId t = st->fn->reg_types[r];
+		uint32_t leaves = 1;
+
+		if (type_kind(t) != TK_ARRAY) continue;
+		while (type_kind(t) == TK_ARRAY) {
+			leaves *= types[t].count ? types[t].count : 1;
+			t = types[t].base;
+		}
+		if (type_kind(t) == TK_CLASS) {
+			any_class_elem = 1;
+			if (leaves > st->elem_stride) st->elem_stride = leaves;
+		}
+	}
+	if (!st->elem_stride) st->elem_stride = 1;
+	st->elem_ids = any_class_elem
+			? alloc_minus1(ir, st->nn * st->elem_stride) : NULL;
 }
 
 static void alloc_state_ids (FnState *st)
@@ -621,20 +694,7 @@ static void alloc_state_ids (FnState *st)
 		st->ret_stride = fn_ret_count(ir, st->fn);
 	if (!st->ret_stride) st->ret_stride = 1;
 	st->cell_ids = alloc_minus1(ir, st->count * st->ret_stride);
-	for (uint32_t r = 0; r < st->nn; r++) {
-		TypeId t = st->fn->reg_types[r];
-		uint32_t leaves = 1;
-
-		if (type_kind(t) != TK_ARRAY) continue;
-		while (type_kind(t) == TK_ARRAY) {
-			leaves *= types[t].count ? types[t].count : 1;
-			t = types[t].base;
-		}
-		if (type_kind(t) == TK_CLASS && leaves > st->elem_stride)
-			st->elem_stride = leaves;
-	}
-	if (!st->elem_stride) st->elem_stride = 1;
-	st->elem_ids = alloc_minus1(ir, st->nn * st->elem_stride);
+	alloc_elem_ids(st);
 	st->field_cap = 64;
 	while (st->field_cap < st->nn * 2 + 16) st->field_cap *= 2;
 	st->field_ids = alloc_minus1(ir, st->field_cap);
@@ -643,9 +703,13 @@ static void alloc_state_ids (FnState *st)
 	st->dyn_ids = alloc_minus1(ir, st->nn ? st->nn : 1);
 	st->dyn_state = alloc_bytes(ir, st->nn ? st->nn : 1);
 	st->pcell_stride = 1;
-	for (uint32_t i = 0; i < ir->fn_count; i++)
-		if (ir->fns[i].param_count > st->pcell_stride)
-			st->pcell_stride = ir->fns[i].param_count;
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = ir->instrs + st->start + k;
+
+		if (in->op == IR_CALL && in->target < ir->fn_count
+				&& ir->fns[in->target].param_count > st->pcell_stride)
+			st->pcell_stride = ir->fns[in->target].param_count;
+	}
 	st->pcell_ids = alloc_minus1(ir, st->count * st->pcell_stride);
 }
 

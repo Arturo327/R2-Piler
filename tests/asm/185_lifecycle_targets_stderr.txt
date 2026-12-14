@@ -1,7 +1,7 @@
 tests/asm/185_lifecycle_targets_src.r2:6:11: WARNING: unused parameter 'self'
       6 |         destroy (self) { }
         |                  ^~~~
-tests/asm/185_lifecycle_targets_src.r2:29:1: WARNING: 'p' was released by 'C::destroy'; use after releasing
+tests/asm/185_lifecycle_targets_src.r2:29:6: WARNING: 'p' was released by 'C::destroy'; use after releasing
      29 |         var px : i64 = p.x;
-        | ^~~~~~~~
+        |             ^
 0 errors, 2 warnings

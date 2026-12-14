@@ -55,17 +55,28 @@ void handle_add_sub (FnState *st, IRInstr *in, uint32_t k)
 	}
 	handle_add_sub_tail(st, in, d, prov, alias);
 }
-static void load_resolve_root (FnState *st, IRInstr *in, CellRef *c)
+/* Cell root resolution shared by loads (write == 0) and stores (write == 1).
+   Precedence: 1. direct local root; 2. tracked alias (loads exclude
+   ALIAS_SRET), whose slice load_root redirects to space 2; 3. cell-root
+   register; 4. pointee root (space 1). Stores flag local=1 on 1-2. */
+void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write)
 {
-	if (in->op == IR_LD_LOCAL && in->src1 < st->nn) {
+	int direct = write ? in->op == IR_STR_LOCAL : in->op == IR_LD_LOCAL;
+
+	if (direct && in->src1 < st->nn) {
 		c->root = in->src1;
+		c->local = write;
 	} else if (in->src1 < st->nn && st->regs[in->src1].alias != -1
-			&& st->regs[in->src1].alias != ALIAS_SRET) {
+			&& (write || st->regs[in->src1].alias != ALIAS_SRET)) {
 		c->root = (uint32_t)st->regs[in->src1].alias;
 		c->off += st->regs[in->src1].alias_off;
-		if (st->regs[c->root].load_root >= 0
+		c->local = write;
+		if (!write && st->regs[c->root].load_root >= 0
 				&& type_kind(st->fn->reg_types[st->regs[c->root].load_root]) == TK_SLICE) {
 			c->root = (uint32_t)st->regs[c->root].load_root;
+			c->space = 2;
+		} else if (write && st->regs[in->src1].load_root >= 0) {
+			c->root = (uint32_t)st->regs[in->src1].load_root;
 			c->space = 2;
 		}
 	} else if (in->src1 < st->nn && is_cell_root(st, in->src1)) {
@@ -137,7 +148,7 @@ void handle_load (FnState *st, IRInstr *in, uint32_t k)
 	}
 	CellRef c = { .root = NO_REG, .off = in->imm64 };
 
-	load_resolve_root(st, in, &c);
+	resolve_cell_root(st, in, &c, 0);
 	if ((int32_t)c.root < 0) return;
 	touch_root(st, c.root, k);
 	if (in->dst < st->nn && type_repr(st->fn->reg_types[c.root]) == TYPE_ANY)
@@ -166,6 +177,33 @@ static int class_copy_reuse (FnState *st, int32_t root, int32_t srcroot, uint32_
 	return 1;
 }
 
+static void class_copy_install (FnState *st, int32_t srcroot, int32_t src_id,
+		CellRef *cell)
+{
+	uint32_t root = cell->root;
+
+	if (cell->k < st->count) st->root_site[cell->k] = cell->id;
+	st->root_ids[root] = cell->id;
+	Ident *cp = st->d->idents + cell->id;
+	Ident *sp = st->d->idents + src_id;
+
+	cp->alias_of = src_id;
+	cp->alias_gen = st->root_gen[srcroot];
+	cp->destroy_sym = sp->destroy_sym;
+	cp->inited = 1;
+	cp->dropped = 0;
+	cp->escaped = 0;
+	cp->released = 0;
+	cp->returned = 0;
+	cp->unproven = 0;
+	cp->may_released = 0;
+	cp->exit_scheduled = 0;
+	st->root_init[root] = cell->id;
+	put_cell(st, cell);
+	st->regs[root].prov = cell->id;
+	touch_ident(st, cell->id, cell->k);
+}
+
 static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k, int32_t id)
 {
 	if (root < 0 || !(src < st->nn)) return 0;
@@ -186,29 +224,9 @@ static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k
 	int32_t cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
 
 	if (cid < 0) return 0;
-	if (k < st->count) st->root_site[k] = cid;
-	st->root_ids[root] = cid;
-	Ident *cp = st->d->idents + cid;
-	Ident *sp = st->d->idents + id;
-
-	cp->alias_of = id;
-	cp->alias_gen = st->root_gen[srcroot];
-	cp->destroy_sym = sp->destroy_sym;
-	cp->inited = 1;
-	cp->dropped = 0;
-	cp->escaped = 0;
-	cp->released = 0;
-	cp->returned = 0;
-	cp->unproven = 0;
-	cp->may_released = 0;
-	cp->exit_scheduled = 0;
-	st->root_init[root] = cid;
 	CellRef cell = { .root = (uint32_t)root, .off = 0, .id = cid, .k = k };
 
-	cell.space = 0;
-	put_cell(st, &cell);
-	st->regs[root].prov = cid;
-	touch_ident(st, cid, k);
+	class_copy_install(st, srcroot, id, &cell);
 	return 1;
 }
 
@@ -372,16 +390,15 @@ void handle_store_ident (FnState *st, CellRef *c)
 }
 int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 {
-	for (int32_t i = (int32_t)k - 1; i >= 0; i--) {
-		IRInstr *d = st->ir->instrs + st->start + i;
+	int32_t di = last_def_before(st, reg, k);
+	IRInstr *d;
 
-		if (d->dst != reg) continue;
-		if (d->op != IR_LD_PTR && d->op != IR_LD_LOCAL) return -1;
-		if (!(d->src1 < st->nn) || st->regs[d->src1].alias < 0) return -1;
-		*off = st->regs[d->src1].alias_off + d->imm64;
-		return st->regs[d->src1].alias;
-	}
-	return -1;
+	if (di < 0) return -1;
+	d = st->ir->instrs + st->start + (uint32_t)di;
+	if (d->op != IR_LD_PTR && d->op != IR_LD_LOCAL) return -1;
+	if (!(d->src1 < st->nn) || st->regs[d->src1].alias < 0) return -1;
+	*off = st->regs[d->src1].alias_off + d->imm64;
+	return st->regs[d->src1].alias;
 }
 
 void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off)

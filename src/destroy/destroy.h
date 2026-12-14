@@ -92,6 +92,7 @@ enum {
 
 typedef struct Destroyer {
 	IR *ir;
+	Arena *root_arena;
 	Sema *sema;
 	Ident *idents;
 	uint32_t ident_count;
@@ -113,6 +114,7 @@ typedef struct Destroyer {
 	uint8_t *defer_has_row;
 	uint8_t *ident_special_row;
 	uint8_t *ident_has_alias;
+	uint8_t *ident_chain_row;
 	uint32_t *rel_index;
 	uint32_t rel_index_cap;
 	uint32_t rel_index_count;

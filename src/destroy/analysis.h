@@ -94,6 +94,20 @@ typedef struct CellRef {
 	int local;
 } CellRef;
 
+typedef struct RowKey {
+	uint32_t fn;
+	uint32_t ident;
+	uint32_t point;
+	uint32_t defer;
+	uint8_t mode;
+	uint8_t before;
+	uint8_t used;
+} RowKey;
+
+#define ROW_KEY_FULL 0
+#define ROW_KEY_TRIPLE 1
+#define ROW_KEY_BLOCK 2
+
 typedef struct RetSpec {
 	uint32_t root;
 	int64_t off;
@@ -112,6 +126,10 @@ typedef struct RetCtx {
 	uint32_t i;
 	uint32_t sret_reg;
 	uint32_t k;
+	uint32_t sym;
+	const char *release;
+	int init;
+	TypeId type;
 } RetCtx;
 
 typedef struct EffectSpec {
@@ -160,6 +178,8 @@ typedef struct FnState {
 	Destroyer *d;
 	IR *ir;
 	IRFn *fn;
+	Arena scratch;
+	Arena *root_arena;
 	Cfg cfg;
 	BlockState *bs;
 	uint32_t fidx;
@@ -172,6 +192,8 @@ typedef struct FnState {
 	uint32_t *pred_start;
 	uint32_t *preds;
 	uint32_t *block_of;
+	uint32_t *def_start;
+	uint32_t *def_list;
 	uint8_t *seen;
 	uint32_t *stk;
 	uint8_t *processed;
@@ -250,6 +272,10 @@ typedef struct FnState {
 	int call_ready;
 	uint32_t insert_mark;
 	uint32_t ident_mark;
+	RowKey *row_hash;
+	uint32_t row_hash_cap;
+	uint32_t row_hash_n;
+	int row_hash_dirty;
 } FnState;
 
 
@@ -289,6 +315,7 @@ int32_t param_slot_of (FnState *st, uint32_t reg);
 void field_rec_add (FnState *st, FieldRecSpec *r);
 TypeId field_type_at (FnState *st, uint32_t root, int64_t off);
 void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id);
+int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
 void record_release (FnState *st, uint32_t reg, uint32_t k);
 int destroy_releases_field (FnState *st, TypeId root_type, int64_t off);
@@ -306,6 +333,8 @@ void destroy_mark_dead (FnState *st, int32_t id);
 void mark_live (FnState *st, int32_t id);
 void purge_inserts (FnState *st, int32_t id);
 void warn_stack_array (FnState *st, Repr *r, IRFn *callee, uint32_t k);
+int row_hash_has_point (FnState *st, uint32_t point, int32_t id);
+int row_hash_has_block (FnState *st, uint32_t b, int32_t id);
 void global_diag (FnState *st, int32_t id, uint32_t k);
 void global_by (Ident *p, IRFn *callee);
 void release_elem_cells (FnState *st, Repr *r, uint32_t k);
@@ -319,6 +348,7 @@ void handle_addr_local (FnState *st, IRInstr *in, uint32_t k);
 void handle_global_read (FnState *st, IRInstr *in, uint32_t k);
 void handle_store_global (FnState *st, IRInstr *in, uint32_t k);
 void handle_add_sub (FnState *st, IRInstr *in, uint32_t k);
+void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write);
 void handle_load (FnState *st, IRInstr *in, uint32_t k);
 int repr_is_null (Repr *r, Repr *all, uint32_t nn);
 int dyn_mark (FnState *st, int32_t root, int32_t id, uint32_t k);

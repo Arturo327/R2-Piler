@@ -318,11 +318,29 @@ static void make_release_wide (RelCall *rc)
 	rel_label(d, b, skip);
 }
 
+static uint32_t release_value (Destroyer *d, IRBuf *b, RelCall *rc, IRFn *rf)
+{
+	uint32_t ptr = rc->ptr;
+	TypeId ht = d->ir->reg_types[ptr];
+	TypeId p0 = rf->reg_types ? rf->reg_types[0] : ht;
+
+	if (types[ht].size > 8 && type_is_aggregate(ht)
+			&& type_kind(type_repr(ht)) != TK_STRUCT
+			&& (type_kind(type_repr(p0)) == TK_PTR || !rf->reg_types)) {
+		uint32_t addr = rel_addr_value(d, b, ptr, ht);
+
+		return rel_word_load(d, b, addr, type_ptr_to(type_flat_element(ht)), 0);
+	}
+	if (type_kind(type_repr(p0)) == TK_PTR && type_is_aggregate(ht)
+			&& type_kind(type_repr(ht)) != TK_SLICE)
+		return rel_addr_value(d, b, ptr, ht);
+	return ptr;
+}
+
 static void make_release (RelCall *rc)
 {
 	Destroyer *d = rc->d;
 	IRBuf *b = rc->b;
-	uint32_t ptr = rc->ptr;
 	const char *sym = rc->sym;
 	const Insertion *ins = rc->ins;
 	IR *ir = d->ir;
@@ -341,19 +359,7 @@ static void make_release (RelCall *rc)
 		make_release_wide(&wc);
 		return;
 	}
-	TypeId ht = ir->reg_types[ptr];
-	TypeId p0 = rf->reg_types ? rf->reg_types[0] : ht;
-	uint32_t val = ptr;
-	if (types[ht].size > 8 && type_is_aggregate(ht)
-			&& type_kind(type_repr(ht)) != TK_STRUCT
-			&& (type_kind(type_repr(p0)) == TK_PTR || !rf->reg_types)) {
-		uint32_t addr = rel_addr_value(d, b, ptr, ht);
-
-		val = rel_word_load(d, b, addr, type_ptr_to(type_flat_element(ht)), 0);
-	} else if (type_kind(type_repr(p0)) == TK_PTR && type_is_aggregate(ht)
-			&& type_kind(type_repr(ht)) != TK_SLICE) {
-		val = rel_addr_value(d, b, ptr, ht);
-	}
+	uint32_t val = release_value(d, b, rc, rf);
 	uint32_t skip = rel_guard(d, b, val, sym);
 
 	if ((rf->is_syn && !rf->is_pub)) {
@@ -440,6 +446,44 @@ static void sweep_label (Destroyer *d, IRBuf *b, uint32_t label)
 	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
 }
 
+typedef struct SweepCtx {
+	Destroyer *d;
+	IRBuf *b;
+	Insertion *ins;
+	Ident *id;
+	TypeId elem;
+	uint32_t base;
+	uint32_t idx;
+	uint32_t eszr;
+	uint32_t lnext;
+} SweepCtx;
+
+static void sweep_one (SweepCtx *cx)
+{
+	Destroyer *d = cx->d;
+	IR *ir = d->ir;
+	uint32_t off = new_reg(ir, TYPE_i64);
+
+	sweep_bin(d, cx->b, IR_MUL, off, cx->idx, cx->eszr);
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	sweep_bin(d, cx->b, IR_ADD, addr, cx->base, off);
+	uint32_t val = new_reg(ir, cx->elem);
+	IRInstr ld = blank(IR_LD_PTR);
+
+	ld.dst = val;
+	ld.src1 = addr;
+	ld.data_type = cx->elem;
+	buf_push(ir, cx->b, &ld, IR_ORIGIN_NONE, NO_REG);
+	sweep_jump(d, cx->b, IR_JZ, val, cx->lnext);
+	RelCall rc = { .d = d, .b = cx->b, .ptr = val };
+
+	rc.sym = cx->id->release_sym;
+	rc.ins = cx->ins;
+	make_release(&rc);
+	sweep_label(d, cx->b, cx->lnext);
+}
+
 static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
@@ -469,26 +513,10 @@ static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 
 	sweep_bin(d, b, IR_LT, cond, idx, cnt);
 	sweep_jump(d, b, IR_JZ, cond, lend);
-	uint32_t off = new_reg(ir, TYPE_i64);
+	SweepCtx cx = { .d = d, .b = b, .ins = ins, .id = id, .elem = elem,
+			.base = base, .idx = idx, .eszr = eszr, .lnext = lnext };
 
-	sweep_bin(d, b, IR_MUL, off, idx, eszr);
-	uint32_t addr = new_reg(ir, TYPE_i64);
-
-	sweep_bin(d, b, IR_ADD, addr, base, off);
-	uint32_t val = new_reg(ir, elem);
-	IRInstr ld = blank(IR_LD_PTR);
-
-	ld.dst = val;
-	ld.src1 = addr;
-	ld.data_type = elem;
-	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
-	sweep_jump(d, b, IR_JZ, val, lnext);
-	RelCall rc = { .d = d, .b = b, .ptr = val };
-
-	rc.sym = id->release_sym;
-	rc.ins = ins;
-	make_release(&rc);
-	sweep_label(d, b, lnext);
+	sweep_one(&cx);
 	sweep_bin(d, b, IR_ADD, idx, idx, one);
 	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
 	sweep_label(d, b, lend);

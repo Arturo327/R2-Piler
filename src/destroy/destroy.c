@@ -7,6 +7,7 @@ void init_destroyer (Destroyer *d, IR *ir, Sema *sema)
 {
 	memset(d, 0, sizeof(*d));
 	d->ir = ir;
+	d->root_arena = ir->arena;
 	d->sema = sema;
 }
 

@@ -148,8 +148,30 @@ static void scan_snapshot (FnState *st)
 	}
 }
 
+static int fnptr_any_set (FnState *st)
+{
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = st->ir->instrs + st->start + k;
+		uint32_t *set;
+		int ok = 1;
+
+		if (in->op != IR_CALL_IND || !(in->src1 < st->nn)) continue;
+		if (st->reg_opaque[in->src1] || !st->reg_n[in->src1]) continue;
+		set = st->reg_set + in->src1 * INDIRECT_CAP;
+		for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
+			if (!callee_supported(st, st->ir->fns + set[i])) ok = 0;
+		if (ok) return 1;
+	}
+	return 0;
+}
+
 void scan_fnptrs (FnState *st)
 {
+	uint32_t n_ind = 0;
+
+	for (uint32_t k = 0; k < st->count; k++)
+		if (st->ir->instrs[st->start + k].op == IR_CALL_IND) n_ind++;
+	if (!n_ind) return;
 	st->reg_opaque = alloc_bytes(st->ir, st->nn);
 	st->reg_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn);
 	st->reg_set = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn * INDIRECT_CAP);
@@ -157,7 +179,7 @@ void scan_fnptrs (FnState *st)
 	st->slot_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn);
 	st->slot_set = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn * INDIRECT_CAP);
 	scan_fixpoint(st);
-	if (st->call_ready) scan_snapshot(st);
+	if (st->call_ready && fnptr_any_set(st)) scan_snapshot(st);
 }
 
 static int ind_join_set (FnState *st, uint32_t k, uint32_t **set, uint32_t *n)
@@ -386,6 +408,35 @@ static TypeId fn_param_type (IR *ir, IRFn *fn, uint32_t slot)
 	return TYPE_ERROR;
 }
 
+static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *c)
+{
+	TypeId root_t = st->fn->reg_types[c->root];
+
+	if (c->space && type_kind(root_t) == TK_PTR
+			&& type_kind(types[root_t].base) != TK_CLASS)
+		root_t = fn_param_type(st->ir, fn, fn->field_rec_slot[i]);
+	if (destroy_releases_field(st, root_t, c->off)) return;
+	if (find_cell(st, c->root, c->off, c->space) >= 0)
+		kill_cell(st, c->root, c->off, c->k, c->space);
+	if (type_kind(fn->field_rec_type[i]) == TK_CLASS) {
+		make_field_ident(st, c, fn->field_rec_destroy[i]);
+		return;
+	}
+	int32_t id = new_ident(st, IDENT_HEAP, c->k, c->root);
+	Ident *p;
+
+	if (id < 0) return;
+	p = st->d->idents + id;
+	p->owned = 1;
+	p->inited = fn->field_rec_destroy[i] != NO_SYMBOL;
+	p->release_sym = fn->field_rec_release[i];
+	p->destroy_sym = fn->field_rec_destroy[i];
+	p->cell_type = fn->field_rec_type[i];
+	c->id = id;
+	put_cell(st, c);
+	touch_ident(st, id, c->k);
+}
+
 static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)
 {
 	uint32_t reg = NO_REG;
@@ -410,29 +461,9 @@ static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)
 		off += fn->field_rec_off[i];
 	}
 	if (root >= st->nn) return;
-	TypeId root_t = st->fn->reg_types[root];
+	CellRef c = { .root = root, .off = off, .k = k, .space = space };
 
-	if (space && type_kind(root_t) == TK_PTR
-			&& type_kind(types[root_t].base) != TK_CLASS)
-		root_t = fn_param_type(st->ir, fn, fn->field_rec_slot[i]);
-	if (destroy_releases_field(st, root_t, off)) return;
-	if (find_cell(st, root, off, space) >= 0) kill_cell(st, root, off, k, space);
-	if (type_kind(fn->field_rec_type[i]) == TK_CLASS) {
-		make_field_ident(st, &(CellRef){ .root = root, .off = off, .k = k, .space = space }, fn->field_rec_destroy[i]);
-	} else {
-		int32_t id = new_ident(st, IDENT_HEAP, k, root);
-		Ident *p;
-
-		if (id < 0) return;
-		p = st->d->idents + id;
-		p->owned = 1;
-		p->inited = fn->field_rec_destroy[i] != NO_SYMBOL;
-		p->release_sym = fn->field_rec_release[i];
-		p->destroy_sym = fn->field_rec_destroy[i];
-		p->cell_type = fn->field_rec_type[i];
-		put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
-		touch_ident(st, id, k);
-	}
+	apply_transfer_install(st, fn, i, &c);
 }
 
 static void apply_field_transfers (FnState *st, IRFn *fn, uint32_t k)

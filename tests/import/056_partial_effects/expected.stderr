@@ -1,7 +1,7 @@
-app.r2:10:1: WARNING: 'a' was released by 'take'; use after releasing
+app.r2:10:2: WARNING: 'a' was released by 'take'; use after releasing
      10 |         return @a + @b;
-        | ^~~~~~~~
-app.r2:6:1: WARNING: 'b' escapes in 'main' through a cast that loses its type ('any'/'ptr void') and will not be released automatically; free it before the cast or keep the typed pointer in an 'own(...)' variable
+        |         ^
+app.r2:6:6: WARNING: 'b' escapes in 'main' through a cast that loses its type ('any'/'ptr void') and will not be released automatically; free it before the cast or keep the typed pointer in an 'own(...)' variable
       6 |         var b : ptr i64 = core::malloc(8) as ptr i64;
-        | ^~~~~~~~
+        |             ^
 0 errors, 2 warnings

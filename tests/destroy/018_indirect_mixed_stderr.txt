@@ -1,7 +1,7 @@
 tests/destroy/018_indirect_mixed_src.r2:5:9: WARNING: unused parameter 'q'
       5 | fn fw2 (q : ptr i8) : void { }
         |         ^
-tests/destroy/018_indirect_mixed_src.r2:9:1: WARNING: 'p' escapes in 'main' through an indirect call whose target could not be proven to release it and will not be released automatically; free it before the call or annotate the call's targets 'own(...)'
+tests/destroy/018_indirect_mixed_src.r2:9:6: WARNING: 'p' escapes in 'main' through an indirect call whose target could not be proven to release it and will not be released automatically; free it before the call or annotate the call's targets 'own(...)'
       9 |         var p : ptr i8 = malloc (4);
-        | ^~~~~~~~
+        |             ^
 0 errors, 2 warnings

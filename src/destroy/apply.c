@@ -1,4 +1,25 @@
 #include "destroy/analysis.h"
+
+static const char *bad_release_slice (FnState *st, Repr *r, uint32_t k)
+{
+	const char *what = NULL;
+
+	for (int32_t i = (int32_t)k - 1; i >= 0 && !what; i--) {
+		IRInstr *si = st->ir->instrs + st->start + i;
+
+		if ((si->op == IR_STR_PTR || si->op == IR_STR_LOCAL)
+				&& si->imm64 == 0 && si->src1 < st->nn
+				&& si->src2 < st->nn
+				&& st->regs[si->src1].alias == r->load_root
+				&& st->regs[si->src2].alias >= 0
+				&& (uint32_t)st->regs[si->src2].alias < st->nn
+				&& type_kind(st->fn->reg_types[st->regs[si->src2].alias])
+					== TK_ARRAY)
+			what = "stack storage";
+	}
+	return what;
+}
+
 static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
 {
 	Repr *r;
@@ -25,23 +46,10 @@ static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t 
 			&& st->d->idents[st->root_init[r->load_root]].kind == IDENT_STACK)
 		what = "stack storage";
 	else if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
-			&& type_kind(st->fn->reg_types[r->load_root]) == TK_SLICE) {
-		for (int32_t i = (int32_t)k - 1; i >= 0 && !what; i--) {
-			IRInstr *si = st->ir->instrs + st->start + i;
-
-			if ((si->op == IR_STR_PTR || si->op == IR_STR_LOCAL)
-					&& si->imm64 == 0 && si->src1 < st->nn
-					&& si->src2 < st->nn
-					&& st->regs[si->src1].alias == r->load_root
-					&& st->regs[si->src2].alias >= 0
-					&& (uint32_t)st->regs[si->src2].alias < st->nn
-					&& type_kind(st->fn->reg_types[st->regs[si->src2].alias])
-						== TK_ARRAY)
-				what = "stack storage";
-		}
-	}
+			&& type_kind(st->fn->reg_types[r->load_root]) == TK_SLICE)
+		what = bad_release_slice(st, r, k);
 	if (!what) return;
-	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 			"passing a pointer to %s to '%.*s', which releases it;"
 			" the memory does not come from the allocator",
 			what, (int)callee->len, callee->name);
@@ -77,6 +85,24 @@ static void release_value (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
 		st->d->idents[st->root_init[r->alias]].released = 1;
 }
 
+static int param_consume_pointee (FnState *st, uint32_t reg, IRFn *callee)
+{
+	int64_t off = 0;
+	int32_t root = pointee_root(st, reg, &off);
+
+	if (root < 0) return 0;
+	int32_t at = find_cell(st, (uint32_t)root, off, 1);
+
+	if (at < 0) return 0;
+	int32_t id = (int32_t)st->cells[at].ident;
+	Ident *p = st->d->idents + id;
+
+	p->released = 1;
+	global_by(p, callee);
+	destroy_mark_dead(st, id);
+	return 1;
+}
+
 void param_consume (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
 {
 	Repr *r = st->regs + reg;
@@ -102,24 +128,7 @@ void param_consume (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
 			destroy_mark_dead(st, id);
 			return;
 		}
-	} else {
-		int64_t off = 0;
-		int32_t root = pointee_root(st, reg, &off);
-
-		if (root >= 0) {
-			int32_t at = find_cell(st, (uint32_t)root, off, 1);
-
-			if (at >= 0) {
-				int32_t id = (int32_t)st->cells[at].ident;
-				Ident *p = st->d->idents + id;
-
-				p->released = 1;
-				global_by(p, callee);
-				destroy_mark_dead(st, id);
-				return;
-			}
-		}
-	}
+	} else if (param_consume_pointee(st, reg, callee)) return;
 	release_value(st, reg, callee, k);
 }
 
@@ -160,6 +169,35 @@ static void param_own_old (FnState *st, IRFn *fn, CellRef *c, uint32_t slot, int
 	}
 }
 
+static void pcell_grow (FnState *st, uint32_t slot)
+{
+	uint32_t old_stride = st->pcell_stride ? st->pcell_stride : 1;
+	uint32_t new_stride = slot + 1;
+	int32_t *grown = alloc_minus1(st->ir, st->count * new_stride);
+
+	for (uint32_t kk = 0; kk < st->count; kk++)
+		for (uint32_t s = 0; s < old_stride; s++)
+			grown[kk * new_stride + s] = st->pcell_ids[kk * old_stride + s];
+	st->pcell_ids = grown;
+	st->pcell_stride = new_stride;
+}
+
+static void param_own_finish (FnState *st, IRFn *fn, uint32_t slot, CellRef *c)
+{
+	Ident *p = st->d->idents + c->id;
+
+	p->owned = 1;
+	p->pointee_owned = 0;
+	p->release_sym = fn->param_cell_release[slot];
+	p->cell_type = fn->param_cell_type[slot];
+	put_cell(st, c);
+	if (!c->space && c->off == 0 && c->root < st->nn && !st->regs[c->root].dead) {
+		st->regs[c->root].prov = c->id;
+		st->regs[c->root].derived = -1;
+	}
+	touch_ident(st, c->id, c->k);
+}
+
 void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 {
 	Repr *r = st->regs + reg;
@@ -177,6 +215,7 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 		root = (uint32_t)proot;
 		space = 1;
 	}
+	if (slot >= st->pcell_stride) pcell_grow(st, slot);
 	uint32_t np = st->pcell_stride ? st->pcell_stride : 1;
 	int32_t id = st->pcell_ids[k * np + slot];
 
@@ -195,18 +234,9 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 
 		param_own_old(st, fn, &c, slot, old);
 	}
-	Ident *p = st->d->idents + id;
+	CellRef c = { .root = root, .off = off, .id = id, .k = k, .space = space };
 
-	p->owned = 1;
-	p->pointee_owned = 0;
-	p->release_sym = fn->param_cell_release[slot];
-	p->cell_type = fn->param_cell_type[slot];
-	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
-	if (!space && off == 0 && root < st->nn && !st->regs[root].dead) {
-		st->regs[root].prov = id;
-		st->regs[root].derived = -1;
-	}
-	touch_ident(st, id, k);
+	param_own_finish(st, fn, slot, &c);
 }
 static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 {
@@ -314,16 +344,16 @@ static void warn_dead_use (FnState *st, int32_t id, uint32_t k, Ident *p)
 	uint16_t by_len = p->by ? p->by_len : 1;
 
 	if (p->released)
-		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 				"'%.*s' was released by '%.*s'; use after releasing",
 				(int)len, name, (int)by_len, by);
 	else if (p->may_released && !p->released && !p->dropped)
-		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 				"'%.*s' may have been released on some paths"
 				" ('%.*s'); possible use after releasing",
 				(int)len, name, (int)by_len, by);
 	else
-		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 				"'%.*s' was dropped by '%.*s'; use after dropping",
 				(int)len, name, (int)by_len, by);
 }

@@ -185,6 +185,45 @@ void drop_empty_destroy (Destroyer *d)
 	ir->destroy_globs_point = 0;
 }
 
+static void leak_build_chain_rows (Destroyer *d)
+{
+	d->ident_chain_row = alloc_bytes(d->ir, d->ident_count ? d->ident_count : 1);
+	memset(d->ident_chain_row, 0, d->ident_count);
+	for (uint32_t i = 0; i < d->ident_count; i++) {
+		Ident *p = d->idents + i;
+		int32_t x;
+
+		if (!d->ident_has_row[i]) continue;
+		if (!ident_owned(p) && !ident_destroy(p) && !ident_pointee(p)
+				&& !d->ident_special_row[i])
+			continue;
+		x = (int32_t)i;
+		while (x >= 0) {
+			int32_t up = d->idents[x].alias_of;
+
+			d->ident_chain_row[x] = 1;
+			if (up == x) break;
+			x = up;
+		}
+	}
+	for (uint32_t m = 0; m < d->ident_count; m++) {
+		int32_t x = (int32_t)m;
+
+		while (x >= 0) {
+			Ident *p = d->idents + x;
+			int32_t up = p->alias_of;
+
+			if (d->ident_has_row[x] && (ident_owned(p) || ident_destroy(p)
+					|| ident_pointee(p) || d->ident_special_row[x])) {
+				d->ident_chain_row[m] = 1;
+				break;
+			}
+			if (up == x) break;
+			x = up;
+		}
+	}
+}
+
 static void leak_build_rows (Destroyer *d)
 {
 	IR *ir = d->ir;
@@ -211,6 +250,7 @@ static void leak_build_rows (Destroyer *d)
 		if (in->defer != NO_DEFER && in->defer < ir->defer_count)
 			d->defer_has_row[in->defer] = 1;
 	}
+	leak_build_chain_rows(d);
 }
 
 static int leak_defer_row (Destroyer *d, uint32_t idx)
@@ -238,6 +278,23 @@ static uint16_t leak_ident_line (Destroyer *d, Ident *p)
 	return 1;
 }
 
+static uint16_t leak_ident_col (Destroyer *d, Ident *p)
+{
+	IRFn *fn = d->ir->fns + p->fn;
+
+	if (p->birth < fn->count) {
+		uint16_t col = d->ir->instrs[fn->start + p->birth].col;
+
+		if (col) return col;
+	}
+	if (fn->decl != NO_NODE && fn->decl < d->ir->ast->count) {
+		uint16_t col = d->ir->ast->nodes[fn->decl].col;
+
+		if (col) return col;
+	}
+	return 1;
+}
+
 static int leak_snap_missed (Destroyer *d, int32_t id)
 {
 	for (uint32_t i = 0; i < d->ir->defer_count; i++) {
@@ -250,31 +307,10 @@ static int leak_snap_missed (Destroyer *d, int32_t id)
 	return 0;
 }
 
-static int ident_chain_reaches (Destroyer *d, int32_t from, int32_t id)
-{
-	int32_t x = from;
-
-	while (x >= 0) {
-		if (x == id) return 1;
-		x = d->idents[x].alias_of;
-	}
-	return 0;
-}
-
 static int leak_ident_emitted (Destroyer *d, int32_t id)
 {
-	for (uint32_t m = 0; m < d->ident_count; m++) {
-		Ident *p = d->idents + m;
-
-		if (!ident_chain_reaches(d, (int32_t)m, id)
-				&& !ident_chain_reaches(d, id, (int32_t)m))
-			continue;
-		if (!ident_owned(p) && !ident_destroy(p) && !ident_pointee(p)
-				&& !d->ident_special_row[m])
-			continue;
-		if (d->ident_has_row[m]) return 1;
-	}
-	return 0;
+	return id >= 0 && (uint32_t)id < d->ident_count && d->ident_chain_row
+			&& d->ident_chain_row[id];
 }
 
 static int leak_ident_has_alias (Destroyer *d, int32_t id)
@@ -321,20 +357,20 @@ static void defer_borrowed_warns (Destroyer *d)
 	}
 }
 
-static int leak_slice_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line)
+static int leak_slice_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
 	if (p->escape_why != ESC_WHY_SLICE || !(p->owned || p->inited)) return 0;
 	if (p->warned || (p->name && p->name[0] == '_')) return 0;
 	p->warned = 1;
 	if (p->name)
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, p->name_len },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, p->name_len },
 				"'%.*s' in '%.*s' holds class elements built through a"
 				" dynamic index; their destructors are not inserted"
 				" automatically; destroy the elements explicitly before"
 				" deleting the slice",
 				(int)p->name_len, p->name, (int)fn->len, fn->name);
 	else
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"class slice in '%.*s' holds elements built through a"
 				" dynamic index; their destructors are not inserted"
 				" automatically; destroy the elements explicitly before"
@@ -360,17 +396,17 @@ static void leak_defer_warns (Destroyer *d)
 	}
 }
 
-static void leak_cast_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line)
+static void leak_cast_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
 	if (p->name)
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, p->name_len },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, p->name_len },
 				"'%.*s' escapes in '%.*s' through a cast that loses its"
 				" type ('any'/'ptr void') and will not be released"
 				" automatically; free it before the cast or keep the"
 				" typed pointer in an 'own(...)' variable",
 				(int)p->name_len, p->name, (int)fn->len, fn->name);
 	else
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"owned value allocated here escapes in '%.*s' through a"
 				" cast that loses its type ('any'/'ptr void') and will"
 				" not be released automatically; free it before the cast"
@@ -378,17 +414,17 @@ static void leak_cast_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line)
 				(int)fn->len, fn->name);
 }
 
-static void leak_indirect_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line)
+static void leak_indirect_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
 	if (p->name)
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, p->name_len },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, p->name_len },
 				"'%.*s' escapes in '%.*s' through an indirect call whose"
 				" target could not be proven to release it and will not"
 				" be released automatically; free it before the call or"
 				" annotate the call's targets 'own(...)'",
 				(int)p->name_len, p->name, (int)fn->len, fn->name);
 	else
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"owned value allocated here escapes in '%.*s' through an"
 				" indirect call whose target could not be proven to"
 				" release it and will not be released automatically; free"
@@ -417,30 +453,30 @@ static int leak_warn_seen (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint
 	return 0;
 }
 
-static void leak_escape_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line)
+static void leak_escape_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
 	if (leak_warn_seen(d, p, fn, line, p->escape_why)) return;
 	if (p->escape_why == ESC_WHY_CAST) {
-		leak_cast_warn(d, p, fn, line);
+		leak_cast_warn(d, p, fn, line, col);
 		return;
 	}
 	if (p->escape_why == ESC_WHY_INDIRECT) {
-		leak_indirect_warn(d, p, fn, line);
+		leak_indirect_warn(d, p, fn, line, col);
 		return;
 	}
-	if (p->name) error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, p->name_len },
+	if (p->name) error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, p->name_len },
 			"'%.*s' escapes in '%.*s' and will not be released"
 			" automatically; free it before it escapes or annotate"
 			" the destination 'borrow'/'consume'/'own(...)'",
 			(int)p->name_len, p->name, (int)fn->len, fn->name);
-	else error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+	else error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 			"owned value allocated here escapes in '%.*s' and will not be"
 			" released automatically; free it before it escapes or"
 			" annotate the destination 'borrow'/'consume'/'own(...)'",
 			(int)fn->len, fn->name);
 }
 
-static void leak_ident_warn (Destroyer *d, uint32_t id, Ident *p, IRFn *fn, uint16_t line)
+static void leak_ident_warn (Destroyer *d, uint32_t id, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
 	if (d->defer_mode == DESTROY_TRACKED && p->escaped && !p->returned
 			&& p->escape_why != ESC_WHY_JOIN
@@ -448,26 +484,26 @@ static void leak_ident_warn (Destroyer *d, uint32_t id, Ident *p, IRFn *fn, uint
 			&& !leak_ident_has_alias(d, (int32_t)id)
 				&& !leak_ident_emitted(d, (int32_t)id)
 				&& !(p->name && p->name[0] == '_'))
-		leak_escape_warn(d, p, fn, line);
+		leak_escape_warn(d, p, fn, line, col);
 	else if (d->defer_mode == DESTROY_TRACKED && p->may_released && !p->returned && !p->defer_only
 			&& (p->owned || p->inited)
 			&& !(leak_ident_row(d, (int32_t)id) && ident_owned(p))
 			&& !(p->name && p->name[0] == '_')
 			&& !leak_warn_seen(d, p, fn, line, 200))
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"owned value allocated here is released only on some paths in"
 				" '%.*s' and may leak on the others; release it on every path"
 				" or on none",
 				(int)fn->len, fn->name);
 	else if (d->leak_report && p->unproven
 			&& !leak_warn_seen(d, p, fn, line, 201))
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"leak-report: value in '%.*s' could not be proven released"
 				" (analysis gave up); it may leak",
 				(int)fn->len, fn->name);
 	else if (d->leak_report && ident_owned(p) && !leak_ident_row(d, (int32_t)id)
 			&& !leak_snap_missed(d, (int32_t)id))
-		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
 				"leak-report: owned value in '%.*s' is never released",
 				(int)fn->len, fn->name);
 }
@@ -489,9 +525,10 @@ static void leak_report_pass (Destroyer *d)
 					&& p->root < ir->global_count) {
 				IRGlobal *g = ir->globals + p->root;
 				uint16_t line = leak_ident_line(d, p);
+				uint16_t col = leak_ident_col(d, p);
 
 				error_report(d->sema->err, ERR_WARNING,
-						(ErrorLoc){ line, 1, g->len },
+						(ErrorLoc){ line, col, g->len },
 						"leak-report: global '%.*s' holds an owned"
 						" value that is never released",
 						(int)g->len, g->name);
@@ -502,9 +539,10 @@ static void leak_report_pass (Destroyer *d)
 				&& p->escape_why != ESC_WHY_SLICE) continue;
 		IRFn *fn = ir->fns + p->fn;
 		uint16_t line = leak_ident_line(d, p);
+		uint16_t col = leak_ident_col(d, p);
 
-		if (leak_slice_warn(d, p, fn, line)) continue;
-		leak_ident_warn(d, id, p, fn, line);
+		if (leak_slice_warn(d, p, fn, line, col)) continue;
+		leak_ident_warn(d, id, p, fn, line, col);
 	}
 }
 

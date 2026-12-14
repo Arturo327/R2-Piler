@@ -35,6 +35,41 @@ static void clone_defer (IR *ir, IRBuf *b, uint32_t id)
 	}
 }
 
+typedef struct AnchorCtx {
+	IR *ir;
+	IRBuf *b;
+	int32_t *pos;
+	int32_t *newpos;
+	int tracked;
+} AnchorCtx;
+
+static void expand_anchor_fn (AnchorCtx *cx, uint32_t f)
+{
+	IR *ir = cx->ir;
+	IRFn *fn = ir->fns + f;
+	uint32_t start = fn->start;
+
+	fn->start = cx->b->count;
+	for (uint32_t k = 0; k < fn->count; k++) {
+		uint32_t at = start + k;
+		uint32_t run = 1;
+
+		if (cx->pos[at] >= 0) cx->newpos[cx->pos[at]] = (int32_t)cx->b->count;
+		if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) {
+			if (!cx->tracked || !ir->defers[ir->origin_ids[at]].smart)
+				clone_defer(ir, cx->b, ir->origin_ids[at]);
+			continue;
+		}
+		while (k + run < fn->count && cx->pos[start + k + run] < 0
+				&& ir->origins[start + k + run] != IR_ORIGIN_DEFER_ANCHOR)
+			run++;
+		buf_push_range(ir, cx->b, ir->instrs + at, ir->origins + at,
+				ir->origin_ids + at, run);
+		k += run - 1;
+	}
+	fn->count = cx->b->count - fn->start;
+}
+
 void expand_defer_anchors (IR *ir, int tracked)
 {
 	if (ir->defer_expanded || !ir->defer_count) return;
@@ -48,31 +83,11 @@ void expand_defer_anchors (IR *ir, int tracked)
 		if (ir->defers[i].body_start < ir->instr_count)
 			pos[ir->defers[i].body_start] = (int32_t)i;
 	IRBuf b;
+	AnchorCtx cx = { .ir = ir, .b = &b, .pos = pos, .newpos = newpos,
+			.tracked = tracked };
+
 	buf_init(ir, &b, ir->instr_count + 64);
-	for (uint32_t f = 0; f < ir->fn_count; f++) {
-		IRFn *fn = ir->fns + f;
-		uint32_t start = fn->start;
-
-		fn->start = b.count;
-		for (uint32_t k = 0; k < fn->count; k++) {
-			uint32_t at = start + k;
-			uint32_t run = 1;
-
-			if (pos[at] >= 0) newpos[pos[at]] = (int32_t)b.count;
-			if (ir->origins[at] == IR_ORIGIN_DEFER_ANCHOR) {
-				if (!tracked || !ir->defers[ir->origin_ids[at]].smart)
-					clone_defer(ir, &b, ir->origin_ids[at]);
-				continue;
-			}
-			while (k + run < fn->count && pos[start + k + run] < 0
-					&& ir->origins[start + k + run] != IR_ORIGIN_DEFER_ANCHOR)
-				run++;
-			buf_push_range(ir, &b, ir->instrs + at, ir->origins + at,
-					ir->origin_ids + at, run);
-			k += run - 1;
-		}
-		fn->count = b.count - fn->start;
-	}
+	for (uint32_t f = 0; f < ir->fn_count; f++) expand_anchor_fn(&cx, f);
 	ir->instrs = b.instrs;
 	ir->origins = b.origins;
 	ir->origin_ids = b.ids;
@@ -150,6 +165,42 @@ static void tramp_remap_defers (IR *ir, const uint32_t *starts,
 			}
 }
 
+typedef struct TrampCtx {
+	IR *ir;
+	IRBuf *b;
+	uint32_t *starts;
+	uint32_t *counts;
+	int32_t *deltas;
+} TrampCtx;
+
+static void expand_tramp_fn (TrampCtx *cx, uint32_t f)
+{
+	IR *ir = cx->ir;
+	IRFn *fn = ir->fns + f;
+	uint32_t start = fn->start;
+	uint32_t count = fn->count;
+
+	cx->starts[f] = start;
+	cx->counts[f] = count;
+	int32_t *newlab = arena_alloc(ir->arena, sizeof(int32_t) * (count ? count : 1));
+
+	memset(newlab, 0xFF, sizeof(int32_t) * (count ? count : 1));
+	if (count) tramp_scan(ir, fn, newlab);
+	fn->start = cx->b->count;
+	for (uint32_t k = 0; k < count; k++) {
+		IRInstr c = ir->instrs[start + k];
+
+		if (newlab[k] >= 0) c.target = (uint32_t)newlab[k];
+		buf_push(ir, cx->b, &c, ir->origins[start + k],
+				ir->origin_ids[start + k]);
+	}
+	for (uint32_t k = 0; k < count; k++)
+		if (newlab[k] >= 0)
+			tramp_push(ir, cx->b, (uint32_t)newlab[k], ir->instrs[start + k].target);
+	fn->count = cx->b->count - fn->start;
+	cx->deltas[f] = (int32_t)(fn->start - start);
+}
+
 void expand_edge_trampolines (IR *ir)
 {
 	if (!ir->instr_count || !ir->fn_count) return;
@@ -158,35 +209,11 @@ void expand_edge_trampolines (IR *ir)
 	uint32_t *counts = arena_alloc(ir->arena, sizeof(uint32_t) * ir->fn_count);
 	int32_t *deltas = arena_alloc(ir->arena, sizeof(int32_t) * ir->fn_count);
 	IRBuf b;
+	TrampCtx cx = { .ir = ir, .b = &b, .starts = starts, .counts = counts,
+			.deltas = deltas };
 
 	buf_init(ir, &b, ir->instr_count + 64);
-	for (uint32_t f = 0; f < ir->fn_count; f++) {
-		IRFn *fn = ir->fns + f;
-		uint32_t start = fn->start;
-		uint32_t count = fn->count;
-
-		starts[f] = start;
-		counts[f] = count;
-		int32_t *newlab = arena_alloc(ir->arena,
-				sizeof(int32_t) * (count ? count : 1));
-
-		memset(newlab, 0xFF, sizeof(int32_t) * (count ? count : 1));
-		if (count) tramp_scan(ir, fn, newlab);
-		fn->start = b.count;
-		for (uint32_t k = 0; k < count; k++) {
-			IRInstr c = ir->instrs[start + k];
-
-			if (newlab[k] >= 0) c.target = (uint32_t)newlab[k];
-			buf_push(ir, &b, &c, ir->origins[start + k],
-					ir->origin_ids[start + k]);
-		}
-		for (uint32_t k = 0; k < count; k++)
-			if (newlab[k] >= 0)
-				tramp_push(ir, &b, (uint32_t)newlab[k],
-						ir->instrs[start + k].target);
-		fn->count = b.count - fn->start;
-		deltas[f] = (int32_t)(fn->start - start);
-	}
+	for (uint32_t f = 0; f < ir->fn_count; f++) expand_tramp_fn(&cx, f);
 	ir->instrs = b.instrs;
 	ir->origins = b.origins;
 	ir->origin_ids = b.ids;

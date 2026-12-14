@@ -169,6 +169,33 @@ typedef struct SliceCopy {
 	Ident *tp;
 } SliceCopy;
 
+static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
+{
+	Ident *p = st->d->idents + id;
+	CellRef cell = { .root = (uint32_t)cp->root, .off = cp->eoff, .id = id };
+	int32_t at;
+	uint16_t nlen = 0;
+
+	p->owned = 1;
+	p->inited = 1;
+	p->escaped = 0;
+	p->released = 0;
+	p->dropped = 0;
+	p->returned = 0;
+	p->destroy_sym = cp->tp->destroy_sym;
+	p->cell_type = cp->leaf;
+	cell.k = cp->k;
+	cell.space = cp->space;
+	put_cell(st, &cell);
+	at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
+	if (at >= 0) st->cells[at].src_root = (uint32_t)cp->sroot;
+	touch_ident(st, id, cp->k);
+	if (!local_name(st, (uint32_t)cp->sroot, &nlen)) {
+		cp->tp->escaped = 1;
+		cp->tp->returned = 1;
+	}
+}
+
 static int slice_elem_install (FnState *st, SliceCopy *cp)
 {
 	int32_t at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
@@ -187,29 +214,7 @@ static int slice_elem_install (FnState *st, SliceCopy *cp)
 		if (id < 0) return 1;
 		if (cp->k < st->count) st->root_site[cp->k] = id;
 	}
-	Ident *p = st->d->idents + id;
-
-	p->owned = 1;
-	p->inited = 1;
-	p->escaped = 0;
-	p->released = 0;
-	p->dropped = 0;
-	p->returned = 0;
-	p->destroy_sym = cp->tp->destroy_sym;
-	p->cell_type = cp->leaf;
-	CellRef cell = { .root = (uint32_t)cp->root, .off = cp->eoff, .id = id };
-	cell.k = cp->k;
-	cell.space = cp->space;
-	put_cell(st, &cell);
-	at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
-	if (at >= 0) st->cells[at].src_root = (uint32_t)cp->sroot;
-	touch_ident(st, id, cp->k);
-	uint16_t nlen = 0;
-
-	if (!local_name(st, (uint32_t)cp->sroot, &nlen)) {
-		cp->tp->escaped = 1;
-		cp->tp->returned = 1;
-	}
+	slice_elem_finish(st, cp, id);
 	return 1;
 }
 
@@ -236,29 +241,7 @@ static int slice_elem_copy (FnState *st, IRInstr *in, CellRef *c)
 
 static void store_resolve_root (FnState *st, IRInstr *in, CellRef *c)
 {
-	if (in->op == IR_STR_LOCAL && in->src1 < st->nn) {
-		c->root = in->src1;
-		c->local = 1;
-	} else if (in->src1 < st->nn && st->regs[in->src1].alias != -1) {
-		c->root = (uint32_t)st->regs[in->src1].alias;
-		c->off += st->regs[in->src1].alias_off;
-		c->local = 1;
-		if (st->regs[in->src1].load_root >= 0) {
-			c->root = (uint32_t)st->regs[in->src1].load_root;
-			c->space = 2;
-		}
-	} else if (in->src1 < st->nn && is_cell_root(st, in->src1)) {
-		c->root = in->src1;
-	} else if (in->src1 < st->nn) {
-		int64_t poff = 0;
-		int32_t proot = pointee_root(st, in->src1, &poff);
-
-		if (proot >= 0) {
-			c->root = (uint32_t)proot;
-			c->off += poff;
-			c->space = 1;
-		}
-	}
+	resolve_cell_root(st, in, c, 1);
 	if (in->op == IR_STR_LOCAL && (int32_t)c->root >= 0 && c->root < st->nn) {
 		if (in->src2 < st->nn && st->regs[in->src2].is_const) {
 			st->regs[c->root].is_const = 1;
@@ -310,39 +293,41 @@ static int store_class_copy (FnState *st, IRInstr *in, CellRef *c)
 	return 0;
 }
 
+static void store_reassign_grown (FnState *st, int32_t root, uint32_t k)
+{
+	uint32_t grown = 0;
+
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+		Ident *p = st->d->idents + c->ident;
+
+		if (!c->dead && c->space == 2 && (int32_t)c->root == root
+				&& p->inited && p->destroy_sym != NO_SYMBOL)
+			grown++;
+	}
+	if (!grown) return;
+	int64_t *offs = alloc_bytes(st->ir, sizeof(int64_t) * grown);
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+		Ident *p = st->d->idents + c->ident;
+
+		if (!c->dead && c->space == 2 && (int32_t)c->root == root
+				&& p->inited && p->destroy_sym != NO_SYMBOL)
+			offs[n++] = c->off;
+	}
+	for (uint32_t i = 0; i < n; i++)
+		kill_cell(st, (uint32_t)root, offs[i], k, 2);
+}
+
 static void store_reassign_root (FnState *st, int32_t root, uint32_t k)
 {
 	Ident *op;
 	int32_t old;
 
 	if (root < 0) return;
-	if (st->record) {
-		uint32_t grown = 0;
-
-		for (uint32_t i = 0; i < st->ncell; i++) {
-			Cell *c = st->cells + i;
-			Ident *p = st->d->idents + c->ident;
-
-			if (!c->dead && c->space == 2 && (int32_t)c->root == root
-					&& p->inited && p->destroy_sym != NO_SYMBOL)
-				grown++;
-		}
-		if (grown) {
-			int64_t *offs = alloc_bytes(st->ir, sizeof(int64_t) * grown);
-			uint32_t n = 0;
-
-			for (uint32_t i = 0; i < st->ncell; i++) {
-				Cell *c = st->cells + i;
-				Ident *p = st->d->idents + c->ident;
-
-				if (!c->dead && c->space == 2 && (int32_t)c->root == root
-						&& p->inited && p->destroy_sym != NO_SYMBOL)
-					offs[n++] = c->off;
-			}
-			for (uint32_t i = 0; i < n; i++)
-				kill_cell(st, (uint32_t)root, offs[i], k, 2);
-		}
-	}
+	if (st->record) store_reassign_grown(st, root, k);
 	if (st->root_init[root] < 0) return;
 	old = st->root_init[root];
 	op = st->d->idents + old;

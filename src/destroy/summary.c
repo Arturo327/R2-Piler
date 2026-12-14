@@ -110,7 +110,7 @@ static int write_slot_release (FnState *st, uint32_t i, const char *release)
 	IRFn *fn = st->fn;
 
 	if (st->ret_n > 1 && !fn->ret_releases)
-		fn->ret_releases = arena_alloc(st->ir->arena, sizeof(char *) * st->ret_n);
+		fn->ret_releases = arena_alloc(st->root_arena, sizeof(char *) * st->ret_n);
 	const char **slot = st->ret_n > 1 ? fn->ret_releases + i : &fn->ret_release;
 
 	if (*slot == release) return 0;
@@ -132,15 +132,15 @@ static void ensure_param_cells_inf (FnState *st, IRFn *fn)
 	if (!fn->param_pointee_written) {
 		uint32_t nw = fn->param_count ? fn->param_count : 1;
 
-		fn->param_pointee_written = arena_alloc(st->ir->arena, nw);
+		fn->param_pointee_written = arena_alloc(st->root_arena, nw);
 		memset(fn->param_pointee_written, 0, nw);
 	}
 	if (fn->param_cell) return;
 	uint32_t n = fn->param_count ? fn->param_count : 1;
 
-	fn->param_cell = arena_alloc(st->ir->arena, n);
-	fn->param_cell_type = arena_alloc(st->ir->arena, sizeof(TypeId) * n);
-	fn->param_cell_release = arena_alloc(st->ir->arena, sizeof(char *) * n);
+	fn->param_cell = arena_alloc(st->root_arena, n);
+	fn->param_cell_type = arena_alloc(st->root_arena, sizeof(TypeId) * n);
+	fn->param_cell_release = arena_alloc(st->root_arena, sizeof(char *) * n);
 	memset(fn->param_cell, 0, n);
 	memset(fn->param_cell_type, 0, sizeof(TypeId) * n);
 	memset(fn->param_cell_release, 0, sizeof(char *) * n);
@@ -149,10 +149,37 @@ static void ensure_param_cells_inf (FnState *st, IRFn *fn)
 static void ensure_ret_cells_inf (FnState *st, IRFn *fn, uint32_t n)
 {
 	if (fn->ret_cell) return;
-	fn->ret_cell = arena_alloc(st->ir->arena, n ? n : 1);
-	fn->ret_cell_release = arena_alloc(st->ir->arena, sizeof(char *) * (n ? n : 1));
+	fn->ret_cell = arena_alloc(st->root_arena, n ? n : 1);
+	fn->ret_cell_release = arena_alloc(st->root_arena, sizeof(char *) * (n ? n : 1));
 	memset(fn->ret_cell, 0, n ? n : 1);
 	memset(fn->ret_cell_release, 0, sizeof(char *) * (n ? n : 1));
+}
+
+static int infer_param_cell_write (IRFn *fn, uint32_t slot,
+		Ident *p, TypeId pointee)
+{
+	uint8_t kind = 0;
+	const char *rel = NULL;
+	int changed;
+
+	if (p->released) kind = 1;
+	else if (p->owned && !p->escaped && !p->dropped) {
+		kind = 2;
+		rel = p->release_sym;
+	} else return 0;
+	changed = fn->param_cell[slot] != kind;
+	fn->param_cell[slot] = kind;
+	if (kind == 2) {
+		if (fn->param_cell_type[slot] != pointee) {
+			fn->param_cell_type[slot] = pointee;
+			changed = 1;
+		}
+		if (fn->param_cell_release[slot] != rel) {
+			fn->param_cell_release[slot] = rel;
+			changed = 1;
+		}
+	}
+	return changed;
 }
 
 static int infer_param_cell_slot (FnState *st, uint32_t slot)
@@ -164,8 +191,6 @@ static int infer_param_cell_slot (FnState *st, uint32_t slot)
 	TypeId pointee;
 	Ident *p;
 	uint8_t written;
-	uint8_t kind = 0;
-	const char *rel = NULL;
 
 	if (id < 0 || reg >= st->nn) return 0;
 	t = fn->reg_types[reg];
@@ -181,25 +206,7 @@ static int infer_param_cell_slot (FnState *st, uint32_t slot)
 	}
 	if (fn->param_annot && slot < fn->param_count
 			&& (fn->param_annot[slot] & IR_PARAM_CELL)) return 0;
-	if (p->released) kind = 1;
-	else if (p->owned && !p->escaped && !p->dropped) {
-		kind = 2;
-		rel = p->release_sym;
-	} else return 0;
-	int changed = fn->param_cell[slot] != kind;
-
-	fn->param_cell[slot] = kind;
-	if (kind == 2) {
-		if (fn->param_cell_type[slot] != pointee) {
-			fn->param_cell_type[slot] = pointee;
-			changed = 1;
-		}
-		if (fn->param_cell_release[slot] != rel) {
-			fn->param_cell_release[slot] = rel;
-			changed = 1;
-		}
-	}
-	return changed;
+	return infer_param_cell_write(fn, slot, p, pointee);
 }
 
 static int infer_param_cells (FnState *st)
@@ -326,7 +333,7 @@ static int write_ret_effects (FnState *st)
 			continue;
 		}
 		if (!fn->ret_effects) {
-			fn->ret_effects = arena_alloc(st->ir->arena, st->ret_n);
+			fn->ret_effects = arena_alloc(st->root_arena, st->ret_n);
 			memset(fn->ret_effects, IR_RET_NONE, st->ret_n);
 			fn->ret_count = (uint8_t)st->ret_n;
 			changed = 1;
@@ -487,12 +494,12 @@ static int write_field_records (FnState *st)
 					|| fn->field_rec_type[i] != st->frec_type[i])
 				changed = 1;
 	if (!changed) return 0;
-	fn->field_rec_kind = arena_alloc(st->ir->arena, sizeof(uint8_t) * n);
-	fn->field_rec_slot = arena_alloc(st->ir->arena, sizeof(uint32_t) * n);
-	fn->field_rec_off = arena_alloc(st->ir->arena, sizeof(int64_t) * n);
-	fn->field_rec_type = arena_alloc(st->ir->arena, sizeof(TypeId) * n);
-	fn->field_rec_release = arena_alloc(st->ir->arena, sizeof(char *) * n);
-	fn->field_rec_destroy = arena_alloc(st->ir->arena, sizeof(uint32_t) * n);
+	fn->field_rec_kind = arena_alloc(st->root_arena, sizeof(uint8_t) * n);
+	fn->field_rec_slot = arena_alloc(st->root_arena, sizeof(uint32_t) * n);
+	fn->field_rec_off = arena_alloc(st->root_arena, sizeof(int64_t) * n);
+	fn->field_rec_type = arena_alloc(st->root_arena, sizeof(TypeId) * n);
+	fn->field_rec_release = arena_alloc(st->root_arena, sizeof(char *) * n);
+	fn->field_rec_destroy = arena_alloc(st->root_arena, sizeof(uint32_t) * n);
 	for (uint32_t i = 0; i < st->frec_n; i++) {
 		fn->field_rec_kind[i] = st->frec_kind[i];
 		fn->field_rec_slot[i] = st->frec_slot[i];
@@ -571,7 +578,7 @@ static int write_summary (FnState *st)
 
 	if (!fn->has_effects) {
 		fn->effect_count = fn->param_count;
-		fn->param_effects = arena_alloc(st->ir->arena,
+		fn->param_effects = arena_alloc(st->root_arena,
 				fn->effect_count ? fn->effect_count : 1);
 		memset(fn->param_effects, IR_EFFECT_NONE,
 				fn->effect_count ? fn->effect_count : 1);
@@ -593,6 +600,21 @@ static void seed_body_block (FnState *st, uint32_t slot, uint32_t b)
 	memcpy(bs->in_root, st->snap_roots[slot], sizeof(int32_t) * st->nn);
 	memcpy(bs->in_cells, st->snap_cells[slot], sizeof(Cell) * st->snap_ncell[slot]);
 	bs->in_ncell = st->snap_ncell[slot];
+}
+
+static void defer_body_capture (FnState *st, IRDefer *df, uint32_t slot)
+{
+	Ident *p;
+
+	if (st->snap_ident[slot] < 0) return;
+	p = st->d->idents + st->snap_ident[slot];
+	df->body_releases = p->released;
+	df->body_drops = p->dropped;
+	df->body_escapes = p->escaped;
+	if (!st->summary) {
+		p->released = 0;
+		p->escaped = 0;
+	}
 }
 
 static void analyze_defer_body (FnState *st, uint32_t slot)
@@ -630,17 +652,7 @@ static void analyze_defer_body (FnState *st, uint32_t slot)
 			st->processed[b] = 1;
 		}
 	}
-	if (st->snap_ident[slot] >= 0) {
-		Ident *p = st->d->idents + st->snap_ident[slot];
-
-		df->body_releases = p->released;
-		df->body_drops = p->dropped;
-		df->body_escapes = p->escaped;
-		if (!st->summary) {
-			p->released = 0;
-			p->escaped = 0;
-		}
-	}
+	defer_body_capture(st, df, slot);
 }
 
 static void analyze_defer_bodies (FnState *st)
@@ -687,10 +699,33 @@ static void analyze_reset_defers (Destroyer *d, uint32_t f)
 	}
 }
 
+static int analyze_run (FnState *st, int summary)
+{
+	analyze_setup_blocks(st);
+	set_ret_class(st);
+	setup_reg_names(st);
+	setup_params(st, summary);
+	scan_fnptrs(st);
+	if (summary) setup_ret(st);
+	if (!summary) analyze_reset_defers(st->d, st->fidx);
+	solve_fn(st);
+	analyze_defer_bodies(st);
+	if (summary == 2) {
+		write_field_records(st);
+		return 0;
+	}
+	if (!summary) {
+		record_fn(st);
+		return 0;
+	}
+	return write_summary(st);
+}
+
 int analyze_body (Destroyer *d, uint32_t f, int summary)
 {
 	IRFn *fn = d->ir->fns + f;
 	FnState st;
+	int result;
 
 	memset(&st, 0, sizeof(st));
 	st.d = d;
@@ -702,29 +737,17 @@ int analyze_body (Destroyer *d, uint32_t f, int summary)
 	st.nn = fn->reg_count;
 	st.insert_mark = d->insert_count;
 	st.ident_mark = d->ident_count;
+	st.root_arena = d->ir->arena;
+	arena_init(&st.scratch);
+	d->ir->arena = &st.scratch;
 	setup_cfg(&st);
 	if (!alloc_states(&st)) {
 		analyze_cap_warn(d, f, fn);
-		return 0;
-	}
-	analyze_setup_blocks(&st);
-	set_ret_class(&st);
-	setup_reg_names(&st);
-	setup_params(&st, summary);
-	scan_fnptrs(&st);
-	if (summary) setup_ret(&st);
-	if (!summary) analyze_reset_defers(d, f);
-	solve_fn(&st);
-	analyze_defer_bodies(&st);
-	if (summary == 2) {
-		write_field_records(&st);
-		return 0;
-	}
-	if (!summary) {
-		record_fn(&st);
-		return 0;
-	}
-	return write_summary(&st);
+		result = 0;
+	} else result = analyze_run(&st, summary);
+	d->ir->arena = st.root_arena;
+	arena_destroy(&st.scratch);
+	return result;
 }
 
 int analyze_summary (Destroyer *d, uint32_t f)

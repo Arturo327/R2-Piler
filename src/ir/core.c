@@ -23,6 +23,7 @@ static uint32_t push_instr (IR *ir, const IRInstr *instr)
 	uint32_t idx = ir->instr_count++;
 	ir->instrs[idx] = *instr;
 	ir->instrs[idx].line = ir->cur_line;
+	ir->instrs[idx].col = ir->cur_col;
 	ir->origins[idx] = IR_ORIGIN_NONE;
 	ir->origin_ids[idx] = NO_REG;
 	return idx;
@@ -239,6 +240,7 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	if (ir->dwarf) {
 		memset(&ir->debug, 0, sizeof(ir->debug));
 		ir->cur_line = 0;
+		ir->cur_col = 0;
 		ir->cur_scope = NO_REG;
 	}
 	ir->fn_malloc = 0;

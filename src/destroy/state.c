@@ -466,6 +466,140 @@ static void death_point (FnState *st, uint32_t u, uint32_t *point, uint8_t *befo
 		(*point)--;
 }
 
+static uint32_t row_hash_of (RowKey *k)
+{
+	uint32_t h = k->fn * 2654435761u;
+
+	h ^= k->ident + 0x9E3779B9u + (h << 6) + (h >> 2);
+	h ^= k->point + 0x9E3779B9u + (h << 6) + (h >> 2);
+	h ^= k->defer * 40503u;
+	h ^= (uint32_t)k->mode * 0x85EBCA6Bu ^ (uint32_t)k->before;
+	return h;
+}
+
+static int row_key_eq (RowKey *a, RowKey *b)
+{
+	if (a->mode != b->mode || a->fn != b->fn || a->ident != b->ident
+			|| a->point != b->point)
+		return 0;
+	if (a->mode == ROW_KEY_FULL)
+		return a->defer == b->defer && a->before == b->before;
+	return 1;
+}
+
+static uint32_t row_hash_slot (RowKey *tab, uint32_t cap, RowKey *key)
+{
+	uint32_t i = row_hash_of(key) & (cap - 1);
+
+	while (tab[i].used && !row_key_eq(tab + i, key))
+		i = (i + 1) & (cap - 1);
+	return i;
+}
+
+static void row_hash_grow (FnState *st)
+{
+	RowKey *old = st->row_hash;
+	uint32_t old_cap = st->row_hash_cap;
+	uint32_t new_cap = old_cap * 2;
+	RowKey *fresh = alloc_bytes(st->ir, sizeof(RowKey) * new_cap);
+
+	for (uint32_t i = 0; i < old_cap; i++) {
+		if (!old[i].used) continue;
+		fresh[row_hash_slot(fresh, new_cap, old + i)] = old[i];
+	}
+	st->row_hash = fresh;
+	st->row_hash_cap = new_cap;
+}
+
+static void row_hash_put (FnState *st, RowKey *key)
+{
+	if (st->row_hash_dirty) return;
+	if (!st->row_hash) {
+		st->row_hash_cap = 64;
+		st->row_hash = alloc_bytes(st->ir, sizeof(RowKey) * st->row_hash_cap);
+	}
+	if ((st->row_hash_n + 1) * 10 > st->row_hash_cap * 7) row_hash_grow(st);
+	uint32_t i = row_hash_slot(st->row_hash, st->row_hash_cap, key);
+
+	if (!st->row_hash[i].used) {
+		st->row_hash[i] = *key;
+		st->row_hash[i].used = 1;
+		st->row_hash_n++;
+	}
+}
+
+static void row_hash_add_row (FnState *st, int32_t id, uint32_t point)
+{
+	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = point,
+			.mode = ROW_KEY_TRIPLE };
+
+	row_hash_put(st, &key);
+	if (point < st->count) {
+		key.mode = ROW_KEY_BLOCK;
+		key.point = st->block_of[point];
+		row_hash_put(st, &key);
+	}
+}
+
+static void row_hash_add_full (FnState *st, uint32_t defer, int32_t id,
+		uint32_t point, uint8_t before)
+{
+	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = point,
+			.defer = defer, .mode = ROW_KEY_FULL, .before = before };
+
+	row_hash_put(st, &key);
+}
+
+static void row_hash_rebuild (FnState *st)
+{
+	st->row_hash_dirty = 0;
+	if (!st->row_hash) {
+		st->row_hash_cap = 64;
+		st->row_hash = alloc_bytes(st->ir, sizeof(RowKey) * st->row_hash_cap);
+	}
+	memset(st->row_hash, 0, sizeof(RowKey) * st->row_hash_cap);
+	st->row_hash_n = 0;
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn != st->fidx) continue;
+		row_hash_add_row(st, (int32_t)in->ident, in->point);
+		if (in->defer != NO_DEFER)
+			row_hash_add_full(st, in->defer, (int32_t)in->ident,
+					in->point, in->before);
+	}
+}
+
+static int row_hash_has (FnState *st, RowKey *key)
+{
+	uint32_t i;
+
+	if (st->row_hash_dirty) row_hash_rebuild(st);
+	if (!st->row_hash) return 0;
+	i = row_hash_of(key) & (st->row_hash_cap - 1);
+	while (st->row_hash[i].used) {
+		if (row_key_eq(st->row_hash + i, key)) return 1;
+		i = (i + 1) & (st->row_hash_cap - 1);
+	}
+	return 0;
+}
+
+int row_hash_has_point (FnState *st, uint32_t point, int32_t id)
+{
+	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = point,
+			.mode = ROW_KEY_TRIPLE };
+
+	return row_hash_has(st, &key);
+}
+
+int row_hash_has_block (FnState *st, uint32_t b, int32_t id)
+{
+	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = b,
+			.mode = ROW_KEY_BLOCK };
+
+	return row_hash_has(st, &key);
+}
+
 void add_row (FnState *st, RowSpec *r)
 {
 	Destroyer *d = st->d;
@@ -486,20 +620,15 @@ void add_row (FnState *st, RowSpec *r)
 	ins->space = r->space;
 	ins->edge = 0;
 	ins->defer = NO_DEFER;
+	row_hash_add_row(st, r->id, r->point);
 }
 
 static int defer_row_exists (FnState *st, uint32_t idx, int32_t id, uint32_t point, uint8_t before)
 {
-	Destroyer *d = st->d;
+	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = point,
+			.defer = idx, .mode = ROW_KEY_FULL, .before = before };
 
-	for (uint32_t i = st->insert_mark; i < d->insert_count; i++) {
-		Insertion *in = d->inserts + i;
-
-		if (in->fn == st->fidx && in->defer == idx && (int32_t)in->ident == id
-				&& in->point == point && in->before == before)
-			return 1;
-	}
-	return 0;
+	return row_hash_has(st, &key);
 }
 
 int has_live_alias (FnState *st, int32_t id)
@@ -550,6 +679,7 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 	if (st->d->insert_count == cx->bc) return 0;
 	st->d->inserts[st->d->insert_count - 1].defer = idx;
 	st->d->inserts[st->d->insert_count - 1].edge = cx->r->edge;
+	row_hash_add_full(st, idx, cx->id, cx->r->point, cx->r->before);
 	df->fired = 1;
 	if (df->body_releases) cx->releases = 1;
 	if (df->body_escapes) cx->escapes = 1;
@@ -757,6 +887,22 @@ void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id)
 	field_rec_add(st, &rs);
 }
 
+int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k)
+{
+	if (!(reg < st->nn) || !st->def_start) return -1;
+	uint32_t lo = st->def_start[reg];
+	uint32_t hi = st->def_start[reg + 1];
+
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (st->def_list[mid] < k) lo = mid + 1;
+		else hi = mid;
+	}
+	if (lo == st->def_start[reg]) return -1;
+	return (int32_t)st->def_list[lo - 1];
+}
+
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 {
 	int32_t root = -1;
@@ -776,14 +922,9 @@ int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 			*off += r->alias_off;
 			break;
 		}
-		for (int32_t i = (int32_t)k - 1; i >= 0; i--) {
-			IRInstr *cand = st->ir->instrs + st->start + i;
+		int32_t di = last_def_before(st, cur, k);
 
-			if (cand->dst == cur) {
-				d = cand;
-				break;
-			}
-		}
+		if (di >= 0) d = st->ir->instrs + st->start + (uint32_t)di;
 		if (!d) break;
 		if ((d->op == IR_ADD || d->op == IR_SUB) && d->src2 < st->nn
 				&& st->regs[d->src2].is_const) {

@@ -1,5 +1,23 @@
 #include "destroy/analysis.h"
 
+static void defer_propagate_origin (FnState *st, IRDefer *df, int32_t id)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		int32_t o = st->regs[r].origin;
+		uint32_t hops = 0;
+
+		if (st->regs[r].dead || st->regs[r].prov >= 0) continue;
+		while (o >= 0 && (uint32_t)o < st->nn && hops++ < 16) {
+			if ((uint32_t)o == df->var_reg) {
+				st->regs[r].prov = id;
+				break;
+			}
+			if (st->regs[o].dead) break;
+			o = st->regs[o].origin;
+		}
+	}
+}
+
 static int32_t defer_snapshot_ident (FnState *st, IRDefer *df, uint32_t k)
 {
 	Repr *xr;
@@ -29,20 +47,7 @@ static int32_t defer_snapshot_ident (FnState *st, IRDefer *df, uint32_t k)
 		st->defer_id_at[k] = id;
 	}
 	xr->prov = id;
-	for (uint32_t r = 0; r < st->nn; r++) {
-		int32_t o = st->regs[r].origin;
-		uint32_t hops = 0;
-
-		if (st->regs[r].dead || st->regs[r].prov >= 0) continue;
-		while (o >= 0 && (uint32_t)o < st->nn && hops++ < 16) {
-			if ((uint32_t)o == df->var_reg) {
-				st->regs[r].prov = id;
-				break;
-			}
-			if (st->regs[o].dead) break;
-			o = st->regs[o].origin;
-		}
-	}
+	defer_propagate_origin(st, df, id);
 	return id;
 }
 
@@ -436,14 +441,7 @@ static int ident_row_in_block (FnState *st, uint32_t b, int32_t id)
 	uint32_t lo = st->cfg.blocks[b].start - st->start;
 	uint32_t hi = lo + st->cfg.blocks[b].count;
 
-	for (uint32_t i = 0; i < st->d->insert_count; i++) {
-		Insertion *in = st->d->inserts + i;
-
-		if (in->fn == st->fidx && (int32_t)in->ident == id
-				&& in->point >= lo && in->point < hi)
-			return 1;
-	}
-	return 0;
+	return pred_row_exists(st, id, lo, hi);
 }
 
 static void clear_dead_roots (FnState *st, uint32_t b)
@@ -509,7 +507,14 @@ int holder_live_in (FnState *st, uint32_t b, int32_t id)
 
 int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
 {
-	for (uint32_t i = 0; i < st->d->insert_count; i++) {
+	if (lo < hi && lo < st->count) {
+		uint32_t b = st->block_of[lo];
+		uint32_t bs = st->cfg.blocks[b].start - st->start;
+
+		if (bs == lo && bs + st->cfg.blocks[b].count == hi)
+			return row_hash_has_block(st, b, id);
+	}
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
 		Insertion *in = st->d->inserts + i;
 
 		if (in->fn == st->fidx && (int32_t)in->ident == id
@@ -682,6 +687,22 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 	return 1;
 }
 
+static void entry_edge_purge_preds (FnState *st, uint32_t b, int32_t id)
+{
+	uint32_t j = 0;
+
+	for (uint32_t i = 0; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn == st->fidx && (int32_t)in->ident == id && in->point < st->count
+				&& pred_block(st, b, st->block_of[in->point]))
+			continue;
+		st->d->inserts[j++] = *in;
+	}
+	st->d->insert_count = j;
+	st->row_hash_dirty = 1;
+}
+
 static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 {
 	int added = edge_inserts(st, b, id);
@@ -713,17 +734,7 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 			return 1;
 		}
 	}
-	uint32_t j = 0;
-
-	for (uint32_t i = 0; i < st->d->insert_count; i++) {
-		Insertion *in = st->d->inserts + i;
-
-		if (in->fn == st->fidx && (int32_t)in->ident == id && in->point < st->count
-				&& pred_block(st, b, st->block_of[in->point]))
-			continue;
-		st->d->inserts[j++] = *in;
-	}
-	st->d->insert_count = j;
+	entry_edge_purge_preds(st, b, id);
 	return 0;
 }
 

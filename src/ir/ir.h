@@ -71,6 +71,7 @@ typedef struct IRInstr {
 	uint8_t op;
 	TypeId data_type;
 	uint16_t line;
+	uint16_t col;
 } IRInstr;
 
 _Static_assert(sizeof(IRInstr) == 32, "IRInstr must stay 32 bytes");
@@ -348,6 +349,7 @@ typedef struct IR {
 	uint32_t reg_count;
 	uint32_t label_count;
 	uint16_t cur_line;
+	uint16_t cur_col;
 	uint8_t dwarf;
 	uint32_t cur_scope;
 

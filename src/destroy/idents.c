@@ -12,23 +12,27 @@ void make_heap_ident (FnState *st, uint32_t reg, uint32_t k)
 	if (reg < st->nn) st->regs[reg].prov = id;
 }
 
+static void root_stack_prev_death (FnState *st, uint32_t root, int32_t old, uint32_t k)
+{
+	Death dth;
+
+	if (old < 0 || st->d->idents[old].dropped || st->d->idents[old].escaped
+			|| has_live_alias(st, old) || !st->record)
+		return;
+	dth = (Death){
+		.ident = old, .reg = root, .off = 0, .use_k = k, .at = k,
+		.cell = 0, .before = 1, .owns = 1, .space = 0, .force = 0
+	};
+	st->d->idents[old].exit_scheduled = 1;
+	add_insert(st, &dth);
+}
+
 void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 {
 	int32_t id = k < st->count ? st->root_site[k] : -1;
 	int32_t old = st->root_init[root];
 
-	if (old >= 0 && !st->d->idents[old].dropped && !st->d->idents[old].escaped
-			&& !has_live_alias(st, old)) {
-		if (st->record) {
-			Death dth = {
-				.ident = old, .reg = root, .off = 0, .use_k = k, .at = k,
-				.cell = 0, .before = 1, .owns = 1, .space = 0, .force = 0
-			};
-
-			st->d->idents[old].exit_scheduled = 1;
-			add_insert(st, &dth);
-		}
-	}
+	root_stack_prev_death(st, root, old, k);
 	if (old >= 0) st->root_gen[root]++;
 	if (sym == 0) sym = NO_SYMBOL;
 
@@ -64,6 +68,7 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	while (type_kind(leaf) == TK_ARRAY) leaf = types[leaf].base;
 	if (type_kind(leaf) != TK_CLASS || sym == NO_SYMBOL || sym == 0) return;
 	if (!types[leaf].size || off % (int64_t)types[leaf].size != 0) return;
+	if (!st->elem_ids) return;
 	uint32_t idx = root * st->elem_stride
 			+ (uint32_t)(off / (int64_t)types[leaf].size);
 	int32_t id = st->elem_ids[idx];
@@ -189,6 +194,7 @@ void purge_inserts (FnState *st, int32_t id)
 	for (uint32_t i = 0; i < d->insert_count; i++)
 		if ((int32_t)d->inserts[i].ident != id) d->inserts[j++] = d->inserts[i];
 	d->insert_count = j;
+	st->row_hash_dirty = 1;
 }
 
 void warn_stack_array (FnState *st, Repr *r, IRFn *callee, uint32_t k)
@@ -199,7 +205,7 @@ void warn_stack_array (FnState *st, Repr *r, IRFn *callee, uint32_t k)
 	IRInstr *in = st->ir->instrs + st->start + k;
 
 	if (type_kind(t) != TK_ARRAY || !in->line) return;
-	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, 1, 1 },
+	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 			"passing a stack array to '%.*s', which releases it",
 			(int)callee->len, callee->name);
 }
@@ -217,7 +223,7 @@ void global_diag (FnState *st, int32_t id, uint32_t k)
 	p->warned = 1;
 	IRGlobal *g = st->ir->globals + p->root;
 
-	error_report(st->d->sema->err, ERR_ERROR, (ErrorLoc){ in->line, 1, 1 },
+	error_report(st->d->sema->err, ERR_ERROR, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
 			"cannot release global '%.*s': its lifetime is managed by the compiler",
 			(int)g->len, g->name);
 }

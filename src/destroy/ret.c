@@ -293,13 +293,38 @@ static void apply_ret_none (FnState *st, RetCtx *cx)
 	}
 }
 
+static void apply_ret_sret (FnState *st, RetCtx *cx)
+{
+	uint32_t sret_reg = cx->sret_reg;
+	uint8_t eff = cx->fn->ret_count > 1 ? cx->fn->ret_effects[cx->i]
+			: cx->fn->ret_effect;
+	Repr *r;
+	uint32_t root;
+
+	if (sret_reg >= st->nn) return;
+	r = st->regs + sret_reg;
+	if (r->alias < 0 || r->alias_off != 0) return;
+	root = (uint32_t)r->alias;
+	if (eff == IR_RET_DROP) {
+		if (type_kind(st->fn->reg_types[root]) == TK_CLASS)
+			root_stack_ident(st, root, cx->sym, cx->k);
+		return;
+	}
+	if (cx->i < st->ret_stride) {
+		RetSpec rs = { .root = root, .off = ret_off(st->ir, cx->ret, cx->i),
+				.k = cx->k, .idx = cx->i, .sym = cx->sym,
+				.release = cx->release, .init = cx->init, .type = cx->type };
+
+		ret_cell(st, &rs);
+	}
+}
+
 static void apply_ret_value (FnState *st, RetCtx *cx)
 {
 	IRFn *fn = cx->fn;
 	IRInstr *in = cx->in;
 	uint32_t ret = cx->ret;
 	uint32_t i = cx->i;
-	uint32_t sret_reg = cx->sret_reg;
 	uint32_t k = cx->k;
 	uint8_t eff = fn->ret_count > 1 ? fn->ret_effects[i] : fn->ret_effect;
 	TypeId t = fn_ret_type_at(st->ir, fn, i);
@@ -321,23 +346,11 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 		}
 		return;
 	}
-	if (sret_reg >= st->nn) return;
-	Repr *r = st->regs + sret_reg;
-
-	if (r->alias < 0 || r->alias_off != 0) return;
-	uint32_t root = (uint32_t)r->alias;
-
-	if (eff == IR_RET_DROP) {
-		if (type_kind(st->fn->reg_types[root]) == TK_CLASS)
-			root_stack_ident(st, root, sym, k);
-		return;
-	}
-	if (i < st->ret_stride) {
-		RetSpec rs = { .root = root, .off = ret_off(st->ir, ret, i), .k = k,
-				.idx = i, .sym = sym, .release = release, .init = init, .type = t };
-
-		ret_cell(st, &rs);
-	}
+	cx->sym = sym;
+	cx->release = release;
+	cx->init = init;
+	cx->type = t;
+	apply_ret_sret(st, cx);
 }
 
 void apply_one_ret (FnState *st, RetCtx *cx)
