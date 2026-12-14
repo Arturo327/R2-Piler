@@ -72,6 +72,8 @@ typedef struct Sema {
 
 	uint32_t depth;
 	uint32_t loop_depth;
+	uint32_t defer_loop_base;
+	int in_defer;
 	uint32_t init_node;
 	uint32_t expr_depth;
 	TypeId curr_ret;

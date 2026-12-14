@@ -611,10 +611,14 @@ static void defer_body_capture (FnState *st, IRDefer *df, uint32_t slot)
 	df->body_releases = p->released;
 	df->body_drops = p->dropped;
 	df->body_escapes = p->escaped;
-	if (!st->summary) {
-		p->released = 0;
-		p->escaped = 0;
-	}
+}
+
+static void defer_body_reset (FnState *st, uint32_t slot)
+{
+	if (st->summary || st->snap_ident[slot] < 0) return;
+	Ident *p = st->d->idents + st->snap_ident[slot];
+	p->released = 0;
+	p->escaped = 0;
 }
 
 static void analyze_defer_body (FnState *st, uint32_t slot)
@@ -647,12 +651,16 @@ static void analyze_defer_body (FnState *st, uint32_t slot)
 				if (merged < 0) continue;
 				again |= merged;
 			}
-			run_block(st, b);
+			if (b == b1 - 1) {
+				run_block_instrs(st, b);
+				defer_body_capture(st, df, slot);
+				block_exit(st, b);
+			} else run_block(st, b);
 			again |= save_out(st, b);
 			st->processed[b] = 1;
 		}
 	}
-	defer_body_capture(st, df, slot);
+	defer_body_reset(st, slot);
 }
 
 static void analyze_defer_bodies (FnState *st)
@@ -662,7 +670,9 @@ static void analyze_defer_bodies (FnState *st)
 	if (!st->defer_n || st->d->defer_mode == DESTROY_BLOCK) return;
 	saved = st->record;
 	st->record = 0;
+	st->in_defer_body = 1;
 	for (uint32_t s = 0; s < st->defer_n; s++) analyze_defer_body(st, s);
+	st->in_defer_body = 0;
 	st->record = saved;
 }
 
@@ -701,6 +711,9 @@ static void analyze_reset_defers (Destroyer *d, uint32_t f)
 
 static int analyze_run (FnState *st, int summary)
 {
+	IdentVol *vol = NULL;
+	uint32_t vn = 0;
+
 	analyze_setup_blocks(st);
 	set_ret_class(st);
 	setup_reg_names(st);
@@ -708,6 +721,7 @@ static int analyze_run (FnState *st, int summary)
 	scan_fnptrs(st);
 	if (summary) setup_ret(st);
 	if (!summary) analyze_reset_defers(st->d, st->fidx);
+	if (!summary) vol = ident_vol_snap(st, &vn);
 	solve_fn(st);
 	analyze_defer_bodies(st);
 	if (summary == 2) {
@@ -715,6 +729,7 @@ static int analyze_run (FnState *st, int summary)
 		return 0;
 	}
 	if (!summary) {
+		ident_vol_restore(st, vol, vn);
 		record_fn(st);
 		return 0;
 	}

@@ -1645,7 +1645,9 @@ pub fn main () : i64 {
 }
 ```
 
-El cuerpo de un `defer` no puede contener `return`, `break`, `continue`, `switch` ni otro `defer` (el punto 6).
+El cuerpo de un `defer` no puede contener `return` ni otro `defer`.
+`break` y `continue` solo pueden salir de bucles abiertos dentro del propio cuerpo,
+y `switch` sí está permitido (el punto 6).
 
 **`defer (x)` corre cuando muere el valor de `x`, no al salir del bloque.** Es tres cosas a la
 vez: adelanta la destrucción automática a un punto que eliges, corre *tu* código en ese momento
@@ -1990,7 +1992,15 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   `reset` sí.
 - **`defer stmt`** — ejecuta `stmt` al salir del scope (en `return`, `break`, `continue` y al
   llegar al final), en orden LIFO si hay varios.
-  - El cuerpo no puede contener `return`, `break`, `continue`, `switch` ni otro `defer`.
+  - El cuerpo no puede contener `return` ni otro `defer`
+    (`a 'defer' body cannot contain 'return'`,
+    `a 'defer' body cannot contain another 'defer'`).
+  - `break` y `continue` solo pueden salir de bucles abiertos dentro del propio cuerpo: el nivel
+    cuenta únicamente esos bucles. Un nivel mayor es error
+    (`'break 2' exceeds the 1 enclosing loop of the 'defer' body`); sin ningún bucle dentro
+    del cuerpo, cualquier nivel excede
+    (`'break 1' exceeds the 0 enclosing loops of the 'defer' body`).
+  - `switch` sí puede aparecer en el cuerpo, incluidos los `case` densos.
   - A nivel top-level corre al salir del módulo y su cuerpo no puede declarar variables.
   - La destrucción de módulo (defers top-level, globales `const` públicas, `static` y módulos
     importados, en ese orden) se registra con `atexit` de libc en el arranque y corre

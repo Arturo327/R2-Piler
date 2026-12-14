@@ -460,9 +460,48 @@ static void may_dead_scan (FnState *st, uint32_t b)
 	}
 }
 
+static void repr_lub (Repr *a, const Repr *b)
+{
+	uint8_t dead = a->dead && b->dead;
+	uint8_t may_dead = a->may_dead || b->may_dead || (a->dead != b->dead);
+
+	if (a->prov != b->prov) a->prov = -1;
+	if (a->derived != b->derived) a->derived = -1;
+	if (a->alias != b->alias) a->alias = -1;
+	if (a->load_root != b->load_root) a->load_root = -1;
+	if (a->alias_off != b->alias_off) a->alias_off = 0;
+	if (a->load_off != b->load_off) a->load_off = 0;
+	if (a->class_ret != b->class_ret) a->class_ret = -1;
+	if (a->gref != b->gref) a->gref = -1;
+	if (a->origin != b->origin) a->origin = -1;
+	if (a->fn_of != b->fn_of) a->fn_of = -1;
+	if (!a->is_const || !b->is_const || a->const_val != b->const_val) {
+		a->is_const = 0;
+		a->const_val = 0;
+	}
+	a->dead = dead;
+	a->may_dead = may_dead;
+	a->from_call |= b->from_call;
+	a->cast_loss |= b->cast_loss;
+	a->dyn_off |= b->dyn_off;
+}
+
+static void in_lub (FnState *st, uint32_t b)
+{
+	BlockState *bs = st->bs + b;
+
+	for (uint32_t r = 0; r < st->nn; r++) {
+		repr_lub(st->regs + r, bs->in + r);
+		if (bs->in_use[r] > st->use_k[r]) st->use_k[r] = bs->in_use[r];
+		if (bs->in_root[r] != st->root_init[r]) st->root_init[r] = -1;
+	}
+}
+
 int merge_in (FnState *st, uint32_t b)
 {
 	uint32_t first = CFG_NO_BLOCK;
+	BlockState *bs = st->bs + b;
+	int all_proc = 1;
 
 	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1]; i++) {
 		uint32_t p = st->preds[i];
@@ -473,6 +512,11 @@ int merge_in (FnState *st, uint32_t b)
 		}
 	}
 	if (first == CFG_NO_BLOCK) return -1;
+	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1] && all_proc; i++) {
+		uint32_t p = st->preds[i];
+
+		if (st->cfg.blocks[p].reachable && !st->processed[p]) all_proc = 0;
+	}
 	load_pred(st, first);
 	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1]; i++) {
 		uint32_t p = st->preds[i];
@@ -484,11 +528,13 @@ int merge_in (FnState *st, uint32_t b)
 	may_dead_scan(st, b);
 	entry_deaths(st, b);
 	if (st->record) edge_deaths(st, b);
+	if (bs->in_final && !st->in_defer_body && !st->record) in_lub(st, b);
 	filter_live_in(st, b);
+	if (all_proc) bs->in_final = 1;
 	return save_in(st, b);
 }
 
-void run_block (FnState *st, uint32_t b)
+void run_block_instrs (FnState *st, uint32_t b)
 {
 	CfgBlock *blk = st->cfg.blocks + b;
 	BlockState *bs = st->bs + b;
@@ -505,6 +551,11 @@ void run_block (FnState *st, uint32_t b)
 	memcpy(bs->exit_regs, st->regs, sizeof(Repr) * st->nn);
 	memcpy(bs->exit_cells, st->cells, sizeof(Cell) * st->ncell);
 	bs->exit_ncell = st->ncell;
+}
+
+void run_block (FnState *st, uint32_t b)
+{
+	run_block_instrs(st, b);
 	block_exit(st, b);
 }
 

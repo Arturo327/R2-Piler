@@ -157,5 +157,6 @@ void analyze_all (Destroyer *d);
 void insert_destroyers (Destroyer *d);
 uint32_t destroy_fn_by_sym (Destroyer *d, const char *sym, uint32_t len);
 void drop_empty_destroy (Destroyer *d);
+uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint32_t map_count);
 
 #endif

@@ -80,6 +80,8 @@ void sema_init (Sema *s, Arena *arena, AST *ast, ErrorReporter *err)
 	s->arena = arena;
 	s->depth = 0;
 	s->loop_depth = 0;
+	s->defer_loop_base = 0;
+	s->in_defer = 0;
 	s->init_node = NO_NODE;
 	s->curr_ret = TYPE_VOID;
 	s->curr_ret_list = NO_NODE;

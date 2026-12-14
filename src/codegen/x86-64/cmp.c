@@ -1,5 +1,7 @@
 #include "codegen/x86-64/common.h"
 
+#include <string.h>
+
 static const char *comp_names[12] = {
 	"e", "ne", "g", "ge", "l", "le",
 	"e", "ne", "a", "ae", "b", "be"
@@ -226,10 +228,15 @@ void x86_make_jump_tables (CodeGen *c)
 {
 	IR *ir = c->ir;
 	int printed = 0;
+	uint8_t *live = arena_alloc(ir->arena, ir->jtable_count ? ir->jtable_count : 1);
 
+	memset(live, 0, ir->jtable_count ? ir->jtable_count : 1);
+	for (uint32_t i = 0; i < ir->instr_count; i++)
+		if (ir->instrs[i].op == IR_JMP_TBL) live[ir->instrs[i].target] = 1;
 	for (uint32_t i = 0; i < ir->jtable_count; i++) {
 		IRJumpTable *jt = ir->jtables + i;
 
+		if (!live[i]) continue;
 		if (!printed) {
 			printed = 1;
 			cg_printf(c, "\t.section .data.rel.ro,\"aw\"\n");

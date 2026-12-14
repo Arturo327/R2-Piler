@@ -172,6 +172,7 @@ typedef struct BlockState {
 	Repr *exit_regs;
 	Cell *exit_cells;
 	uint32_t exit_ncell;
+	uint8_t in_final;
 } BlockState;
 
 typedef struct FnState {
@@ -209,6 +210,7 @@ typedef struct FnState {
 	uint32_t arg_n;
 	uint8_t ret_class;
 	int record;
+	int in_defer_body;
 	int summary;
 	int in_args;
 	const char **reg_names;
@@ -278,6 +280,13 @@ typedef struct FnState {
 	int row_hash_dirty;
 } FnState;
 
+typedef struct IdentVol {
+	uint8_t escaped;
+	uint8_t released;
+	uint8_t dropped;
+	uint8_t warned;
+	uint8_t unproven;
+} IdentVol;
 
 void *alloc_bytes (IR *ir, uint64_t n);
 int32_t *alloc_minus1 (IR *ir, uint32_t n);
@@ -290,6 +299,8 @@ int has_holder (FnState *st, int32_t id);
 int holder_live_after (FnState *st, int32_t id, uint32_t excl, uint32_t k);
 int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root);
 void touch_ident (FnState *st, int32_t id, uint32_t k);
+IdentVol *ident_vol_snap (FnState *st, uint32_t *n);
+void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n);
 void touch_root (FnState *st, uint32_t root, uint32_t k);
 void escape_root (FnState *st, uint32_t root);
 void escape_ident (Destroyer *d, int32_t id, uint8_t why);
@@ -391,6 +402,7 @@ void entry_deaths (FnState *st, uint32_t b);
 int save_out (FnState *st, uint32_t b);
 int merge_in (FnState *st, uint32_t b);
 void run_block (FnState *st, uint32_t b);
+void run_block_instrs (FnState *st, uint32_t b);
 void solve_fn (FnState *st);
 void record_fn (FnState *st);
 void destroy_build_preds (FnState *st);

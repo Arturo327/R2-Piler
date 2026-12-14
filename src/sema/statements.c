@@ -317,6 +317,7 @@ static void check_loop_jump (Sema *s, uint32_t idx)
 	ASTNode *n = s->ast->nodes + idx;
 	const char *kw = n->type == NODE_BREAK ? "break" : "continue";
 	uint64_t level = n->u64;
+	uint32_t limit = s->in_defer ? s->loop_depth - s->defer_loop_base : s->loop_depth;
 
 	n->data_type = TYPE_VOID;
 	if (level == 0) {
@@ -324,8 +325,14 @@ static void check_loop_jump (Sema *s, uint32_t idx)
 				"'%s 0' is invalid; the loop level must be at least 1", kw);
 		return;
 	}
-	if (level <= s->loop_depth) return;
-
+	if (level <= limit) return;
+	if (s->in_defer) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'%s %llu' exceeds the %u enclosing loop%s of the 'defer' body",
+				kw, (unsigned long long)level, limit,
+				limit == 1 ? "" : "s");
+		return;
+	}
 	if (s->loop_depth == 0)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"'%s' is only valid inside a loop", kw);
@@ -829,9 +836,6 @@ static int defer_forbidden (Sema *s, uint32_t idx)
 	switch (n->type)
 	{
 	case NODE_RET: what = "'return'"; break;
-	case NODE_BREAK: what = "'break'"; break;
-	case NODE_CONTINUE: what = "'continue'"; break;
-	case NODE_SWITCH: what = "'switch'"; break;
 	case NODE_DEFER: what = "another 'defer'"; break;
 	default: break;
 	}
@@ -1043,7 +1047,14 @@ void check_defer (Sema *s, uint32_t idx, int top)
 					"a top-level 'defer' body cannot declare variables");
 	}
 	defer_forbidden(s, body);
+	uint32_t saved_base = s->defer_loop_base;
+	int saved_in_defer = s->in_defer;
+
+	s->defer_loop_base = s->loop_depth;
+	s->in_defer = 1;
 	check_statement(s, body);
+	s->defer_loop_base = saved_base;
+	s->in_defer = saved_in_defer;
 	if (xsym != NO_SYMBOL) {
 		DeferWalk w = { xsym, target, body, cell, 0, 0 };
 

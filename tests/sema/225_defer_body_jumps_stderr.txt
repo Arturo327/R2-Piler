@@ -1,0 +1,7 @@
+tests/sema/225_defer_body_jumps_src.r2:4:11: ERROR: 'break 1' exceeds the 0 enclosing loops of the 'defer' body
+      4 |                 defer { break; }
+        |                         ^
+tests/sema/225_defer_body_jumps_src.r2:10:18: ERROR: 'break 2' exceeds the 1 enclosing loop of the 'defer' body
+     10 |                         if (k == 1) { break 2; }
+        |                                       ^
+2 errors, 0 warnings

@@ -267,6 +267,8 @@ static void syn_clone_body (Destroyer *d, IRBuf *b, IRFn *rf, int32_t *map)
 		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 				&& c.target < map_count && lmap[c.target] != NO_LABEL)
 			c.target = lmap[c.target];
+		else if (c.op == IR_JMP_TBL)
+			c.target = clone_jump_table(ir, &c, lmap, map_count);
 		c.dst = syn_map_reg(d, rf, map, c.dst);
 		c.src1 = syn_map_reg(d, rf, map, c.src1);
 		c.src2 = syn_map_reg(d, rf, map, c.src2);
@@ -698,6 +700,8 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 				&& c.target < map_count && map[c.target] != NO_LABEL)
 			c.target = map[c.target];
+		else if (c.op == IR_JMP_TBL)
+			c.target = clone_jump_table(ir, &c, map, map_count);
 		if (!df->cell_target && c.dst == df->var_reg) c.dst = holder;
 		if (!df->cell_target && c.src1 == df->var_reg) c.src1 = holder;
 		if (!df->cell_target && c.src2 == df->var_reg) c.src2 = holder;

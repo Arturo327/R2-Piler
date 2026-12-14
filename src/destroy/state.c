@@ -151,6 +151,57 @@ void touch_ident (FnState *st, int32_t id, uint32_t k)
 	p->last_fn = st->fidx;
 }
 
+IdentVol *ident_vol_snap (FnState *st, uint32_t *n)
+{
+	Destroyer *d = st->d;
+	uint32_t count = d->ident_count > st->ident_mark
+			? d->ident_count - st->ident_mark : 0;
+	IdentVol *snap = alloc_bytes(st->ir, sizeof(IdentVol) * (count ? count : 1));
+
+	*n = count;
+	for (uint32_t i = 0; i < count; i++) {
+		Ident *p = d->idents + st->ident_mark + i;
+		IdentVol *v = snap + i;
+
+		v->escaped = p->escaped;
+		v->released = p->released;
+		v->dropped = p->dropped;
+		v->warned = p->warned;
+		v->unproven = p->unproven;
+	}
+	return snap;
+}
+
+static void ident_vol_zero (Ident *p)
+{
+	p->escaped = 0;
+	p->released = 0;
+	p->dropped = 0;
+	p->warned = 0;
+	p->unproven = 0;
+}
+
+void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t i = st->ident_mark; i < d->ident_count; i++) {
+		Ident *p = d->idents + i;
+		IdentVol *v;
+
+		if (i - st->ident_mark >= n) {
+			ident_vol_zero(p);
+			continue;
+		}
+		v = snap + (i - st->ident_mark);
+		p->escaped = v->escaped;
+		p->released = v->released;
+		p->dropped = v->dropped;
+		p->warned = v->warned;
+		p->unproven = v->unproven;
+	}
+}
+
 void touch_root (FnState *st, uint32_t root, uint32_t k)
 {
 	int32_t id = st->root_init[root];

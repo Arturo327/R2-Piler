@@ -5,6 +5,31 @@
 
 #include <string.h>
 
+uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint32_t map_count)
+{
+	uint32_t count = ir->jtables[in->target].count;
+	uint32_t *labels = ir->jtables[in->target].labels;
+	uint32_t id = ir->jtable_count++;
+	uint32_t lab;
+
+	if (id >= ir->jtable_cap) {
+		uint32_t old = ir->jtable_cap;
+
+		ir->jtable_cap <<= 1;
+		ir->jtables = arena_realloc(ir->arena, ir->jtables,
+				old * sizeof(IRJumpTable), ir->jtable_cap * sizeof(IRJumpTable));
+	}
+	ir->jtables[id].count = count;
+	ir->jtables[id].labels = arena_alloc(ir->arena,
+			sizeof(uint32_t) * (count ? count : 1));
+	for (uint32_t k = 0; k < count; k++) {
+		lab = labels[k];
+		if (lab < map_count && map[lab] != NO_LABEL) lab = map[lab];
+		ir->jtables[id].labels[k] = lab;
+	}
+	return id;
+}
+
 static void clone_instr (IR *ir, IRBuf *b, const IRInstr *in, const uint32_t *map, uint32_t map_count, uint32_t id)
 {
 	IRInstr c = *in;
@@ -13,6 +38,8 @@ static void clone_instr (IR *ir, IRBuf *b, const IRInstr *in, const uint32_t *ma
 	else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 			&& c.target < map_count && map[c.target] != NO_LABEL)
 		c.target = map[c.target];
+	else if (c.op == IR_JMP_TBL)
+		c.target = clone_jump_table(ir, in, map, map_count);
 	buf_push(ir, b, &c, IR_ORIGIN_DEFER_CLONE, id);
 }
 
