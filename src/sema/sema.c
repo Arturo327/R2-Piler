@@ -336,15 +336,6 @@ uint32_t sema_wrap_addr (Sema *s, uint32_t child)
 	return sema_new_node(s, &addr);
 }
 
-/* Inserciones posibles en sema: envoltorios (cast/deref/addr) como mucho
- * tres por nodo, y desugar_class_compound clona el subárbol izquierdo ya
- * envuelto dos veces (2L+1 inserciones para un statement de ~L nodos):
- * el peor caso es 2*(1+3)=8 inserciones por nodo original, más los
- * desazucarados puntuales de new/delete/drop/return. Reservar
- * 8*count+64 cubre ambos; los sitios que guardan un ASTNode * a través
- * de una llamada insertante deben usar índices igualmente
- * (check_elif_chain, clone_subtree, inc_dec_class), por si aun así
- * sema_new_node realoca (R2P_NO_REALLOC avisa de cada realocación). */
 void reserve_cast_nodes (Sema *s)
 {
 	uint32_t old_cap = s->ast->cap;

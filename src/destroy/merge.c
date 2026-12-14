@@ -1,5 +1,15 @@
 #include "destroy/analysis.h"
 
+static int same_slot_stack (FnState *st, uint32_t r, int32_t a, int32_t b)
+{
+	if (a < 0 || b < 0 || a == b) return 0;
+	Ident *x = st->d->idents + a;
+	Ident *y = st->d->idents + b;
+	return x->kind == IDENT_STACK && y->kind == IDENT_STACK
+			&& x->root == r && y->root == r
+			&& x->destroy_sym == y->destroy_sym && x->destroy_sym != NO_SYMBOL;
+}
+
 static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
@@ -15,6 +25,10 @@ static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 
 			st->d->idents[keep].may_null = 1;
 			st->root_init[r] = keep;
+			continue;
+		}
+		if (same_slot_stack(st, r, st->root_init[r], other[r])) {
+			st->d->idents[other[r]].escaped = 0;
 			continue;
 		}
 		if (st->root_init[r] >= 0) {
@@ -133,6 +147,41 @@ static void merge_pred_dead (FnState *st, uint32_t p, uint32_t r)
 	}
 }
 
+static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
+{
+	BlockState *ps = st->bs + p;
+	Repr *a = st->regs + r;
+	Repr *x = ps->out + r;
+	int32_t pid = a->prov >= 0 ? a->prov : a->derived;
+	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
+
+	if (pid >= 0 && xid < 0 && repr_is_null(x, ps->out, st->nn)) {
+		st->d->idents[pid].may_null = 1;
+		a->prov = pid;
+		a->derived = -1;
+		a->dead = 0;
+		return -2;
+	}
+	if (xid >= 0 && pid < 0 && repr_is_null(a, st->regs, st->nn)) {
+		st->d->idents[xid].may_null = 1;
+		repr_clear(a);
+		a->prov = xid;
+		return -2;
+	}
+	if (same_slot_stack(st, r, pid, xid)) {
+		st->d->idents[xid].escaped = 0;
+		a->prov = pid;
+		a->derived = -1;
+		a->dead = 0;
+		return -2;
+	}
+	if (pid >= 0 && defer_snap_id(st, pid) && !st->d->idents[pid].escaped)
+		return pid;
+	if (xid >= 0 && defer_snap_id(st, xid) && !st->d->idents[xid].escaped)
+		return xid;
+	return -1;
+}
+
 static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 {
 	BlockState *ps = st->bs + p;
@@ -140,25 +189,9 @@ static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 	Repr *x = ps->out + r;
 	int32_t pid = a->prov >= 0 ? a->prov : a->derived;
 	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
-	int32_t keep = -1;
+	int32_t keep = merge_pred_keep(st, p, r);
 
-	if (pid >= 0 && xid < 0 && repr_is_null(x, ps->out, st->nn)) {
-		st->d->idents[pid].may_null = 1;
-		a->prov = pid;
-		a->derived = -1;
-		a->dead = 0;
-		return;
-	}
-	if (xid >= 0 && pid < 0 && repr_is_null(a, st->regs, st->nn)) {
-		st->d->idents[xid].may_null = 1;
-		repr_clear(a);
-		a->prov = xid;
-		return;
-	}
-	if (pid >= 0 && defer_snap_id(st, pid) && !st->d->idents[pid].escaped)
-		keep = pid;
-	else if (xid >= 0 && defer_snap_id(st, xid) && !st->d->idents[xid].escaped)
-		keep = xid;
+	if (keep == -2) return;
 	escape_repr(st, a, st->root_init);
 	escape_repr(st, x, ps->out_root);
 	repr_clear(a);
@@ -277,14 +310,12 @@ int save_out (FnState *st, uint32_t b)
 static void add_edge_row (FnState *st, RowSpec *r)
 {
 	uint32_t before = st->d->insert_count;
-	int fired;
+	int blocked = 0;
 
 	r->edge = 1;
 	if (!r->cell && defer_ident_redefined(st, r->id, r->point + 1, r->reg)) return;
-	fired = add_defer_rows(st, r);
-
-
-	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	add_defer_rows(st, r, &blocked);
+	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	add_row(st, r);
 	if (st->d->insert_count > before)
 		st->d->inserts[st->d->insert_count - 1].edge = 1;
@@ -559,19 +590,19 @@ static void alloc_block (FnState *st, uint32_t b)
 	destroy_init_state(st, bs->out, bs->out_use, bs->out_root);
 }
 
-int alloc_states (FnState *st)
+static void alloc_state_tables (FnState *st)
 {
 	IR *ir = st->ir;
-	uint64_t bytes = (uint64_t)st->block_n * st->nn
-			* (2 * sizeof(Repr) + 2 * sizeof(uint32_t) + 2 * sizeof(int32_t));
 
-	if (bytes > STATE_CAP) return 0;
 	st->bs = alloc_bytes(ir, sizeof(BlockState) * st->block_n);
 	st->processed = alloc_bytes(ir, st->block_n);
 	st->regs = arena_alloc(ir->arena, sizeof(Repr) * st->nn);
 	st->use_k = arena_alloc(ir->arena, sizeof(uint32_t) * st->nn);
 	st->root_init = arena_alloc(ir->arena, sizeof(int32_t) * st->nn);
+	st->reg_names = alloc_bytes(ir, sizeof(char *) * st->nn);
+	st->reg_name_lens = alloc_bytes(ir, sizeof(uint16_t) * st->nn);
 	st->root_ids = alloc_minus1(ir, st->nn);
+	st->root_site = alloc_minus1(ir, st->count ? st->count : 1);
 	st->root_gen = alloc_bytes(ir, sizeof(uint32_t) * st->nn);
 	st->heap_at = alloc_minus1(ir, st->count);
 	st->block_of = alloc_bytes(ir, sizeof(uint32_t) * st->count);
@@ -579,6 +610,12 @@ int alloc_states (FnState *st)
 	st->stk = arena_alloc(ir->arena, sizeof(uint32_t) * st->block_n);
 	st->cells = arena_alloc(ir->arena, sizeof(Cell) * CELL_CAP);
 	st->args = alloc_bytes(ir, sizeof(Pending) * st->count);
+}
+
+static void alloc_state_ids (FnState *st)
+{
+	IR *ir = st->ir;
+
 	st->ret_stride = st->d->ret_stride_max;
 	if (st->ret_stride < fn_ret_count(ir, st->fn))
 		st->ret_stride = fn_ret_count(ir, st->fn);
@@ -610,36 +647,51 @@ int alloc_states (FnState *st)
 		if (ir->fns[i].param_count > st->pcell_stride)
 			st->pcell_stride = ir->fns[i].param_count;
 	st->pcell_ids = alloc_minus1(ir, st->count * st->pcell_stride);
+}
+
+static void alloc_state_defers (FnState *st)
+{
+	IR *ir = st->ir;
+
 	st->defer_at = alloc_minus1(ir, st->count ? st->count : 1);
 	st->defer_id_at = alloc_minus1(ir, st->count ? st->count : 1);
 	for (uint32_t i = 0; i < ir->defer_count; i++)
 		if (ir->defers[i].fn == st->fidx) st->defer_n++;
-	if (st->defer_n) {
-		uint32_t slot = 0;
+	if (!st->defer_n) return;
+	uint32_t slot = 0;
 
-		st->defer_list = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
-		st->snap_ident = alloc_minus1(ir, st->defer_n);
-		st->snap_gen = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
-		st->snap_done = alloc_bytes(ir, st->defer_n);
-		st->snap_regs = alloc_bytes(ir, sizeof(Repr *) * st->defer_n);
-		st->snap_use = alloc_bytes(ir, sizeof(uint32_t *) * st->defer_n);
-		st->snap_roots = alloc_bytes(ir, sizeof(int32_t *) * st->defer_n);
-		st->snap_cells = alloc_bytes(ir, sizeof(Cell *) * st->defer_n);
-		st->snap_ncell = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
-		for (uint32_t i = 0; i < ir->defer_count; i++) {
-			uint32_t rel;
+	st->defer_list = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
+	st->snap_ident = alloc_minus1(ir, st->defer_n);
+	st->snap_gen = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
+	st->snap_done = alloc_bytes(ir, st->defer_n);
+	st->snap_regs = alloc_bytes(ir, sizeof(Repr *) * st->defer_n);
+	st->snap_use = alloc_bytes(ir, sizeof(uint32_t *) * st->defer_n);
+	st->snap_roots = alloc_bytes(ir, sizeof(int32_t *) * st->defer_n);
+	st->snap_cells = alloc_bytes(ir, sizeof(Cell *) * st->defer_n);
+	st->snap_ncell = alloc_bytes(ir, sizeof(uint32_t) * st->defer_n);
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		if (ir->defers[i].fn != st->fidx) continue;
+		st->defer_list[slot] = i;
+		uint32_t rel = ir->defers[i].body_start - st->start;
 
-			if (ir->defers[i].fn != st->fidx) continue;
-			st->defer_list[slot] = i;
-			rel = ir->defers[i].body_start - st->start;
-			if (rel > 0 && rel <= st->count) st->defer_at[rel - 1] = (int32_t)slot;
-			st->snap_regs[slot] = arena_alloc(ir->arena, sizeof(Repr) * st->nn);
-			st->snap_use[slot] = arena_alloc(ir->arena, sizeof(uint32_t) * st->nn);
-			st->snap_roots[slot] = arena_alloc(ir->arena, sizeof(int32_t) * st->nn);
-			st->snap_cells[slot] = arena_alloc(ir->arena, sizeof(Cell) * CELL_CAP);
-			slot++;
-		}
+		if (rel > 0 && rel <= st->count) st->defer_at[rel - 1] = (int32_t)slot;
+		st->snap_regs[slot] = arena_alloc(ir->arena, sizeof(Repr) * st->nn);
+		st->snap_use[slot] = arena_alloc(ir->arena, sizeof(uint32_t) * st->nn);
+		st->snap_roots[slot] = arena_alloc(ir->arena, sizeof(int32_t) * st->nn);
+		st->snap_cells[slot] = arena_alloc(ir->arena, sizeof(Cell) * CELL_CAP);
+		slot++;
 	}
+}
+
+int alloc_states (FnState *st)
+{
+	uint64_t bytes = (uint64_t)st->block_n * st->nn
+			* (2 * sizeof(Repr) + 2 * sizeof(uint32_t) + 2 * sizeof(int32_t));
+
+	if (bytes > STATE_CAP) return 0;
+	alloc_state_tables(st);
+	alloc_state_ids(st);
+	alloc_state_defers(st);
 	destroy_init_state(st, st->regs, st->use_k, st->root_init);
 	for (uint32_t b = 0; b < st->block_n; b++) alloc_block(st, b);
 	if (st->fn->sret != NO_REG && st->fn->sret < st->nn)

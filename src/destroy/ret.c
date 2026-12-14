@@ -48,14 +48,30 @@ static int ret_transfers (FnState *st, uint32_t reg)
 			|| type_is_aggregate(t);
 }
 
+static int32_t ret_whole_snap (FnState *st, IRInstr *in)
+{
+	int32_t did = in->src1 < st->nn ? defer_return_snap(st, in->src1) : -1;
+
+	if (did >= 0) return did;
+	if (in->src1 >= st->nn || in->src2 >= st->nn) return -1;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+		Repr *r1 = st->regs + in->src1;
+		Repr *r2 = st->regs + in->src2;
+
+		if (!df->smart || df->cell_target || st->snap_ident[s] < 0) continue;
+		if ((r1->load_root == (int32_t)df->var_reg && r1->load_off == 0)
+				|| (r2->load_root == (int32_t)df->var_reg && r2->load_off == 0))
+			return (int32_t)st->snap_ident[s];
+	}
+	return -1;
+}
+
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
-	int32_t did = -1;
-
 	touch_reg(st, in->src1, k);
 	touch_reg(st, in->src2, k);
-	if (in->src1 < st->nn) did = defer_snap_by_reg(st, in->src1);
-	if (did < 0 && in->src2 < st->nn) did = defer_snap_by_reg(st, in->src2);
+	int32_t did = ret_whole_snap(st, in);
 	if (st->summary) {
 		int32_t id = in->src1 < st->nn && st->regs[in->src1].prov >= 0
 				? st->regs[in->src1].prov : RET_NONE;
@@ -64,7 +80,7 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 		if (in->src1 != NO_REG) {
 			int32_t pid = cell_at_value(st, in->src1);
 
-			ret_track(st, 0, id);
+			ret_track(st, 0, id, did >= 0 && id == did);
 			if (pid >= 0) ret_track_pointee(st, 0, pid);
 		}
 		return;

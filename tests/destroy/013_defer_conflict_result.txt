@@ -7,7 +7,7 @@ effects makez: 0=none ret=release
 effects main: ret=none
 ident 0: fn 0, global escaped 'seen', birth +1, death +14, line 1:1
 ident 1: fn 1, heap escaped, birth +3, death +20, line 6:1, name 'p', release free, by 'free'
-ident 2: fn 2, heap escaped, birth +3, death +20, line 16:1, name 'p', release free, by 'free'
+ident 2: fn 2, heap escaped, birth +3, death +20, line 16:1, name '_p', release free, by 'free'
 ident 3: fn 3, heap escaped, birth +3, death +13, line 26:1, name 'p', release free, by 'free'
 ident 4: fn 4, heap free, birth +2, death +10, line 33:1, name 'q', release free
 ident 5: fn 4, heap free, birth +5, death +12, line 34:1, name 'w', release free

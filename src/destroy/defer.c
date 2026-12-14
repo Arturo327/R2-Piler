@@ -9,7 +9,7 @@ static void clone_instr (IR *ir, IRBuf *b, const IRInstr *in, const uint32_t *ma
 {
 	IRInstr c = *in;
 
-	if (c.op == IR_LABEL) c.target = map[c.target];
+	if (c.op == IR_LABEL && c.target < map_count) c.target = map[c.target];
 	else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 			&& c.target < map_count && map[c.target] != NO_LABEL)
 		c.target = map[c.target];

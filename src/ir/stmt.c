@@ -1108,6 +1108,8 @@ static void gen_destroy_all (IR *ir, uint32_t destroy_idx)
 {
 	const char *dsym = ir->fns[destroy_idx].sym;
 	uint32_t gid = ir_declare_scratch_global(ir, dup_suffix(ir, dsym, "_done"));
+
+	ir->destroy_done_global = gid;
 	IRFn fn = {0};
 
 	fn.sym = dup_suffix(ir, dsym, "_all");

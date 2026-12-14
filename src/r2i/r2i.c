@@ -211,8 +211,6 @@ int r2i_check_owner (const char *path, const char *canon)
 
 		while (n && (source[n - 1] == '\n' || source[n - 1] == '\r'))
 			source[--n] = '\0';
-		/* A different path with the same source (a moved checkout) or a path
-		 * that no longer resolves (an old checkout) is not a different owner. */
 		if (realpath(source, resolved) && strcmp(resolved, canon) != 0
 				&& !same_file_bytes(source, canon)) {
 			fprintf(stderr, "Error: refusing to overwrite '%s': it was generated from '%s'\n",

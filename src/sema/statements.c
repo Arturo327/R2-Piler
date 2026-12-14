@@ -892,10 +892,35 @@ static int defer_same_path (Sema *s, uint32_t a, uint32_t b)
 typedef struct DeferWalk {
 	uint32_t xsym;
 	uint32_t target;
+	uint32_t body;
 	int cell;
 	int reported;
 	int assigned;
 } DeferWalk;
+
+static int defer_declared_in (Sema *s, uint32_t idx, uint32_t sym)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if ((n->type == NODE_VAR_DEC || n->type == NODE_ARR_DEC) && n->sym == sym)
+		return 1;
+	for (uint32_t k = n->child; k != NO_NODE; k = s->ast->nodes[k].next_bro)
+		if (defer_declared_in(s, k, sym)) return 1;
+	return 0;
+}
+
+static uint32_t defer_find_var_dec (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (n->type == NODE_VAR_DEC || n->type == NODE_ARR_DEC) return idx;
+	for (uint32_t k = n->child; k != NO_NODE; k = s->ast->nodes[k].next_bro) {
+		uint32_t found = defer_find_var_dec(s, k);
+
+		if (found != NO_NODE) return found;
+	}
+	return NO_NODE;
+}
 
 static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 {
@@ -903,14 +928,16 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 	Symbol *xs = s->table.symbols + w->xsym;
 
 	if (w->target != NO_NODE && defer_same_path(s, idx, w->target)) return;
-	if (n->type == NODE_ID && n->sym != NO_SYMBOL && n->sym != w->xsym && !w->reported) {
+	if (n->type == NODE_ID && n->sym != NO_SYMBOL && n->sym != w->xsym && !w->reported
+			&& !defer_declared_in(s, w->body, n->sym)) {
 		Symbol *sp = s->table.symbols + n->sym;
 
 		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0) {
 			w->reported = 1;
 			error_report(s->err, ERR_ERROR, node_loc(n),
 					"a 'defer (%.*s)' body cannot use local '%.*s'"
-					" (copy it to a new variable before the 'defer', or use a global)",
+					" (copy it to a new variable before the"
+					" 'defer', or use a global)",
 					(int)xs->len, xs->name, (int)n->len, n->str);
 		}
 	}
@@ -1008,14 +1035,17 @@ void check_defer (Sema *s, uint32_t idx, int top)
 	int cell = 0;
 
 	if (n->child != NO_NODE) xsym = defer_target_root(s, n->child, &cell, &target);
-	if (top && (s->ast->nodes[body].type == NODE_VAR_DEC
-			|| s->ast->nodes[body].type == NODE_ARR_DEC))
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + body),
-				"a top-level 'defer' body cannot declare variables");
+	if (top) {
+		uint32_t found = defer_find_var_dec(s, body);
+
+		if (found != NO_NODE)
+			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + found),
+					"a top-level 'defer' body cannot declare variables");
+	}
 	defer_forbidden(s, body);
 	check_statement(s, body);
 	if (xsym != NO_SYMBOL) {
-		DeferWalk w = { xsym, target, cell, 0, 0 };
+		DeferWalk w = { xsym, target, body, cell, 0, 0 };
 
 		defer_walk_node(s, &w, body);
 	}

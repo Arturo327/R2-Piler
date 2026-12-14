@@ -1,6 +1,6 @@
 effects fill: 0=none ret=none
 effects main: ret=none
-ident 0: fn 1, heap escaped, birth +4, death +9, line 4:1, release free
+ident 0: fn 1, heap escaped, birth +4, death +9, line 4:1, name 'pp', release free
 ident 1: fn 2, heap free, birth +2, death +10, line 9:1, name 'a', release free
 ident 2: fn 2, heap free, birth +8, death +8, line 11:1, release free
 insert 0: fn 2, heap free id 1 before +7

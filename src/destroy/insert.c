@@ -220,8 +220,77 @@ static uint32_t rel_addr_value (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId ht)
 	return addr;
 }
 
-static void make_release_wide (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, uint32_t fn)
+static uint32_t syn_map_reg (Destroyer *d, IRFn *rf, int32_t *map, uint32_t r)
 {
+	if (r == NO_REG || r >= rf->reg_count) return r;
+	if (map[r] < 0) map[r] = (int32_t)new_reg(d->ir, rf->reg_types[r]);
+	return (uint32_t)map[r];
+}
+
+static int32_t *syn_make_map (Destroyer *d, IRFn *rf, uint32_t *vals, uint32_t nvals)
+{
+	IR *ir = d->ir;
+	uint32_t count = rf->reg_count ? rf->reg_count : 1;
+	int32_t *map = arena_alloc(ir->arena, sizeof(int32_t) * count);
+
+	for (uint32_t i = 0; i < rf->reg_count; i++) map[i] = -1;
+	for (uint32_t k = 0; k < rf->count; k++) {
+		IRInstr *in = ir->instrs + rf->start + k;
+
+		if (in->op != IR_PARAM) break;
+		if (in->target < nvals && in->dst < rf->reg_count)
+			map[in->dst] = (int32_t)vals[in->target];
+	}
+	return map;
+}
+
+static void syn_clone_body (Destroyer *d, IRBuf *b, IRFn *rf, int32_t *map)
+{
+	IR *ir = d->ir;
+	uint32_t map_count = ir->label_count;
+	uint32_t *lmap = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
+
+	for (uint32_t i = 0; i < map_count; i++) lmap[i] = NO_LABEL;
+	for (uint32_t k = 0; k < rf->count; k++) {
+		IRInstr *in = ir->instrs + rf->start + k;
+
+		if (in->op == IR_LABEL && in->target < map_count
+				&& lmap[in->target] == NO_LABEL)
+			lmap[in->target] = ir->label_count++;
+	}
+	for (uint32_t k = 0; k < rf->count; k++) {
+		IRInstr c = ir->instrs[rf->start + k];
+
+		if (c.op == IR_PARAM || c.op == IR_RET) continue;
+		if (c.op == IR_LABEL && c.target < map_count && lmap[c.target] != NO_LABEL)
+			c.target = lmap[c.target];
+		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
+				&& c.target < map_count && lmap[c.target] != NO_LABEL)
+			c.target = lmap[c.target];
+		c.dst = syn_map_reg(d, rf, map, c.dst);
+		c.src1 = syn_map_reg(d, rf, map, c.src1);
+		c.src2 = syn_map_reg(d, rf, map, c.src2);
+		if (c.op == IR_SELECT) c.cond = syn_map_reg(d, rf, map, c.cond);
+		buf_push(ir, b, &c, ir->origins[rf->start + k], ir->origin_ids[rf->start + k]);
+	}
+}
+
+typedef struct RelCall {
+	Destroyer *d;
+	IRBuf *b;
+	uint32_t ptr;
+	const char *sym;
+	const Insertion *ins;
+	uint32_t fn;
+} RelCall;
+
+static void make_release_wide (RelCall *rc)
+{
+	Destroyer *d = rc->d;
+	IRBuf *b = rc->b;
+	uint32_t ptr = rc->ptr;
+	const char *sym = rc->sym;
+	uint32_t fn = rc->fn;
 	IR *ir = d->ir;
 	IRFn *rf = ir->fns + fn;
 	TypeId ht = ir->reg_types[ptr];
@@ -240,13 +309,22 @@ static void make_release_wide (Destroyer *d, IRBuf *b, uint32_t ptr, const char 
 
 	if (rf->reg_types && type_kind(type_repr(rf->reg_types[0])) == TK_PTR)
 		skip = rel_guard(d, b, vals[0], sym);
-	for (uint32_t i = 0; i < words; i++) make_arg_ins(ir, b, vals[i], i);
-	make_call_ins(ir, b, fn, words);
+	if ((rf->is_syn && !rf->is_pub)) {
+		syn_clone_body(d, b, rf, syn_make_map(d, rf, vals, words));
+	} else {
+		for (uint32_t i = 0; i < words; i++) make_arg_ins(ir, b, vals[i], i);
+		make_call_ins(ir, b, fn, words);
+	}
 	rel_label(d, b, skip);
 }
 
-static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
+static void make_release (RelCall *rc)
 {
+	Destroyer *d = rc->d;
+	IRBuf *b = rc->b;
+	uint32_t ptr = rc->ptr;
+	const char *sym = rc->sym;
+	const Insertion *ins = rc->ins;
 	IR *ir = d->ir;
 	uint32_t fn = find_release(d, sym);
 
@@ -257,7 +335,10 @@ static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym,
 	IRFn *rf = ir->fns + fn;
 
 	if (rf->param_count > 1) {
-		make_release_wide(d, b, ptr, sym, fn);
+		RelCall wc = *rc;
+
+		wc.fn = fn;
+		make_release_wide(&wc);
 		return;
 	}
 	TypeId ht = ir->reg_types[ptr];
@@ -274,8 +355,15 @@ static void make_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym,
 		val = rel_addr_value(d, b, ptr, ht);
 	}
 	uint32_t skip = rel_guard(d, b, val, sym);
-	make_arg_ins(ir, b, val, 0);
-	make_call_ins(ir, b, fn, 1);
+
+	if ((rf->is_syn && !rf->is_pub)) {
+		uint32_t vals[1] = { val };
+
+		syn_clone_body(d, b, rf, syn_make_map(d, rf, vals, 1));
+	} else {
+		make_arg_ins(ir, b, val, 0);
+		make_call_ins(ir, b, fn, 1);
+	}
 	rel_label(d, b, skip);
 }
 
@@ -395,11 +483,31 @@ static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 	ld.data_type = elem;
 	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
 	sweep_jump(d, b, IR_JZ, val, lnext);
-	make_release(d, b, val, id->release_sym, ins);
+	RelCall rc = { .d = d, .b = b, .ptr = val };
+
+	rc.sym = id->release_sym;
+	rc.ins = ins;
+	make_release(&rc);
 	sweep_label(d, b, lnext);
 	sweep_bin(d, b, IR_ADD, idx, idx, one);
 	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
 	sweep_label(d, b, lend);
+}
+
+static uint32_t make_space2_base (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+	uint32_t desc = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, desc, ins->reg, ir->reg_types[ins->reg]);
+	uint32_t data = new_reg(ir, TYPE_i64);
+	IRInstr li = blank(IR_LD_PTR);
+	li.dst = data;
+	li.src1 = desc;
+	li.imm64 = 0;
+	li.data_type = TYPE_i64;
+	buf_push(ir, b, &li, IR_ORIGIN_NONE, NO_REG);
+	return data;
 }
 
 static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
@@ -407,7 +515,10 @@ static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident 
 	IR *ir = d->ir;
 	uint32_t addr = new_reg(ir, TYPE_i64);
 
-	make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	if (ins->space == 2)
+		addr = make_space2_base(d, b, ins);
+	else make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+
 	if (ins->off) {
 		uint32_t c = new_reg(ir, TYPE_i64);
 		uint32_t sum = new_reg(ir, TYPE_i64);
@@ -448,8 +559,13 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		if (id->may_null) make_destroy_guarded(d, b, id->destroy_sym, ptr);
 		else make_destroy(d, b, id->destroy_sym, ptr);
 	}
-	if (ident_owned(id) || (ins->edge && id->owned))
-		make_release(d, b, ptr, id->release_sym, ins);
+	if (ident_owned(id) || (ins->edge && id->owned)) {
+		RelCall rc = { .d = d, .b = b, .ptr = ptr };
+
+		rc.sym = id->release_sym;
+		rc.ins = ins;
+		make_release(&rc);
+	}
 }
 
 static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
@@ -494,7 +610,11 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	make_global_ins(ir, b, IR_LD_GLOBAL, val, ins->reg, t);
 	if (ident_destroy(id)) make_destroy(d, b, id->destroy_sym, val);
 	if (!ident_owned(id)) return;
-	make_release(d, b, val, id->release_sym, ins);
+	RelCall rc = { .d = d, .b = b, .ptr = val };
+
+	rc.sym = id->release_sym;
+	rc.ins = ins;
+	make_release(&rc);
 }
 
 static uint32_t make_defer_value (Destroyer *d, IRBuf *b, Insertion *ins, IRDefer *df)
@@ -545,7 +665,8 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 		uint32_t at = df->body_start + k;
 		IRInstr c = ir->instrs[at];
 
-		if (c.op == IR_LABEL) c.target = map[c.target];
+		if (c.op == IR_LABEL && c.target < map_count && map[c.target] != NO_LABEL)
+			c.target = map[c.target];
 		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
 				&& c.target < map_count && map[c.target] != NO_LABEL)
 			c.target = map[c.target];

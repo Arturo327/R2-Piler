@@ -377,11 +377,11 @@ static void h_make_field (CHeader *h, ASTNode *n, HFieldState *s, int depth)
 	}
 	if (f->bit_off > s->bit_pos) {
 		h_print_type(h, holder);
-		h_printf(h, " : %u; /* padding */\n", f->bit_off - s->bit_pos);
+		h_printf(h, " : %u; // padding\n", f->bit_off - s->bit_pos);
 		h_indent(h, depth);
 	}
 	h_print_type(h, holder);
-	h_printf(h, " %.*s : %u; /* bitfield layout is compiler-dependent */\n",
+	h_printf(h, " %.*s : %u; // bitfield layout is compiler-dependent\n",
 			(int)n->len, n->str, (unsigned)n->sym);
 	s->bit_pos = f->bit_off + (uint32_t)n->sym;
 }

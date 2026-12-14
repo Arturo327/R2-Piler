@@ -732,6 +732,24 @@ enum {
 	FAM_ASPRINTF
 };
 
+static int fam_mangled_match (const char *name, uint16_t len, const char *fam, uint32_t plen)
+{
+	for (uint32_t p = 1; p + plen <= len; p++) {
+		uint32_t num = 0;
+		if (memcmp(name + p, fam, plen)) continue;
+		if (name[p - 1] < '0' || name[p - 1] > '9') continue;
+		uint32_t q = p;
+		while (q > 0 && name[q - 1] >= '0' && name[q - 1] <= '9') q--;
+		if (q == 0 || name[q - 1] != '_') continue;
+		for (uint32_t i = q; i < p; i++)
+			num = num * 10 + (uint32_t)(name[i] - '0');
+		if (num != plen) continue;
+		uint32_t after = p + plen;
+		if (after == len || name[after] == '_') return 1;
+	}
+	return 0;
+}
+
 static int fam_kind (const char *name, uint16_t len)
 {
 	static const struct {
@@ -750,9 +768,9 @@ static int fam_kind (const char *name, uint16_t len)
 	for (uint32_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
 		uint32_t plen = (uint32_t)strlen(tab[i].name);
 
-		if (len < plen) continue;
-		if (memcmp(name + len - plen, tab[i].name, plen)) continue;
-		if (len == plen || (name[len - plen - 1] >= '0' && name[len - plen - 1] <= '9'))
+		if (len == plen && !memcmp(name, tab[i].name, plen))
+			return tab[i].kind;
+		if (fam_mangled_match(name, len, tab[i].name, plen))
 			return tab[i].kind;
 	}
 	return FAM_NONE;
@@ -1066,7 +1084,8 @@ static uint32_t syn_setup_fn (IR *ir, IRDefer *df, char *name)
 	fn.ret_type = TYPE_VOID;
 	fn.param_count = struct_eightbytes(df->var_type) ? struct_eightbytes(df->var_type)
 			: 1u + (uint32_t)type_dyn_rank(df->var_type);
-	fn.is_pub = 1;
+	fn.is_pub = ir->fns[df->fn].is_pub;
+	fn.is_syn = 1;
 	fn.no_tail = 1;
 	fn.decl = NO_NODE;
 	fn.destroy_sym = NO_SYMBOL;
@@ -1140,7 +1159,7 @@ static int create_syn_defers (Destroyer *d)
 		IRDefer *df = ir->defers + i;
 
 		if (!df->smart || !df->returns_value || df->direct_release) continue;
-		if (df->syn_fn != NO_REG || !ir->fns[df->fn].is_pub) continue;
+		if (df->syn_fn != NO_REG) continue;
 		IRFn *fn = ir->fns + df->fn;
 
 		if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)

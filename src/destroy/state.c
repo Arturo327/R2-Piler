@@ -240,19 +240,40 @@ int32_t global_ident (FnState *st, uint32_t g, uint32_t k)
 	return id;
 }
 
-const char *local_name (Destroyer *d, uint32_t reg, uint16_t *len)
+const char *local_name (FnState *st, uint32_t reg, uint16_t *len)
 {
-	SymbolTable *t = &d->sema->table;
+	if (reg >= st->nn || !st->reg_names || !st->reg_names[reg]) return NULL;
+	*len = st->reg_name_lens[reg];
+	return st->reg_names[reg];
+}
 
-	for (uint32_t i = 0; i < t->count; i++) {
-		Symbol *s = t->symbols + i;
+void setup_reg_names (FnState *st)
+{
+	IR *ir = st->ir;
+	uint32_t decl = st->fn->decl;
+	uint32_t sp = 0;
 
-		if (s->kind == SYMBOL_VAR && s->depth && s->ir_id == reg && s->name) {
-			*len = s->len;
-			return s->name;
+	if (!ir->ast || decl == NO_NODE || decl >= ir->ast->count) return;
+	uint32_t *stack = arena_alloc(ir->arena, sizeof(uint32_t) * ir->ast->count);
+	stack[sp++] = decl;
+	while (sp) {
+		uint32_t n = stack[--sp];
+		ASTNode *node = ir->ast->nodes + n;
+
+		if (node->sym != NO_SYMBOL) {
+			Symbol *s = ir->symtab->symbols + node->sym;
+
+			if ((s->kind == SYMBOL_VAR || s->kind == SYMBOL_PARAM)
+					&& s->depth && s->name && s->ir_id < st->nn
+					&& !st->reg_names[s->ir_id]) {
+				st->reg_names[s->ir_id] = s->name;
+				st->reg_name_lens[s->ir_id] = s->len;
+			}
 		}
+		for (uint32_t k = node->child; k != NO_NODE;
+				k = ir->ast->nodes[k].next_bro)
+			stack[sp++] = k;
 	}
-	return NULL;
 }
 
 const char *ident_name (FnState *st, int32_t id, uint16_t *len)
@@ -267,7 +288,7 @@ const char *ident_name (FnState *st, int32_t id, uint16_t *len)
 	}
 	for (uint32_t r = 0; r < st->nn; r++)
 		if (st->regs[r].prov == id || st->regs[r].derived == id) {
-			const char *name = local_name(st->d, r, len);
+			const char *name = local_name(st, r, len);
 
 			if (name) return name;
 		}
@@ -313,6 +334,115 @@ int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space)
 	return -1;
 }
 
+static uint32_t death_find_use (FnState *st, uint32_t from, uint32_t reg)
+{
+	IR *ir = st->ir;
+
+	for (uint32_t f = from + 1; f < st->bend; f++) {
+		IRInstr *in = ir->instrs + st->start + f;
+
+		if (in->op == IR_LABEL) return NO_NODE;
+		if (in->src1 == reg || in->src2 == reg
+				|| (in->op == IR_SELECT && in->cond == reg))
+			return f;
+		if (in->dst == reg) return NO_NODE;
+	}
+	return NO_NODE;
+}
+
+static int death_loc_match (IRInstr *ld, IRInstr *st)
+{
+	if (ld->op == IR_LD_GLOBAL)
+		return st->op == IR_STR_GLOBAL && st->target == ld->target;
+	if (ld->op == IR_LD_LOCAL)
+		return st->op == IR_STR_LOCAL && st->src1 == ld->src1
+				&& st->imm64 == ld->imm64;
+	if (ld->op == IR_LD_PTR)
+		return st->op == IR_STR_PTR && st->src1 == ld->src1
+				&& st->imm64 == ld->imm64;
+	return 0;
+}
+
+typedef struct DeathSlice {
+	FnState *st;
+	uint32_t f;
+	uint32_t fallback;
+	uint16_t line;
+	IRInstr *ld;
+} DeathSlice;
+
+static uint32_t death_slice_end (DeathSlice *ds)
+{
+	FnState *st = ds->st;
+	IR *ir = st->ir;
+	uint32_t e = ds->f;
+
+	while (e + 1 < st->bend) {
+		uint32_t at = st->start + e + 1;
+		uint32_t d = ir->instrs[st->start + e].dst;
+		uint32_t nf;
+
+		if (ir->instrs[at].op == IR_LABEL) break;
+		if (ir->instrs[st->start + e].op == IR_ARG) {
+			uint32_t g = e;
+
+			while (g < st->bend && ir->instrs[st->start + g].op == IR_ARG)
+				g++;
+			if (g >= st->bend || ir->instrs[st->start + g].line != ds->line)
+				break;
+			e = g;
+			continue;
+		}
+		if (ir->origins && ir->origins[at] == IR_ORIGIN_DEFER_CLONE) {
+			e++;
+			continue;
+		}
+		if (d == NO_REG) break;
+		nf = death_find_use(st, e, d);
+		if (nf == NO_NODE || ir->instrs[st->start + nf].line != ds->line) break;
+		e = nf;
+	}
+	if (e > ds->fallback && death_loc_match(ds->ld, ir->instrs + st->start + e))
+		return e;
+	return ds->fallback;
+}
+
+static void death_chain_advance (FnState *st, uint32_t *point)
+{
+	IR *ir = st->ir;
+	uint16_t line = ir->instrs[st->start + *point].line;
+	int changed = 1;
+
+	while (changed) {
+		changed = 0;
+		for (uint32_t d = st->bstart; d <= *point; d++) {
+			IRInstr *def = ir->instrs + st->start + d;
+
+			if (def->op != IR_LD_GLOBAL && def->op != IR_LD_PTR
+				&& def->op != IR_LD_LOCAL)
+				continue;
+			uint32_t reg = def->dst;
+			if (reg == NO_REG) continue;
+			uint32_t k = d + 1;
+
+			while (k <= *point && ir->instrs[st->start + k].dst != reg)
+				k++;
+			if (k <= *point) continue;
+			uint32_t f = death_find_use(st, *point, reg);
+			if (f == NO_NODE || ir->instrs[st->start + f].line != line)
+				continue;
+			DeathSlice ds = { .st = st, .f = f, .fallback = *point };
+			ds.line = line;
+			ds.ld = def;
+			uint32_t end = death_slice_end(&ds);
+			if (end > *point) {
+				*point = end;
+				changed = 1;
+			}
+		}
+	}
+}
+
 static void death_point (FnState *st, uint32_t u, uint32_t *point, uint8_t *before)
 {
 	*point = u;
@@ -323,6 +453,7 @@ static void death_point (FnState *st, uint32_t u, uint32_t *point, uint8_t *befo
 	}
 	while (*point + 1 < st->bend && st->ir->instrs[st->start + *point].op == IR_ARG)
 		(*point)++;
+	death_chain_advance(st, point);
 	uint8_t op = st->ir->instrs[st->start + *point].op;
 
 	if (op == IR_JMP || op == IR_JZ || op == IR_JNZ || op == IR_JMP_TBL
@@ -384,51 +515,67 @@ int has_live_alias (FnState *st, int32_t id)
 	return 0;
 }
 
-int add_defer_rows (FnState *st, RowSpec *r)
+typedef struct DeferRowCtx {
+	RowSpec *r;
+	int32_t id;
+	int32_t aid;
+	Ident *p;
+	uint32_t bc;
+	int releases;
+	int escapes;
+} DeferRowCtx;
+
+static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
+{
+	uint32_t idx = st->defer_list[s];
+	IRDefer *df = st->ir->defers + idx;
+
+	if (!df->smart) return 0;
+	if (st->snap_ident[s] != cx->id && st->snap_ident[s] != cx->aid) return 0;
+	if (cx->aid == cx->id && st->snap_ident[s] == cx->id
+			&& has_live_alias(st, cx->id))
+		return 0;
+	if (cx->aid != cx->id) {
+		if (st->snap_gen[s] != cx->p->alias_gen) return 0;
+	} else if (df->var_reg < st->nn
+			&& st->snap_gen[s] != st->root_gen[df->var_reg]) {
+		return 0;
+	}
+	if (cx->r->cell && cx->r->space != 2
+			&& type_kind(type_repr(df->var_type)) == TK_CLASS)
+		return 0;
+	if (defer_row_exists(st, idx, cx->id, cx->r->point, cx->r->before))
+		return 0;
+	add_row(st, cx->r);
+	if (st->d->insert_count == cx->bc) return 0;
+	st->d->inserts[st->d->insert_count - 1].defer = idx;
+	st->d->inserts[st->d->insert_count - 1].edge = cx->r->edge;
+	df->fired = 1;
+	if (df->body_releases) cx->releases = 1;
+	if (df->body_escapes) cx->escapes = 1;
+	cx->bc = st->d->insert_count;
+	return 1;
+}
+
+int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 {
 	Destroyer *d = st->d;
-	int32_t id = r->id;
-	uint8_t cell = r->cell;
-	uint32_t point = r->point;
-	uint8_t before = r->before;
-	uint8_t edge = r->edge;
-	Ident *p = d->idents + id;
-	int32_t aid = id;
 
+	if (blocked) *blocked = 0;
+	if (d->idents[r->id].escaped || d->idents[r->id].released) return 0;
+	int32_t aid = r->id;
 
-	if (p->escaped || p->released) return 0;
 	while (d->idents[aid].alias_of >= 0 && aid != d->idents[aid].alias_of)
 		aid = d->idents[aid].alias_of;
-	uint32_t bc = d->insert_count;
-	int releases = 0;
-	int escapes = 0;
+	DeferRowCtx cx = { .r = r, .id = r->id, .aid = aid, .p = d->idents + r->id };
 	int added = 0;
 
-	for (uint32_t s = 0; s < st->defer_n; s++) {
-		uint32_t idx = st->defer_list[s];
-		IRDefer *df = st->ir->defers + idx;
-
-		if (!df->smart) continue;
-		if (st->snap_ident[s] != id && st->snap_ident[s] != aid) continue;
-		if (aid == id && st->snap_ident[s] == id && has_live_alias(st, id)) continue;
-		if (aid != id) {
-			if (st->snap_gen[s] != p->alias_gen) continue;
-		} else if (df->var_reg < st->nn && st->snap_gen[s] != st->root_gen[df->var_reg])
-			continue;
-		if (cell && type_kind(type_repr(df->var_type)) == TK_CLASS) continue;
-		if (defer_row_exists(st, idx, id, point, before)) continue;
-		add_row(st, r);
-		if (d->insert_count == bc) continue;
-		d->inserts[d->insert_count - 1].defer = idx;
-		d->inserts[d->insert_count - 1].edge = edge;
-		df->fired = 1;
-		if (df->body_releases) releases = 1;
-		if (df->body_escapes) escapes = 1;
-		added++;
-		bc = d->insert_count;
-	}
-	if (releases) p->released = 1;
-	return (releases || escapes) ? 2 : added;
+	cx.bc = d->insert_count;
+	for (uint32_t s = 0; s < st->defer_n; s++)
+		added += add_defer_row_one(st, &cx, s);
+	if (cx.releases) d->idents[r->id].released = 1;
+	if (blocked) *blocked = (cx.releases || cx.escapes) != 0;
+	return added;
 }
 
 void add_insert (FnState *st, Death *dth)
@@ -450,11 +597,13 @@ void add_insert (FnState *st, Death *dth)
 	}
 	uint32_t bc = st->d->insert_count;
 	RowSpec rs = { .id = dth->ident, .reg = dth->reg, .cell = dth->cell,
-			.off = dth->off, .point = point, .before = before, .space = dth->space };
-	int fired = add_defer_rows(st, &rs);
+			.off = dth->off, .point = point, .before = before };
+	rs.space = dth->space;
+	int blocked = 0;
 
+	add_defer_rows(st, &rs, &blocked);
 	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
-	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (has_live_alias(st, dth->ident)) return;
 	add_row(st, &rs);
 	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)

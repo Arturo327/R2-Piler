@@ -171,23 +171,17 @@ void drop_empty_destroy (Destroyer *d)
 		if (d->inserts[i].fn == ir->destroy_fn) return;
 	if (ir->destroy_all_fn != NO_REG && ir->destroy_all_fn == ir->fn_count - 1
 			&& ir->destroy_fn == ir->fn_count - 2) {
-		const char *dsym = ir->fns[ir->destroy_fn].sym;
-		size_t dlen = strlen(dsym);
-
 		ir->instr_count = ir->fns[ir->destroy_fn].start;
 		ir->fn_count -= 2;
-		if (ir->global_count) {
-			IRGlobal *g = ir->globals + ir->global_count - 1;
-
-			if (g->len == dlen + 5 && !memcmp(g->name, dsym, dlen))
-				ir->global_count--;
-		}
+		if (ir->global_count && ir->destroy_done_global == ir->global_count - 1)
+			ir->global_count--;
 	} else if (ir->destroy_fn == ir->fn_count - 1) {
 		ir->instr_count = ir->fns[ir->destroy_fn].start;
 		ir->fn_count--;
 	}
 	ir->destroy_fn = NO_REG;
 	ir->destroy_all_fn = NO_REG;
+	ir->destroy_done_global = NO_REG;
 	ir->destroy_globs_point = 0;
 }
 

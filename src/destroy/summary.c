@@ -432,7 +432,7 @@ static void check_contract_defer (FnState *st, uint32_t idx)
 
 	if (!df->smart || !df->returns_value || df->warned) return;
 	const char *deduced = defer_release_name(st->d, idx);
-	if (!deduced && fn->is_pub) deduced = defer_syn_name(st->d, idx, df);
+	if (!deduced) deduced = defer_syn_name(st->d, idx, df);
 	if (!deduced) return;
 	const char *expl = contract_defer_expl(st, df, &is_param);
 	if (!expl || strcmp(expl, deduced) == 0) return;
@@ -654,6 +654,39 @@ static void analyze_defer_bodies (FnState *st)
 	st->record = saved;
 }
 
+static void analyze_cap_warn (Destroyer *d, uint32_t f, IRFn *fn)
+{
+	if (!d->cap_warned || f >= d->cap_warned_n || d->cap_warned[f]) return;
+	uint16_t line = fn->decl != NO_NODE && fn->decl < d->ir->ast->count
+			? d->ir->ast->nodes[fn->decl].line : 1;
+
+	d->cap_warned[f] = 1;
+	error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+			"function '%.*s' is too large for destruction analysis;"
+			" automatic destruction skipped", (int)fn->len, fn->name);
+}
+
+static void analyze_setup_blocks (FnState *st)
+{
+	destroy_build_preds(st);
+	for (uint32_t b = 0; b < st->block_n; b++) {
+		uint32_t lo = st->cfg.blocks[b].start - st->start;
+		uint32_t hi = lo + st->cfg.blocks[b].count;
+
+		for (uint32_t k = lo; k < hi; k++) st->block_of[k] = b;
+	}
+}
+
+static void analyze_reset_defers (Destroyer *d, uint32_t f)
+{
+	for (uint32_t i = 0; i < d->ir->defer_count; i++) {
+		if (d->ir->defers[i].fn != f) continue;
+		d->ir->defers[i].fired = 0;
+		d->ir->defers[i].snap_seen = 0;
+		d->ir->defers[i].snap_id = NO_REG;
+	}
+}
+
 int analyze_body (Destroyer *d, uint32_t f, int summary)
 {
 	IRFn *fn = d->ir->fns + f;
@@ -671,35 +704,16 @@ int analyze_body (Destroyer *d, uint32_t f, int summary)
 	st.ident_mark = d->ident_count;
 	setup_cfg(&st);
 	if (!alloc_states(&st)) {
-		if (d->cap_warned && f < d->cap_warned_n && !d->cap_warned[f]) {
-			uint16_t line = fn->decl != NO_NODE && fn->decl < d->ir->ast->count
-					? d->ir->ast->nodes[fn->decl].line : 1;
-
-			d->cap_warned[f] = 1;
-			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
-					"function '%.*s' is too large for destruction analysis;"
-					" automatic destruction skipped", (int)fn->len, fn->name);
-		}
+		analyze_cap_warn(d, f, fn);
 		return 0;
 	}
-	destroy_build_preds(&st);
-	for (uint32_t b = 0; b < st.block_n; b++) {
-		uint32_t lo = st.cfg.blocks[b].start - st.start;
-		uint32_t hi = lo + st.cfg.blocks[b].count;
-
-		for (uint32_t k = lo; k < hi; k++) st.block_of[k] = b;
-	}
+	analyze_setup_blocks(&st);
 	set_ret_class(&st);
+	setup_reg_names(&st);
 	setup_params(&st, summary);
 	scan_fnptrs(&st);
 	if (summary) setup_ret(&st);
-	if (!summary)
-		for (uint32_t i = 0; i < d->ir->defer_count; i++)
-			if (d->ir->defers[i].fn == f) {
-				d->ir->defers[i].fired = 0;
-				d->ir->defers[i].snap_seen = 0;
-				d->ir->defers[i].snap_id = NO_REG;
-			}
+	if (!summary) analyze_reset_defers(d, f);
 	solve_fn(&st);
 	analyze_defer_bodies(&st);
 	if (summary == 2) {

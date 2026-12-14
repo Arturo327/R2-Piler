@@ -17,7 +17,7 @@ static int defer_slot_cell (FnState *st, CellRef *c, uint32_t s, int32_t src_id)
 	RowSpec rs = { .id = st->snap_ident[s], .reg = (uint32_t)root,
 			.cell = 1, .off = off, .point = k, .before = 1, .space = space };
 
-	add_defer_rows(st, &rs);
+	add_defer_rows(st, &rs, NULL);
 	st->root_gen[df->var_reg]++;
 	return 1;
 }
@@ -53,7 +53,7 @@ static void defer_slot_one (FnState *st, IRInstr *in, CellRef *c, uint32_t s)
 		RowSpec rs = { .id = st->snap_ident[s], .reg = (uint32_t)root,
 				.cell = 1, .point = k, .before = 1 };
 
-		add_defer_rows(st, &rs);
+		add_defer_rows(st, &rs, NULL);
 		st->root_gen[df->var_reg]++;
 	}
 }
@@ -138,7 +138,6 @@ static int32_t slice_elem_source (FnState *st, IRInstr *in, CellRef *c)
 	uint8_t space = c->space;
 	int32_t sroot = st->regs[in->src2].load_root;
 	int32_t tid = -1;
-	Ident *tp;
 
 	root = slice_elem_root(st, in, root, &space);
 	if (root < 0) return -1;
@@ -148,63 +147,91 @@ static int32_t slice_elem_source (FnState *st, IRInstr *in, CellRef *c)
 	if (type_kind(slice_elem_type(st, root)) != TK_CLASS) return -1;
 	if (sroot >= 0 && (uint32_t)sroot < st->nn) tid = st->root_init[sroot];
 	if (tid < 0) return -1;
-	tp = st->d->idents + tid;
+	Ident *tp = st->d->idents + tid;
 	if (!tp->inited || tp->destroy_sym == NO_SYMBOL) return -1;
 	if (st->regs[in->src1].dyn_off) {
 		slice_elem_dyn(st, in, root);
+		tp->escaped = 1;
+		tp->returned = 1;
 		return -2;
 	}
 	return tid;
 }
 
+typedef struct SliceCopy {
+	int32_t root;
+	int64_t off;
+	int64_t eoff;
+	uint32_t k;
+	int32_t sroot;
+	uint8_t space;
+	TypeId leaf;
+	Ident *tp;
+} SliceCopy;
+
+static int slice_elem_install (FnState *st, SliceCopy *cp)
+{
+	int32_t at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
+
+	if (at >= 0 && (int32_t)st->cells[at].src_root == cp->sroot) {
+		st->cells[at].use_k = cp->k;
+		touch_ident(st, (int32_t)st->cells[at].ident, cp->k);
+		return 1;
+	}
+	int32_t id = cp->k < st->count ? st->root_site[cp->k] : -1;
+
+	if (at >= 0 && (int32_t)st->cells[at].ident != id)
+		kill_cell(st, (uint32_t)cp->root, cp->eoff, cp->k, cp->space);
+	if (id < 0) {
+		id = new_ident(st, IDENT_STACK, cp->k, (uint32_t)cp->root);
+		if (id < 0) return 1;
+		if (cp->k < st->count) st->root_site[cp->k] = id;
+	}
+	Ident *p = st->d->idents + id;
+
+	p->owned = 1;
+	p->inited = 1;
+	p->escaped = 0;
+	p->released = 0;
+	p->dropped = 0;
+	p->returned = 0;
+	p->destroy_sym = cp->tp->destroy_sym;
+	p->cell_type = cp->leaf;
+	CellRef cell = { .root = (uint32_t)cp->root, .off = cp->eoff, .id = id };
+	cell.k = cp->k;
+	cell.space = cp->space;
+	put_cell(st, &cell);
+	at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
+	if (at >= 0) st->cells[at].src_root = (uint32_t)cp->sroot;
+	touch_ident(st, id, cp->k);
+	uint16_t nlen = 0;
+
+	if (!local_name(st, (uint32_t)cp->sroot, &nlen)) {
+		cp->tp->escaped = 1;
+		cp->tp->returned = 1;
+	}
+	return 1;
+}
+
 static int slice_elem_copy (FnState *st, IRInstr *in, CellRef *c)
 {
-	int32_t root = (int32_t)c->root;
-	int64_t off = c->off;
-	uint8_t space = c->space;
-	uint32_t k = c->k;
-	int32_t sroot = st->regs[in->src2].load_root;
 	int32_t tid = slice_elem_source(st, in, c);
-	Ident *tp;
-	int64_t esz;
-	int64_t eoff;
-	int32_t at;
-	int32_t id;
-	Ident *p;
 
 	if (tid == -2) return 1;
 	if (tid < 0) return 0;
-	root = (int32_t)c->root;
-	space = c->space;
-	tp = st->d->idents + tid;
-	TypeId leaf = slice_elem_type(st, root);
-	esz = types[leaf].size;
-	eoff = off - st->regs[in->src2].load_off;
-	if (!esz || eoff < 0 || eoff % esz) return 0;
-	at = find_cell(st, (uint32_t)root, eoff, space);
-	if (at >= 0 && (int32_t)st->cells[at].src_root == sroot) {
-		st->cells[at].use_k = k;
-		touch_ident(st, (int32_t)st->cells[at].ident, k);
-		return 1;
-	}
-	if (at >= 0) kill_cell(st, (uint32_t)root, eoff, k, space);
-	id = new_ident(st, IDENT_STACK, k, (uint32_t)root);
-	if (id < 0) return 1;
-	p = st->d->idents + id;
-	p->owned = 1;
-	p->inited = 1;
-	p->destroy_sym = tp->destroy_sym;
-	put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = eoff, .id = id, .k = k, .space = space });
-	at = find_cell(st, (uint32_t)root, eoff, space);
-	if (at >= 0) st->cells[at].src_root = (uint32_t)sroot;
-	touch_ident(st, id, k);
-	uint16_t nlen = 0;
+	SliceCopy cp;
 
-	if (!local_name(st->d, (uint32_t)sroot, &nlen)) {
-		tp->escaped = 1;
-		tp->returned = 1;
-	}
-	return 1;
+	cp.root = (int32_t)c->root;
+	cp.space = c->space;
+	cp.k = c->k;
+	cp.sroot = st->regs[in->src2].load_root;
+	cp.tp = st->d->idents + tid;
+	cp.leaf = slice_elem_type(st, cp.root);
+	int64_t esz = types[cp.leaf].size;
+
+	cp.eoff = c->off - st->regs[in->src2].load_off;
+	if (!esz || cp.eoff < 0 || cp.eoff % esz) return 0;
+	return slice_elem_install(st, &cp);
 }
 
 static void store_resolve_root (FnState *st, IRInstr *in, CellRef *c)
@@ -332,20 +359,35 @@ static void store_reassign_root (FnState *st, int32_t root, uint32_t k)
 	st->root_gen[root]++;
 }
 
+static int32_t sret_whole_snap (FnState *st, IRInstr *in)
+{
+	int32_t did = defer_return_snap(st, in->src2);
+
+	if (did >= 0 || !(in->src2 < st->nn)) return did;
+	Repr *src = st->regs + in->src2;
+	if (src->load_root < 0 || src->load_off != 0) return -1;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (df->smart && !df->cell_target && st->snap_ident[s] >= 0
+				&& (int32_t)df->var_reg == src->load_root)
+			return (int32_t)st->snap_ident[s];
+	}
+	return -1;
+}
+
 static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 {
 	if (!(root == ALIAS_SRET && in->src2 < st->nn)) return;
 	if (st->summary) {
 		int32_t rid = value_ident(st, in->src2);
-		int32_t did = defer_snap_by_reg(st, in->src2);
+		int32_t did = sret_whole_snap(st, in);
 
 		if (did >= 0) rid = did;
 		for (uint32_t i = 0; i < st->ret_n; i++) {
-			int32_t pid;
-
 			if ((int64_t)st->ret_offs[i] != off) continue;
-			pid = cell_at_value(st, in->src2);
-			if (rid >= 0) ret_track(st, i, rid);
+			int32_t pid = cell_at_value(st, in->src2);
+			if (rid >= 0) ret_track(st, i, rid, did >= 0 && rid == did);
 			if (pid >= 0) ret_track_pointee(st, i, pid);
 		}
 	} else if (st->regs[in->src2].load_root >= 0
@@ -356,7 +398,7 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 		if (did >= 0) st->d->idents[did].escaped = 1;
 	}
 	{
-		int32_t did = defer_snap_by_reg(st, in->src2);
+		int32_t did = sret_whole_snap(st, in);
 
 		if (did >= 0) st->d->idents[did].escaped = 1;
 	}

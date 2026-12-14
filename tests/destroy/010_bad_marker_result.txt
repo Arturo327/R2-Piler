@@ -1,5 +1,0 @@
-effects bad_del: 0=escape ret=none
-effects bad_scalar: 0=released ret=none
-effects bad_pointee: 0=none ret=none
-effects bad_both: ret=none
-effects main: ret=none

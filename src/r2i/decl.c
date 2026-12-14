@@ -274,6 +274,7 @@ void r2i_make_decls (R2i *r)
 		IRDefer *df = r->ir->defers + i;
 
 		if (!df->smart || df->syn_fn == NO_REG) continue;
+		if (!r->ir->fns[df->fn].is_pub) continue;
 		r2i_printf(r, "pub fn %s (%.*s : ", r->ir->fns[df->syn_fn].sym,
 				(int)df->var_len, df->var_name);
 		r2i_print_type(r, df->var_type);

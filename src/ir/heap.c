@@ -153,8 +153,6 @@ int destroy_has_self (IR *ir, uint32_t sym)
 static void gen_destroy_call (IR *ir, uint32_t sym, uint32_t ptr)
 {
 	if (sym == NO_SYMBOL) return;
-	/* A destructor without `self` ignores the extra argument, but passing it
-	 * lets the destroyer associate the call with the value being dropped. */
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->symtab->symbols[sym].ir_id, 1, TYPE_VOID);
 }

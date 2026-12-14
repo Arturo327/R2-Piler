@@ -96,6 +96,27 @@ int32_t defer_snap_by_reg (FnState *st, uint32_t reg)
 	return -1;
 }
 
+static int defer_reg_is_value (FnState *st, IRDefer *df, int32_t snap, uint32_t reg)
+{
+	if (reg >= st->nn || st->regs[reg].dead || snap < 0) return 0;
+	if (type_repr(st->fn->reg_types[reg]) != type_repr(df->var_type)) return 0;
+	Repr *r = st->regs + reg;
+	if (r->prov == snap || r->derived == snap) return 1;
+	if (reg == df->var_reg && st->root_init[reg] == snap) return 1;
+	return 0;
+}
+
+int32_t defer_return_snap (FnState *st, uint32_t reg)
+{
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (df->smart && defer_reg_is_value(st, df, (int32_t)st->snap_ident[s], reg))
+			return (int32_t)st->snap_ident[s];
+	}
+	return -1;
+}
+
 static uint32_t agg_root_reg (FnState *st, int32_t id, uint32_t reg)
 {
 	Ident *p = st->d->idents + id;
@@ -410,11 +431,18 @@ static int root_alias_live (FnState *st, uint32_t root)
 	return 0;
 }
 
-static int ident_row_exists (FnState *st, int32_t id)
+static int ident_row_in_block (FnState *st, uint32_t b, int32_t id)
 {
-	for (uint32_t i = 0; i < st->d->insert_count; i++)
-		if (st->d->inserts[i].fn == st->fidx && (int32_t)st->d->inserts[i].ident == id)
+	uint32_t lo = st->cfg.blocks[b].start - st->start;
+	uint32_t hi = lo + st->cfg.blocks[b].count;
+
+	for (uint32_t i = 0; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn == st->fidx && (int32_t)in->ident == id
+				&& in->point >= lo && in->point < hi)
 			return 1;
+	}
 	return 0;
 }
 
@@ -435,7 +463,7 @@ static void clear_dead_roots (FnState *st, uint32_t b)
 				break;
 			}
 		if (st->root_init[r] < 0) continue;
-		if (!ident_row_exists(st, st->root_init[r])) {
+		if (!ident_row_in_block(st, b, st->root_init[r])) {
 			RowSpec rs = { .id = st->root_init[r], .reg = r, .owns = 1,
 					.point = st->use_k[r] };
 
@@ -522,7 +550,7 @@ static int edge_place_rows (FnState *st, RowSpec *rs)
 		added++;
 	}
 	rs->edge = 1;
-	if (add_defer_rows(st, rs)) added++;
+	if (add_defer_rows(st, rs, NULL)) added++;
 	return added;
 }
 
@@ -724,11 +752,13 @@ static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
 	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
 	uint32_t bc = st->d->insert_count;
 	RowSpec rs = { .id = dth->ident, .reg = dth->reg, .cell = dth->cell,
-			.off = dth->off, .point = bstart, .before = ebefore, .space = dth->space };
-	int fired = add_defer_rows(st, &rs);
+			.off = dth->off, .point = bstart, .before = ebefore };
+	rs.space = dth->space;
+	int blocked = 0;
 
+	add_defer_rows(st, &rs, &blocked);
 	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
-	if (fired == 2 || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (st->d->idents[dth->ident].in_container) return;
 	add_row(st, &rs);
 	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)

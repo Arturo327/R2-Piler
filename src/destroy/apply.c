@@ -353,10 +353,10 @@ void touch_reg (FnState *st, uint32_t reg, uint32_t k)
 	if (r->alias >= 0) touch_root(st, (uint32_t)r->alias, k);
 	if (warn_id >= 0 && !st->d->idents[warn_id].name) {
 		uint16_t len = 0;
-		const char *name = local_name(st->d, reg, &len);
+		const char *name = local_name(st, reg, &len);
 
 		if (!name && r->load_root >= 0)
-			name = local_name(st->d, (uint32_t)r->load_root, &len);
+			name = local_name(st, (uint32_t)r->load_root, &len);
 		if (name) {
 			st->d->idents[warn_id].name = name;
 			st->d->idents[warn_id].name_len = len;
@@ -409,7 +409,7 @@ static void defer_move_fire (FnState *st, uint32_t dst, uint32_t src, uint32_t k
 		if (alias_alive) continue;
 		RowSpec rs = { .id = st->snap_ident[s], .reg = dst, .point = k, .before = 1 };
 
-		add_defer_rows(st, &rs);
+		add_defer_rows(st, &rs, NULL);
 		st->root_gen[dst]++;
 	}
 }

@@ -1,0 +1,7 @@
+tests/sema/224_defer_top_block_var_src.r2:2:13: ERROR: a top-level 'defer' body cannot declare variables
+      2 | defer { var t : i64 = 3; note(); }
+        |             ^
+tests/sema/224_defer_top_block_var_src.r2:2:13: WARNING: unused variable 't'
+      2 | defer { var t : i64 = 3; note(); }
+        |             ^
+1 error, 1 warning

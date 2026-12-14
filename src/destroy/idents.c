@@ -14,7 +14,7 @@ void make_heap_ident (FnState *st, uint32_t reg, uint32_t k)
 
 void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 {
-	int32_t id = st->root_ids[root];
+	int32_t id = k < st->count ? st->root_site[k] : -1;
 	int32_t old = st->root_init[root];
 
 	if (old >= 0 && !st->d->idents[old].dropped && !st->d->idents[old].escaped
@@ -35,14 +35,22 @@ void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 	if (id < 0) {
 		id = new_ident(st, IDENT_STACK, k, root);
 		if (id < 0) return;
-		st->root_ids[root] = id;
+		if (k < st->count) st->root_site[k] = id;
 	}
+	st->root_ids[root] = id;
 	Ident *p = st->d->idents + id;
 
 	p->inited = 1;
 	p->dropped = 0;
+	p->escaped = 0;
+	p->released = 0;
+	p->returned = 0;
+	p->unproven = 0;
+	p->may_released = 0;
+	p->may_null = 0;
 	p->exit_scheduled = 0;
 	p->alias_of = -1;
+	p->alias_gen = 0;
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
 	st->root_init[root] = id;
 	touch_ident(st, id, k);
@@ -173,8 +181,6 @@ void mark_live (FnState *st, int32_t id)
 		if ((int32_t)st->cells[i].ident == id) st->cells[i].dead = 0;
 }
 
-/* A reinitializer (reset) lowers to destroy + init: the destroy must not emit
- * the free of a value that the following init keeps alive. */
 void purge_inserts (FnState *st, int32_t id)
 {
 	Destroyer *d = st->d;

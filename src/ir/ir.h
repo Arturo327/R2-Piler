@@ -135,6 +135,7 @@ typedef struct IRFn {
 	uint8_t is_extern;
 	uint8_t is_pub;
 	uint8_t is_destroy;
+	uint8_t is_syn;
 	uint8_t no_tail;
 } IRFn;
 
@@ -362,6 +363,7 @@ typedef struct IR {
 	uint32_t defer_stack_cap;
 	uint32_t destroy_fn;
 	uint32_t destroy_all_fn;
+	uint32_t destroy_done_global;
 	uint32_t cur_fn;
 	uint8_t defer_expanded;
 

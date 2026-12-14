@@ -197,6 +197,7 @@ static void init_buffers (IR *ir, Arena *arena)
 	ir->defer_stack_cap = 0;
 	ir->destroy_fn = NO_REG;
 	ir->destroy_all_fn = NO_REG;
+	ir->destroy_done_global = NO_REG;
 	ir->cur_fn = NO_REG;
 	ir->defer_expanded = 0;
 

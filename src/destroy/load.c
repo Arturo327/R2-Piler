@@ -150,27 +150,47 @@ void handle_load (FnState *st, IRInstr *in, uint32_t k)
 		load_no_cell(st, in, &c, k);
 }
 
+static int class_copy_reuse (FnState *st, int32_t root, int32_t srcroot, uint32_t k, int32_t id)
+{
+	int32_t cid = k < st->count ? st->root_site[k] : -1;
+
+	if (cid < 0 || st->d->idents[cid].alias_of != id
+			|| st->d->idents[cid].alias_gen != st->root_gen[srcroot])
+		return 0;
+	st->root_ids[root] = cid;
+	st->root_init[root] = cid;
+	st->d->idents[cid].escaped = 0;
+	st->d->idents[cid].dropped = 0;
+	st->regs[root].prov = cid;
+	touch_ident(st, cid, k);
+	return 1;
+}
+
 static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k, int32_t id)
 {
 	if (root < 0 || !(src < st->nn)) return 0;
 	int32_t srcroot = st->regs[src].load_root;
+
 	if (srcroot < 0 || srcroot == root) return 0;
 	if (type_kind(st->fn->reg_types[root]) != TK_CLASS) return 0;
 	if (type_kind(st->fn->reg_types[srcroot]) != TK_CLASS) return 0;
 	if (st->fn->reg_types[root] != st->fn->reg_types[srcroot]) return 0;
 	if (st->root_init[srcroot] < 0) return 0;
 	if (id < 0) id = st->root_init[srcroot];
-	int32_t cid = st->root_ids[root];
-	if (cid >= 0 && st->d->idents[cid].alias_of < 0 && st->root_init[root] == cid
-			&& (!st->record || has_live_alias(st, cid)))
+	if (class_copy_reuse(st, root, srcroot, k, id)) return 1;
+	int32_t cur = st->root_ids[root];
+
+	if (cur >= 0 && st->d->idents[cur].alias_of < 0 && st->root_init[root] == cur
+			&& (!st->record || has_live_alias(st, cur)))
 		return 0;
-	if (cid < 0) {
-		cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
-		if (cid < 0) return 0;
-		st->root_ids[root] = cid;
-	}
+	int32_t cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
+
+	if (cid < 0) return 0;
+	if (k < st->count) st->root_site[k] = cid;
+	st->root_ids[root] = cid;
 	Ident *cp = st->d->idents + cid;
 	Ident *sp = st->d->idents + id;
+
 	cp->alias_of = id;
 	cp->alias_gen = st->root_gen[srcroot];
 	cp->destroy_sym = sp->destroy_sym;
@@ -178,9 +198,15 @@ static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k
 	cp->dropped = 0;
 	cp->escaped = 0;
 	cp->released = 0;
+	cp->returned = 0;
+	cp->unproven = 0;
+	cp->may_released = 0;
 	cp->exit_scheduled = 0;
 	st->root_init[root] = cid;
-	put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = 0, .id = cid, .k = k, .space = 0 });
+	CellRef cell = { .root = (uint32_t)root, .off = 0, .id = cid, .k = k };
+
+	cell.space = 0;
+	put_cell(st, &cell);
 	st->regs[root].prov = cid;
 	touch_ident(st, cid, k);
 	return 1;
@@ -418,13 +444,13 @@ static void ret_list_add (FnState *st, uint32_t i, int32_t id, int pointee)
 	list[(*pn)++] = code;
 }
 
-void ret_track (FnState *st, uint32_t i, int32_t id)
+void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 {
 	if (i >= st->ret_n) return;
 	if (st->ret_ids[i] == RET_UNSET) st->ret_ids[i] = id;
 	else if (st->ret_ids[i] != id) st->ret_ids[i] = RET_CONFLICT;
 	ret_list_add(st, i, id, 0);
-	if (id < 0) return;
+	if (id < 0 || !is_value) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df;
 
