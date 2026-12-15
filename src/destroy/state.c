@@ -169,6 +169,12 @@ IdentVol *ident_vol_snap (FnState *st, uint32_t *n)
 		v->warned = p->warned;
 		v->unproven = p->unproven;
 		v->exit_scheduled = p->exit_scheduled;
+		v->returned = p->returned;
+		v->may_null = p->may_null;
+		v->may_released = p->may_released;
+		v->pointee_owned = p->pointee_owned;
+		v->in_container = p->in_container;
+		v->escape_why = p->escape_why;
 	}
 	return snap;
 }
@@ -181,6 +187,12 @@ static void ident_vol_zero (Ident *p)
 	p->warned = 0;
 	p->unproven = 0;
 	p->exit_scheduled = 0;
+	p->returned = 0;
+	p->may_null = 0;
+	p->may_released = 0;
+	p->pointee_owned = 0;
+	p->in_container = 0;
+	p->escape_why = 0;
 }
 
 void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
@@ -202,11 +214,18 @@ void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
 		p->warned = v->warned;
 		p->unproven = v->unproven;
 		p->exit_scheduled = v->exit_scheduled;
+		p->returned = v->returned;
+		p->may_null = v->may_null;
+		p->may_released = v->may_released;
+		p->pointee_owned = v->pointee_owned;
+		p->in_container = v->in_container;
+		p->escape_why = v->escape_why;
 	}
 }
 
 void touch_root (FnState *st, uint32_t root, uint32_t k)
 {
+	if (!(root < st->nn)) return;
 	int32_t id = st->root_init[root];
 
 	if (id >= 0) touch_ident(st, id, k);
@@ -218,6 +237,7 @@ void touch_root (FnState *st, uint32_t root, uint32_t k)
 
 void escape_root (FnState *st, uint32_t root)
 {
+	if (!(root < st->nn)) return;
 	if (st->root_init[root] >= 0) st->d->idents[st->root_init[root]].escaped = 1;
 	for (uint32_t i = 0; i < st->ncell; i++)
 		if (st->cells[i].root == root) st->d->idents[st->cells[i].ident].escaped = 1;
@@ -308,7 +328,7 @@ void setup_reg_names (FnState *st)
 	uint32_t sp = 0;
 
 	if (!ir->ast || decl == NO_NODE || decl >= ir->ast->count) return;
-	uint32_t *stack = arena_alloc(ir->arena, sizeof(uint32_t) * ir->ast->count);
+	uint32_t *stack = arena_alloc(ir->arena, sizeof(uint32_t) * (ir->ast->count + 1));
 	stack[sp++] = decl;
 	while (sp) {
 		uint32_t n = stack[--sp];
@@ -927,19 +947,19 @@ void field_rec_add (FnState *st, FieldRecSpec *r)
 	const char *release = r->release;
 	uint32_t destroy = r->destroy;
 	if (!st->summary) return;
-	for (uint32_t i = 0; i < st->frec_n; i++)
-		if (st->frec_kind[i] == kind && st->frec_slot[i] == slot
-				&& st->frec_off[i] == off)
+	for (uint32_t i = 0; i < st->sum.frec_n; i++)
+		if (st->sum.frec_kind[i] == kind && st->sum.frec_slot[i] == slot
+				&& st->sum.frec_off[i] == off)
 			return;
-	if (st->frec_n >= FIELD_REC_CAP) return;
-	uint32_t i = st->frec_n++;
+	if (st->sum.frec_n >= FIELD_REC_CAP) return;
+	uint32_t i = st->sum.frec_n++;
 
-	st->frec_kind[i] = kind;
-	st->frec_slot[i] = slot;
-	st->frec_off[i] = off;
-	st->frec_type[i] = type;
-	st->frec_release[i] = release;
-	st->frec_destroy[i] = destroy;
+	st->sum.frec_kind[i] = kind;
+	st->sum.frec_slot[i] = slot;
+	st->sum.frec_off[i] = off;
+	st->sum.frec_type[i] = type;
+	st->sum.frec_release[i] = release;
+	st->sum.frec_destroy[i] = destroy;
 }
 
 TypeId field_type_at (FnState *st, uint32_t root, int64_t off)
@@ -1107,20 +1127,20 @@ int32_t cell_at_value (FnState *st, uint32_t reg)
 
 void track_param_pointee (FnState *st, int32_t slot, int32_t id)
 {
-	if (slot < 0 || !st->param_pointee_ids) return;
-	if (st->param_pointee_ids[slot] == -1) st->param_pointee_ids[slot] = id;
-	else if (st->param_pointee_ids[slot] != id) st->param_pointee_ids[slot] = -2;
+	if (slot < 0 || !st->sum.param_pointee_ids) return;
+	if (st->sum.param_pointee_ids[slot] == -1) st->sum.param_pointee_ids[slot] = id;
+	else if (st->sum.param_pointee_ids[slot] != id) st->sum.param_pointee_ids[slot] = -2;
 }
 
 int param_pointee_lazy (FnState *st, uint32_t root, int64_t off, uint32_t dst, uint32_t k)
 {
 	int32_t slot = param_slot_of(st, root);
 
-	if (!st->summary || slot < 0 || st->param_pointee_ids[slot] != -1) return 0;
+	if (!st->summary || slot < 0 || st->sum.param_pointee_ids[slot] != -1) return 0;
 	int32_t id = new_ident(st, IDENT_PARAM, k, root);
 
 	if (id < 0) return 0;
-	st->param_pointee_ids[slot] = id;
+	st->sum.param_pointee_ids[slot] = id;
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 1 });
 	if (dst < st->nn) {
 		st->regs[dst].prov = id;

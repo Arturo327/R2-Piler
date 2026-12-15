@@ -714,11 +714,11 @@ static void alloc_state_tables (FnState *st)
 	}
 }
 
-static void alloc_elem_ids (FnState *st)
+static int compute_elem_stride (FnState *st)
 {
-	IR *ir = st->ir;
 	int any_class_elem = 0;
 
+	st->elem_stride = 0;
 	for (uint32_t r = 0; r < st->nn; r++) {
 		TypeId t = st->fn->reg_types[r];
 		uint32_t leaves = 1;
@@ -734,8 +734,73 @@ static void alloc_elem_ids (FnState *st)
 		}
 	}
 	if (!st->elem_stride) st->elem_stride = 1;
-	st->elem_ids = any_class_elem
-			? alloc_minus1(ir, st->nn * st->elem_stride) : NULL;
+	return any_class_elem;
+}
+
+static void alloc_elem_ids (FnState *st)
+{
+	st->elem_ids = compute_elem_stride(st)
+			? alloc_minus1(st->ir, st->nn * st->elem_stride) : NULL;
+}
+
+static uint32_t state_pcell_stride (FnState *st)
+{
+	IR *ir = st->ir;
+	uint32_t stride = 1;
+
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = ir->instrs + st->start + k;
+
+		if (in->op == IR_CALL && in->target < ir->fn_count
+				&& ir->fns[in->target].param_count > stride)
+			stride = ir->fns[in->target].param_count;
+	}
+	return stride;
+}
+
+static uint32_t state_defer_count (FnState *st)
+{
+	IR *ir = st->ir;
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++)
+		if (ir->defers[i].fn == st->fidx) n++;
+	return n;
+}
+
+static uint64_t state_bytes (FnState *st)
+{
+	uint32_t ret_stride = st->d->ret_stride_max;
+	uint32_t fn_rets = fn_ret_count(st->ir, st->fn);
+	uint32_t pcell_stride = state_pcell_stride(st);
+	uint32_t defers = state_defer_count(st);
+	int any_elem = compute_elem_stride(st);
+	uint64_t count = st->count ? st->count : 1;
+	uint64_t field_cap = 64;
+
+	if (ret_stride < fn_rets) ret_stride = fn_rets;
+	if (!ret_stride) ret_stride = 1;
+	while (field_cap < (uint64_t)st->nn * 2 + 16) field_cap *= 2;
+	uint64_t bytes = (uint64_t)st->block_n * (sizeof(BlockState)
+			+ 3 * sizeof(Cell) * CELL_CAP + sizeof(uint8_t) * 2
+			+ sizeof(uint32_t));
+	bytes += (uint64_t)st->block_n * st->nn
+			* (3 * sizeof(Repr) + 2 * sizeof(uint32_t) + 2 * sizeof(int32_t));
+	bytes += (uint64_t)st->nn * (sizeof(Repr) + sizeof(char *)
+			+ sizeof(uint16_t) + sizeof(uint8_t) + 4 * sizeof(uint32_t)
+			+ 3 * sizeof(int32_t));
+	bytes += count * (6 * sizeof(int32_t) + sizeof(Pending)
+			+ (uint64_t)ret_stride * sizeof(int32_t)
+			+ (uint64_t)pcell_stride * sizeof(int32_t));
+	bytes += field_cap * (sizeof(int32_t) + sizeof(uint32_t) + sizeof(int64_t));
+	if (any_elem) bytes += (uint64_t)st->nn * st->elem_stride * sizeof(int32_t);
+	bytes += sizeof(Cell) * CELL_CAP;
+	bytes += (uint64_t)defers * (4 * sizeof(uint32_t) + sizeof(int32_t)
+			+ sizeof(uint8_t) + 4 * sizeof(void *));
+	bytes += (uint64_t)defers * st->nn
+			* (sizeof(Repr) + sizeof(uint32_t) + sizeof(int32_t));
+	bytes += (uint64_t)defers * sizeof(Cell) * CELL_CAP;
+	return bytes;
 }
 
 static void alloc_state_ids (FnState *st)
@@ -755,14 +820,7 @@ static void alloc_state_ids (FnState *st)
 	st->field_offs = arena_alloc(ir->arena, sizeof(int64_t) * st->field_cap);
 	st->dyn_ids = alloc_minus1(ir, st->nn ? st->nn : 1);
 	st->dyn_state = alloc_bytes(ir, st->nn ? st->nn : 1);
-	st->pcell_stride = 1;
-	for (uint32_t k = 0; k < st->count; k++) {
-		IRInstr *in = ir->instrs + st->start + k;
-
-		if (in->op == IR_CALL && in->target < ir->fn_count
-				&& ir->fns[in->target].param_count > st->pcell_stride)
-			st->pcell_stride = ir->fns[in->target].param_count;
-	}
+	st->pcell_stride = state_pcell_stride(st);
 	st->pcell_ids = alloc_minus1(ir, st->count * st->pcell_stride);
 }
 
@@ -802,10 +860,7 @@ static void alloc_state_defers (FnState *st)
 
 int alloc_states (FnState *st)
 {
-	uint64_t bytes = (uint64_t)st->block_n * st->nn
-			* (2 * sizeof(Repr) + 2 * sizeof(uint32_t) + 2 * sizeof(int32_t));
-
-	if (bytes > STATE_CAP) return 0;
+	if (state_bytes(st) > STATE_CAP) return 0;
 	alloc_state_tables(st);
 	alloc_state_ids(st);
 	alloc_state_defers(st);

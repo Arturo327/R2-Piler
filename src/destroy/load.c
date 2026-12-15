@@ -444,9 +444,9 @@ void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int6
 
 static void ret_list_add (FnState *st, uint32_t i, int32_t id, int pointee)
 {
-	int64_t *list = pointee ? st->ret_plist : st->ret_list;
-	uint32_t *pn = pointee ? &st->ret_plist_n : &st->ret_list_n;
-	uint32_t *pc = pointee ? &st->ret_plist_cap : &st->ret_list_cap;
+	int64_t *list = pointee ? st->sum.ret_plist : st->sum.ret_list;
+	uint32_t *pn = pointee ? &st->sum.ret_plist_n : &st->sum.ret_list_n;
+	uint32_t *pc = pointee ? &st->sum.ret_plist_cap : &st->sum.ret_list_cap;
 	int64_t code = ((int64_t)(i + 1) << 32) | (uint32_t)id;
 
 	if (*pn >= *pc) {
@@ -455,17 +455,17 @@ static void ret_list_add (FnState *st, uint32_t i, int32_t id, int pointee)
 		list = arena_realloc(st->ir->arena, list,
 				sizeof(int64_t) * *pc, sizeof(int64_t) * cap);
 		*pc = cap;
-		if (pointee) st->ret_plist = list;
-		else st->ret_list = list;
+		if (pointee) st->sum.ret_plist = list;
+		else st->sum.ret_list = list;
 	}
 	list[(*pn)++] = code;
 }
 
 void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 {
-	if (i >= st->ret_n) return;
-	if (st->ret_ids[i] == RET_UNSET) st->ret_ids[i] = id;
-	else if (st->ret_ids[i] != id) st->ret_ids[i] = RET_CONFLICT;
+	if (i >= st->sum.ret_n) return;
+	if (st->sum.ret_ids[i] == RET_UNSET) st->sum.ret_ids[i] = id;
+	else if (st->sum.ret_ids[i] != id) st->sum.ret_ids[i] = RET_CONFLICT;
 	ret_list_add(st, i, id, 0);
 	if (id < 0 || !is_value) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
@@ -482,9 +482,9 @@ void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 
 void ret_track_pointee (FnState *st, uint32_t i, int32_t id)
 {
-	if (i >= st->ret_n || !st->ret_pointee_ids) return;
-	if (st->ret_pointee_ids[i] == -1) st->ret_pointee_ids[i] = id;
-	else if (st->ret_pointee_ids[i] != id) st->ret_pointee_ids[i] = -2;
+	if (i >= st->sum.ret_n || !st->sum.ret_pointee_ids) return;
+	if (st->sum.ret_pointee_ids[i] == -1) st->sum.ret_pointee_ids[i] = id;
+	else if (st->sum.ret_pointee_ids[i] != id) st->sum.ret_pointee_ids[i] = -2;
 	ret_list_add(st, i, id, 1);
 }
 

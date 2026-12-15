@@ -37,7 +37,9 @@ void clean_defer (Destroyer *d)
 	summarize_effects(d);
 	d->defer_mode = DESTROY_DEFER_ONLY;
 	d->diag_globals = 1;
+	d->skip_record = !d->leak_report;
 	analyze_all(d);
+	d->skip_record = 0;
 	d->diag_globals = 0;
 	d->defer_mode = DESTROY_BLOCK;
 	drop_empty_destroy(d);

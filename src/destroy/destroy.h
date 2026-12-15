@@ -108,8 +108,8 @@ typedef struct Destroyer {
 	uint8_t *cap_warned;
 	uint32_t cap_warned_n;
 	uint8_t defer_mode;
-	int check_contracts;
 	int diag_globals;
+	int skip_record;
 	int leak_report;
 	int skip_summaries;
 	uint8_t *ident_has_row;

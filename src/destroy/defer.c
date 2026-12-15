@@ -30,17 +30,27 @@ uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint3
 	return id;
 }
 
-static void clone_instr (IR *ir, IRBuf *b, const IRInstr *in, const uint32_t *map, uint32_t map_count, uint32_t id)
+typedef struct CloneCtx {
+	IR *ir;
+	IRBuf *b;
+	const uint32_t *map;
+	uint32_t map_count;
+	uint32_t id;
+} CloneCtx;
+
+static void clone_instr (CloneCtx *cx, const IRInstr *in)
 {
 	IRInstr c = *in;
 
-	if (c.op == IR_LABEL && c.target < map_count) c.target = map[c.target];
+	if (c.op == IR_LABEL && c.target < cx->map_count
+			&& cx->map[c.target] != NO_LABEL)
+		c.target = cx->map[c.target];
 	else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
-			&& c.target < map_count && map[c.target] != NO_LABEL)
-		c.target = map[c.target];
+			&& c.target < cx->map_count && cx->map[c.target] != NO_LABEL)
+		c.target = cx->map[c.target];
 	else if (c.op == IR_JMP_TBL)
-		c.target = clone_jump_table(ir, in, map, map_count);
-	buf_push(ir, b, &c, IR_ORIGIN_DEFER_CLONE, id);
+		c.target = clone_jump_table(cx->ir, in, cx->map, cx->map_count);
+	buf_push(cx->ir, cx->b, &c, IR_ORIGIN_DEFER_CLONE, cx->id);
 }
 
 static void clone_defer (IR *ir, IRBuf *b, uint32_t id)
@@ -55,10 +65,13 @@ static void clone_defer (IR *ir, IRBuf *b, uint32_t id)
 
 		if (in->op == IR_LABEL) map[in->target] = ir->label_count++;
 	}
+	CloneCtx cx = { .ir = ir, .b = b, .map = map, .map_count = map_count,
+			.id = id };
+
 	for (uint32_t k = 0; k < d->body_count; k++) {
 		IRInstr *in = ir->instrs + d->body_start + k;
 
-		clone_instr(ir, b, in, map, map_count, id);
+		clone_instr(&cx, in);
 	}
 }
 
@@ -90,8 +103,10 @@ static void expand_anchor_fn (AnchorCtx *cx, uint32_t f)
 		while (k + run < fn->count && cx->pos[start + k + run] < 0
 				&& ir->origins[start + k + run] != IR_ORIGIN_DEFER_ANCHOR)
 			run++;
-		buf_push_range(ir, cx->b, ir->instrs + at, ir->origins + at,
-				ir->origin_ids + at, run);
+		RangeSpec rs = { .in = ir->instrs + at, .origins = ir->origins + at,
+				.ids = ir->origin_ids + at, .n = run };
+
+		buf_push_range(ir, cx->b, &rs);
 		k += run - 1;
 	}
 	fn->count = cx->b->count - fn->start;

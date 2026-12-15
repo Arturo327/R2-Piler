@@ -69,9 +69,9 @@ static int32_t ret_whole_snap (FnState *st, IRInstr *in)
 
 static void ret_mark_may_null (FnState *st, IRInstr *in)
 {
-	if (st->ret_may_null && st->ret_n > 0 && in->src1 < st->nn
+	if (st->sum.ret_may_null && st->sum.ret_n > 0 && in->src1 < st->nn
 			&& repr_is_null(st->regs + in->src1, st->regs, st->nn))
-		st->ret_may_null[0] = 1;
+		st->sum.ret_may_null[0] = 1;
 }
 
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
@@ -120,8 +120,8 @@ void handle_param (FnState *st, IRInstr *in, uint32_t k)
 	if (in->dst >= st->nn) return;
 	st->regs[in->dst].origin = (int32_t)in->dst;
 	if (in->dst == st->fn->sret) st->regs[in->dst].alias = ALIAS_SRET;
-	if (in->target >= st->param_n || st->param_ids[in->target] < 0) return;
-	st->regs[in->dst].prov = st->param_ids[in->target];
+	if (in->target >= st->param_n || st->sum.param_ids[in->target] < 0) return;
+	st->regs[in->dst].prov = st->sum.param_ids[in->target];
 }
 
 void handle_arg (FnState *st, IRInstr *in, uint32_t k)
@@ -348,7 +348,7 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 		if (in->dst >= st->nn) return;
 		if (eff == IR_RET_DROP) {
 			st->regs[in->dst].class_ret = (int32_t)sym;
-			st->last_ret_class = (int32_t)sym;
+			st->sum.last_ret_class = (int32_t)sym;
 		} else {
 			RetSpec rs = { .root = in->dst, .k = k, .sym = sym,
 					.release = release, .init = init,

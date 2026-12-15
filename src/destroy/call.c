@@ -306,7 +306,7 @@ static void apply_ret (FnState *st, IRFn *fn, IRInstr *in, uint32_t k, uint32_t 
 	uint32_t ret = fn_ret_node(st->ir, fn);
 	uint32_t n = fn_ret_count(st->ir, fn);
 
-	st->last_ret_class = -1;
+	st->sum.last_ret_class = -1;
 	if (ret == NO_NODE) {
 		if (in->dst < st->nn && fn->ret_effect != IR_RET_NONE) {
 			uint8_t may_null = fn->ret_may_null ? fn->ret_may_null[0]

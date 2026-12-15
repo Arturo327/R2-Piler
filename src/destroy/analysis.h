@@ -177,6 +177,30 @@ typedef struct BlockState {
 	uint8_t in_final;
 } BlockState;
 
+typedef struct SummaryState {
+	int32_t *param_ids;
+	int32_t *param_pointee_ids;
+	int32_t *ret_ids;
+	uint8_t *ret_may_null;
+	int32_t *ret_pointee_ids;
+	int64_t *ret_list;
+	uint32_t ret_list_n;
+	uint32_t ret_list_cap;
+	int64_t *ret_plist;
+	uint32_t ret_plist_n;
+	uint32_t ret_plist_cap;
+	uint32_t *ret_offs;
+	uint32_t ret_n;
+	int32_t last_ret_class;
+	uint32_t frec_n;
+	uint8_t frec_kind[FIELD_REC_CAP];
+	uint32_t frec_slot[FIELD_REC_CAP];
+	int64_t frec_off[FIELD_REC_CAP];
+	TypeId frec_type[FIELD_REC_CAP];
+	const char *frec_release[FIELD_REC_CAP];
+	uint32_t frec_destroy[FIELD_REC_CAP];
+} SummaryState;
+
 typedef struct FnState {
 	Destroyer *d;
 	IR *ir;
@@ -217,19 +241,9 @@ typedef struct FnState {
 	int in_args;
 	const char **reg_names;
 	uint16_t *reg_name_lens;
-	int32_t *param_ids;
 	uint32_t *param_regs;
-	int32_t *param_pointee_ids;
 	uint32_t param_n;
-	int32_t *ret_ids;
-	uint8_t *ret_may_null;
-	int32_t *ret_pointee_ids;
-	int64_t *ret_list;
-	uint32_t ret_list_n;
-	uint32_t ret_list_cap;
-	int64_t *ret_plist;
-	uint32_t ret_plist_n;
-	uint32_t ret_plist_cap;
+	SummaryState sum;
 	int32_t *cell_ids;
 	int32_t *elem_ids;
 	int32_t *field_ids;
@@ -241,17 +255,7 @@ typedef struct FnState {
 	uint32_t elem_stride;
 	int32_t *pcell_ids;
 	uint32_t pcell_stride;
-	uint32_t frec_n;
-	uint8_t frec_kind[FIELD_REC_CAP];
-	uint32_t frec_slot[FIELD_REC_CAP];
-	int64_t frec_off[FIELD_REC_CAP];
-	TypeId frec_type[FIELD_REC_CAP];
-	const char *frec_release[FIELD_REC_CAP];
-	uint32_t frec_destroy[FIELD_REC_CAP];
-	uint32_t *ret_offs;
-	uint32_t ret_n;
 	uint32_t ret_stride;
-	int32_t last_ret_class;
 	uint32_t *defer_list;
 	uint32_t defer_n;
 	int32_t *defer_at;
@@ -291,6 +295,12 @@ typedef struct IdentVol {
 	uint8_t warned;
 	uint8_t unproven;
 	uint8_t exit_scheduled;
+	uint8_t returned;
+	uint8_t may_null;
+	uint8_t may_released;
+	uint8_t pointee_owned;
+	uint8_t in_container;
+	uint8_t escape_why;
 } IdentVol;
 
 void *alloc_bytes (IR *ir, uint64_t n);
@@ -415,5 +425,7 @@ int alloc_states (FnState *st);
 void setup_cfg (FnState *st);
 int fn_eligible (Destroyer *d, uint32_t f);
 int analyze_body (Destroyer *d, uint32_t f, int summary);
+int summarizable (Destroyer *d, uint32_t f);
+void check_all_contracts (Destroyer *d);
 
 #endif

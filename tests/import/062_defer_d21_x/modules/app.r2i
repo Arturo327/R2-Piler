@@ -1,0 +1,22 @@
+// r2i v4
+// source: app.r2
+// target: x86-64-sysv
+// module: 3app
+// has_dynamic_init: 1
+// has_destroy: 0
+// imports: core
+// reexport-aliases: core@core
+// depends:
+// total_imports: core
+
+pub class _r2_s_3app_1C {
+	x : i64;
+	init (self, v : i64);
+	destroy (self);
+};
+
+pub var _r2_pv_3app_1g : const ptr _r2_s_3app_1C;
+
+pub fn _r2_pf_3app_4main_0 () : i64;
+
+pub fn __r2_init_3app () : void;

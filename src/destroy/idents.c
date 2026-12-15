@@ -113,13 +113,41 @@ static int32_t field_lookup (FnState *st, uint32_t root, int64_t off)
 	return -1;
 }
 
+static void field_grow (FnState *st)
+{
+	uint32_t old_cap = st->field_cap;
+	int32_t *old_ids = st->field_ids;
+	uint32_t *old_roots = st->field_roots;
+	int64_t *old_offs = st->field_offs;
+	uint32_t new_cap = old_cap ? old_cap * 2 : 64;
+
+	st->field_ids = alloc_minus1(st->ir, new_cap);
+	st->field_cap = new_cap;
+	st->field_roots = alloc_bytes(st->ir, sizeof(uint32_t) * new_cap);
+	st->field_offs = arena_alloc(st->ir->arena, sizeof(int64_t) * new_cap);
+	for (uint32_t i = 0; i < old_cap; i++) {
+		if (old_ids[i] < 0) continue;
+		uint32_t at = field_slot(st, old_roots[i], old_offs[i]);
+
+		while (st->field_ids[at] >= 0)
+			at = (at + 1) & (st->field_cap - 1);
+		st->field_ids[at] = old_ids[i];
+		st->field_roots[at] = old_roots[i];
+		st->field_offs[at] = old_offs[i];
+	}
+}
+
 static void field_insert (FnState *st, uint32_t root, int64_t off, int32_t id)
 {
 	uint32_t at = field_slot(st, root, off);
 
 	for (uint32_t n = 0; n < st->field_cap && st->field_ids[at] >= 0; n++)
 		at = (at + 1) & (st->field_cap - 1);
-	if (st->field_ids[at] >= 0) return;
+	if (st->field_ids[at] >= 0) {
+		field_grow(st);
+		field_insert(st, root, off, id);
+		return;
+	}
 	st->field_ids[at] = id;
 	st->field_roots[at] = root;
 	st->field_offs[at] = off;
@@ -215,7 +243,8 @@ void global_diag (FnState *st, int32_t id, uint32_t k)
 	Ident *p = st->d->idents + id;
 	IRInstr *in = st->ir->instrs + st->start + k;
 
-	if (!st->record || (st->d->defer_mode == DESTROY_DEFER_ONLY && !st->d->diag_globals)
+	if ((!st->record && !st->d->skip_record)
+			|| (st->d->defer_mode == DESTROY_DEFER_ONLY && !st->d->diag_globals)
 			|| p->warned || !in->line) return;
 	if (!((p->foreign && p->owned)
 			|| (p->pub && p->is_const && (p->owned || p->inited))))

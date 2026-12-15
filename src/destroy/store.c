@@ -391,13 +391,13 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 		int32_t did = sret_whole_snap(st, in);
 
 		if (did >= 0) rid = did;
-		for (uint32_t i = 0; i < st->ret_n; i++) {
-			if ((int64_t)st->ret_offs[i] != off) continue;
+		for (uint32_t i = 0; i < st->sum.ret_n; i++) {
+			if ((int64_t)st->sum.ret_offs[i] != off) continue;
 			int32_t pid = cell_at_value(st, in->src2);
 			if (rid >= 0) ret_track(st, i, rid, did >= 0 && rid == did);
 			if (pid >= 0) ret_track_pointee(st, i, pid);
-			if (st->ret_may_null && repr_is_null(st->regs + in->src2, st->regs, st->nn))
-				st->ret_may_null[i] = 1;
+			if (st->sum.ret_may_null && repr_is_null(st->regs + in->src2, st->regs, st->nn))
+				st->sum.ret_may_null[i] = 1;
 		}
 	} else if (st->regs[in->src2].load_root >= 0
 			&& st->root_init[st->regs[in->src2].load_root] >= 0) {
@@ -448,8 +448,8 @@ static void store_kill_cell (FnState *st, IRInstr *in, CellRef *c)
 		if (st->summary && space == 1) {
 			int32_t slot = param_slot_of(st, (uint32_t)root);
 
-			if (slot >= 0 && st->param_pointee_ids[slot] >= 0)
-				st->param_pointee_ids[slot] = -2;
+			if (slot >= 0 && st->sum.param_pointee_ids[slot] >= 0)
+				st->sum.param_pointee_ids[slot] = -2;
 		}
 	} else if (!through && root >= 0 && cell_space(st, (uint32_t)root, local)) {
 		kill_cell(st, (uint32_t)root, off, k, 0);
@@ -629,7 +629,7 @@ void handle_rethi (FnState *st, IRInstr *in, uint32_t k)
 {
 	kill_reg(st, in->dst, k);
 	if (in->dst < st->nn) st->regs[in->dst].from_call = 1;
-	if (in->dst < st->nn && st->last_ret_class >= 0)
-		st->regs[in->dst].class_ret = st->last_ret_class;
+	if (in->dst < st->nn && st->sum.last_ret_class >= 0)
+		st->regs[in->dst].class_ret = st->sum.last_ret_class;
 }
 

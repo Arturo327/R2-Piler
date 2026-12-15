@@ -1675,7 +1675,53 @@ que devuelven el valor— son la referencia del punto 6.
 
 ¿Y los valores que viven hasta el final del programa? Los `defer` top-level, las globales
 `const` públicas, las `static` y los módulos importados se destruyen una vez, al salir el
-programa (también si este termina con `exit()`), en el orden descrito en el punto 6.
+programa (también si este termina con `exit()`), en el orden descrito en el punto 6. Una
+global privada sigue la misma regla, aunque nadie la toque después de su inicializador:
+no muere al terminar los inits, sino al salir el programa.
+
+```r2
+import "core";
+
+var _caja : ptr Caja = new Caja(5);   // privada y sin tocar tras el init
+pub fn main () : i64 {
+    return destruidas;   // 0: la caja aún vive; se destruye al salir del programa
+}
+```
+
+- **Sobrescribir una global propia destruye el valor anterior.** Si asignas un valor
+  propio nuevo a una global o a una `static` que ya guarda un valor propio, el compilador
+  destruye y libera el anterior justo antes de la asignación, siempre que pueda demostrar
+  que no queda ningún handle vivo: en un bucle, esa destrucción corre en cada iteración
+  que sobrescribe.
+  - Si el valor anterior escapó o todavía tiene handles vivos (un alias, un campo que lo
+    apunta…), no inserta la destrucción: liberarlo queda en manos del usuario.
+  - La regla aplica a globales y a `static`; el valor nuevo debe ser propio (un `new`, una
+    construcción o un retorno `own`).
+
+```r2
+import "core";
+
+var _g : ptr Caja;
+pub fn main () : i64 {
+    _g = new Caja(3);
+    _g = new Caja(4);   // destruye y libera primero la caja de 3
+    return destruidas;  // 3
+}
+```
+
+**Límites del análisis de destrucción.** El análisis que busca el último uso tiene topes;
+al alcanzarlos degrada sin romper el programa (nunca destruye dos veces):
+
+- **Función demasiado grande**: avisa con el mensaje literal `function 'main' is too large
+  for destruction analysis; automatic destruction skipped` y no inserta destrucción
+  automática en esa función.
+- **Más de 64 celdas rastreadas a la vez** (campos y elementos que el análisis sigue como
+  identidades): las que exceden el tope se tratan como escapadas y no probadas, así que
+  ese valor no recibe destrucción automática y puede avisar como escape (con
+  `--leak-report`, como no probado).
+- **Más de 16 destinos posibles en una llamada indirecta**: si un mismo puntero a función
+  puede apuntar a más de 16 funciones, la llamada se trata como opaca que escapa: el
+  argumento no se libera automáticamente y puede avisar como escape por llamada indirecta.
 
 ---
 
@@ -2574,6 +2620,9 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
   - `$@p` tampoco vale, porque depende de un valor.
   - Los inits constantes de enlace se ligan estáticamente; los demás se escriben en runtime
     antes de `main`.
+- **Vida de una global propia**: una global privada no tocada tras su init se destruye al
+  salir el programa, y sobrescribir una global o una `static` propia destruye el valor
+  anterior antes de la asignación (ver el punto 3.8).
 
 ### 9.1 Visibilidad (`pub` / `export`) y nombre de módulo
 
@@ -2850,6 +2899,7 @@ detalle recoge las precisiones de cada aviso.
 | Valor truncado en un bitfield. | — |
 | Código inalcanzable. | — |
 | Retorno de un puntero o slice a un local (storage en el stack). | — |
+| Función demasiado grande para el análisis de destrucción. | Mensaje literal `function 'main' is too large for destruction analysis; automatic destruction skipped`: esa función no recibe destrucción automática. Los topes de 64 celdas rastreadas y de 16 destinos posibles en llamadas indirectas degradan a escape avisado, no a este aviso (ver el punto 3.8). |
 
 ## 14. Optimizaciones
 

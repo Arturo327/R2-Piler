@@ -505,8 +505,24 @@ static void leak_escape_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, u
 			(int)fn->len, fn->name);
 }
 
-static void leak_ident_warn (Destroyer *d, uint32_t id, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
+typedef struct LeakWarnSpec {
+	Destroyer *d;
+	uint32_t id;
+	Ident *p;
+	IRFn *fn;
+	uint16_t line;
+	uint16_t col;
+} LeakWarnSpec;
+
+static void leak_ident_warn (LeakWarnSpec *sp)
 {
+	Destroyer *d = sp->d;
+	uint32_t id = sp->id;
+	Ident *p = sp->p;
+	IRFn *fn = sp->fn;
+	uint16_t line = sp->line;
+	uint16_t col = sp->col;
+
 	if (d->defer_mode == DESTROY_TRACKED && p->escaped && !p->returned
 			&& p->escape_why != ESC_WHY_JOIN
 			&& !p->defer_only && (p->owned || p->inited)
@@ -571,7 +587,10 @@ static void leak_report_pass (Destroyer *d)
 		uint16_t col = leak_ident_col(d, p);
 
 		if (leak_slice_warn(d, p, fn, line, col)) continue;
-		leak_ident_warn(d, id, p, fn, line, col);
+		LeakWarnSpec sp = { .d = d, .id = id, .p = p, .fn = fn,
+				.line = line, .col = col };
+
+		leak_ident_warn(&sp);
 	}
 }
 

@@ -32,12 +32,12 @@ void buf_push (IR *ir, IRBuf *b, const IRInstr *in, uint8_t origin, uint32_t id)
 	b->count++;
 }
 
-void buf_push_range (IR *ir, IRBuf *b, const IRInstr *in, const uint8_t *origins, const uint32_t *ids, uint32_t n)
+void buf_push_range (IR *ir, IRBuf *b, const RangeSpec *r)
 {
-	if (!n) return;
-	if (b->count + n > b->cap) buf_grow(ir, b, b->count + n);
-	memcpy(b->instrs + b->count, in, sizeof(IRInstr) * n);
-	memcpy(b->origins + b->count, origins, n);
-	memcpy(b->ids + b->count, ids, sizeof(uint32_t) * n);
-	b->count += n;
+	if (!r->n) return;
+	if (b->count + r->n > b->cap) buf_grow(ir, b, b->count + r->n);
+	memcpy(b->instrs + b->count, r->in, sizeof(IRInstr) * r->n);
+	memcpy(b->origins + b->count, r->origins, r->n);
+	memcpy(b->ids + b->count, r->ids, sizeof(uint32_t) * r->n);
+	b->count += r->n;
 }
