@@ -148,8 +148,8 @@ static void param_own_old (FnState *st, IRFn *fn, CellRef *c, uint32_t slot, int
 		if (at >= 0)
 			kill_cell(st, root, off, k, space);
 		else if (!holder_live_after(st, old, root, k)) {
-			Death dth = { .ident = old, .reg = root, .use_k = k,
-					.at = k, .cell = 0, .before = 1, .owns = 1,
+			RowSpec dth = { .id = old, .reg = root, .use_k = k,
+					.point = k, .cell = 0, .before = 1, .owns = 1,
 					.space = space };
 
 			st->d->idents[old].exit_scheduled = 1;
@@ -266,8 +266,8 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 		p->by = callee->name;
 		p->by_len = callee->len;
 	}
-	Death dth = {
-		.ident = id, .reg = reg, .off = 0, .use_k = k, .at = k,
+	RowSpec dth = {
+		.id = id, .reg = reg, .off = 0, .use_k = k, .point = k,
 		.cell = 0, .before = 0, .owns = r->prov >= 0
 	};
 

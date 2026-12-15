@@ -72,6 +72,16 @@ static void fnptrs_copy (FnState *st, IRInstr *in, int *changed, int from_slot)
 		reg_mark_opaque(st, in->dst, changed);
 }
 
+static void fnptr_select_src2 (FnState *st, IRInstr *in, int *changed)
+{
+	if (in->dst >= st->nn || in->src2 >= st->nn) return;
+	reg_add_all(st, in->dst, st->reg_set + in->src2 * INDIRECT_CAP,
+			st->reg_n[in->src2], changed);
+	if (st->reg_opaque[in->src2] || !st->reg_n[in->src2]
+			|| st->slot_opaque[in->src2] || st->slot_stale[in->src2])
+		reg_mark_opaque(st, in->dst, changed);
+}
+
 static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
 {
 	switch (in->op)
@@ -81,6 +91,10 @@ static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
 		return;
 	case IR_MOVE: case IR_EXTEND: case IR_CVT:
 		fnptrs_copy(st, in, changed, 0);
+		return;
+	case IR_SELECT:
+		fnptrs_copy(st, in, changed, 0);
+		fnptr_select_src2(st, in, changed);
 		return;
 	case IR_LD_LOCAL:
 		fnptrs_copy(st, in, changed, 1);
@@ -133,9 +147,13 @@ static int callee_supported (FnState *st, IRFn *cf)
 
 static void scan_snapshot (FnState *st)
 {
-	st->call_off = alloc_bytes(st->ir, sizeof(uint32_t) * st->count);
-	st->call_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->count);
-	st->call_pool = alloc_bytes(st->ir, sizeof(uint32_t) * st->count * INDIRECT_CAP);
+	st->call_off = arena_alloc(st->root_arena, sizeof(uint32_t) * st->count);
+	st->call_n = arena_alloc(st->root_arena, sizeof(uint32_t) * st->count);
+	st->call_pool = arena_alloc(st->root_arena,
+			sizeof(uint32_t) * st->count * INDIRECT_CAP);
+	memset(st->call_off, 0, sizeof(uint32_t) * st->count);
+	memset(st->call_n, 0, sizeof(uint32_t) * st->count);
+	memset(st->call_pool, 0, sizeof(uint32_t) * st->count * INDIRECT_CAP);
 	uint32_t used = 0;
 
 	for (uint32_t k = 0; k < st->count; k++) {
@@ -173,6 +191,16 @@ static int fnptr_any_set (FnState *st)
 	return 0;
 }
 
+static int fnptr_cache_restore (FnState *st)
+{
+	if (!st->fn->fnptr_done) return 0;
+	st->call_off = st->fn->fnptr_off;
+	st->call_n = st->fn->fnptr_n;
+	st->call_pool = st->fn->fnptr_pool;
+	st->call_ready = st->fn->fnptr_ready;
+	return 1;
+}
+
 void scan_fnptrs (FnState *st)
 {
 	uint32_t n_ind = 0;
@@ -180,6 +208,7 @@ void scan_fnptrs (FnState *st)
 	for (uint32_t k = 0; k < st->count; k++)
 		if (st->ir->instrs[st->start + k].op == IR_CALL_IND) n_ind++;
 	if (!n_ind) return;
+	if (fnptr_cache_restore(st)) return;
 	st->reg_opaque = alloc_bytes(st->ir, st->nn);
 	st->reg_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn);
 	st->reg_set = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn * INDIRECT_CAP);
@@ -201,6 +230,11 @@ void scan_fnptrs (FnState *st)
 	}
 	scan_fixpoint(st);
 	if (st->call_ready && fnptr_any_set(st)) scan_snapshot(st);
+	st->fn->fnptr_done = 1;
+	st->fn->fnptr_ready = (uint8_t)st->call_ready;
+	st->fn->fnptr_off = st->call_off;
+	st->fn->fnptr_n = st->call_n;
+	st->fn->fnptr_pool = st->call_pool;
 }
 
 static int ind_join_set (FnState *st, uint32_t k, uint32_t **set, uint32_t *n)
@@ -251,35 +285,61 @@ static int join_any_may_null (FnState *st, uint32_t *set, uint32_t n)
 	return 0;
 }
 
+static void join_ret_delete (FnState *st, IRInstr *in, IRFn *cf0, int may_null,
+		uint32_t k)
+{
+	RetSpec rs = { .root = in->dst, .k = k,
+			.sym = class_sym_of(st->d, st->fn->reg_types[in->dst]),
+			.release = cf0->ret_release, .init = 1,
+			.may_null = (uint8_t)may_null };
+
+	ret_heap(st, &rs);
+}
+
+static int join_ret_scan (FnState *st, uint32_t *set, uint32_t n, uint8_t eff)
+{
+	int flags = 3;
+
+	for (uint32_t i = 0; i < n; i++) {
+		IRFn *cf = st->ir->fns + set[i];
+
+		if (cf->ret_effect != eff) flags &= ~1;
+		if (cf->ret_effect == IR_RET_NONE) flags &= ~2;
+	}
+	return flags;
+}
+
+static int join_ret_release_same (FnState *st, IRFn *cf0, uint32_t *set,
+		uint32_t n)
+{
+	for (uint32_t i = 1; i < n; i++)
+		if (!release_same(cf0->ret_release, st->ir->fns[set[i]].ret_release))
+			return 0;
+	return 1;
+}
+
 static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint32_t k)
 {
 	IRFn *cf0 = st->ir->fns + set[0];
 	uint8_t eff = cf0->ret_effect;
-	int uniform = 1;
-	int any = 0;
 
 	if (in->dst >= st->nn) return;
-	for (uint32_t i = 0; i < n; i++) {
-		IRFn *cf = st->ir->fns + set[i];
-
-		if (cf->ret_effect != eff) uniform = 0;
-		if (cf->ret_effect != IR_RET_NONE) any = 1;
-	}
+	int scan = join_ret_scan(st, set, n, eff);
+	int uniform = scan & 1;
+	int any = scan & 2;
 	int may_null = join_any_may_null(st, set, n);
 	if (uniform && eff == IR_RET_NONE) return;
-	if (uniform && eff == IR_RET_RELEASE) {
-		int same = 1;
+	if (uniform && eff == IR_RET_DELETE) {
+		join_ret_delete(st, in, cf0, may_null, k);
+		return;
+	}
+	if (uniform && eff == IR_RET_RELEASE
+			&& join_ret_release_same(st, cf0, set, n)) {
+		RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
+				.release = cf0->ret_release, .may_null = (uint8_t)may_null };
 
-		for (uint32_t i = 1; i < n; i++)
-			if (!release_same(cf0->ret_release, st->ir->fns[set[i]].ret_release))
-				same = 0;
-		if (same) {
-			RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
-					.release = cf0->ret_release, .may_null = (uint8_t)may_null };
-
-			ret_heap(st, &rs);
-			return;
-		}
+		ret_heap(st, &rs);
+		return;
 	}
 	if (!any) return;
 	RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
@@ -342,46 +402,193 @@ typedef struct CallCtx {
 	uint32_t sret_reg;
 	uint32_t first_arg;
 	uint32_t n_args;
+	int32_t vararg_start;
 	int sret;
 } CallCtx;
 
-static void call_apply_args (CallCtx *cx)
+static uint32_t param_slot_next (ASTNode *pn)
+{
+	uint32_t eight = struct_eightbytes(pn->data_type);
+
+	return eight ? eight : 1u + (uint32_t)type_dyn_rank(pn->data_type);
+}
+
+static int32_t typed_vararg_start (IR *ir, IRFn *fn)
+{
+	ASTNode *args;
+	uint32_t slot = 0;
+	uint32_t start = 0;
+
+	if (!fn || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return -1;
+	args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
+	if (!(args->flags & NODE_FLAG_VARARG_TYPED)) return -1;
+	for (uint32_t p = args->child; p != NO_NODE;
+			p = ir->ast->nodes[p].next_bro) {
+		start = slot;
+		slot += param_slot_next(ir->ast->nodes + p);
+	}
+	return (int32_t)start;
+}
+
+static int slice_param_at (IR *ir, IRFn *fn, uint32_t slot)
+{
+	ASTNode *args;
+	uint32_t cur = 0;
+
+	if (!fn || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return 0;
+	args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
+	for (uint32_t p = args->child; p != NO_NODE;
+			p = ir->ast->nodes[p].next_bro) {
+		ASTNode *pn = ir->ast->nodes + p;
+
+		if (cur == slot && type_dyn_rank(pn->data_type) > 0) return 1;
+		cur += param_slot_next(pn);
+	}
+	return 0;
+}
+
+#define ELEM_RELEASED 1
+#define ELEM_DROPPED 4
+#define ELEM_ESCAPE 5
+
+static int elem_roots (FnState *st, uint32_t reg, uint32_t *roots)
+{
+	Repr *r = st->regs + reg;
+	int nroot = 0;
+
+	roots[nroot++] = reg;
+	if (r->alias >= 0 && (uint32_t)r->alias < st->nn)
+		roots[nroot++] = (uint32_t)r->alias;
+	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn)
+		roots[nroot++] = (uint32_t)r->load_root;
+	if (r->origin >= 0 && (uint32_t)r->origin < st->nn)
+		roots[nroot++] = (uint32_t)r->origin;
+	return nroot;
+}
+
+static uint32_t elem_collect_root (FnState *st, uint32_t root, uint32_t *ids,
+		uint32_t nid)
+{
+	for (uint32_t c = 0; c < st->ncell; c++) {
+		Cell *cell = st->cells + c;
+
+		if (!cell->dead && cell->root == root
+				&& (cell->space == 2 || cell->space == 0)
+				&& nid < CELL_CAP)
+			ids[nid++] = cell->ident;
+	}
+	return nid;
+}
+
+static uint32_t elem_collect (FnState *st, uint32_t *roots, int nroot,
+		uint32_t *ids)
+{
+	uint32_t nid = 0;
+
+	for (int i = 0; i < nroot; i++) {
+		int dup = 0;
+
+		for (int j = 0; j < i; j++) dup |= roots[j] == roots[i];
+		if (!dup) nid = elem_collect_root(st, roots[i], ids, nid);
+	}
+	return nid;
+}
+
+static int elem_apply (FnState *st, uint32_t reg, int what, uint32_t k)
+{
+	Repr *r;
+	uint32_t roots[4];
+	int nroot;
+	uint32_t ids[CELL_CAP];
+	int found = 0;
+
+	if (reg >= st->nn) return 0;
+	r = st->regs + reg;
+	nroot = elem_roots(st, reg, roots);
+	uint32_t nid = elem_collect(st, roots, nroot, ids);
+	for (uint32_t i = 0; i < nid; i++) {
+		Ident *p = st->d->idents + ids[i];
+
+		if (what == ELEM_RELEASED) {
+			p->released = 1;
+			destroy_mark_dead(st, (int32_t)ids[i]);
+		} else if (what == ELEM_DROPPED) {
+			p->dropped = 1;
+			destroy_mark_dead(st, (int32_t)ids[i]);
+		} else escape_ident(st->d, (int32_t)ids[i], ESC_WHY_NONE);
+		touch_ident(st, (int32_t)ids[i], k);
+		found = 1;
+	}
+	if (found && what == ELEM_ESCAPE) escape_repr(st, r, st->root_init);
+	return found;
+}
+
+static int elem_what_for (CallCtx *cx, Pending *p, uint8_t eff, uint8_t cell)
 {
 	FnState *st = cx->st;
 	IRFn *fn = cx->fn;
 
-	for (uint32_t i = 0; i < st->arg_n; i++) {
-		Pending p = st->args[i];
-		uint8_t eff = IR_EFFECT_ESCAPE;
-
-		touch_reg(st, p.val, cx->k);
-		if (p.val < st->nn && st->regs[p.val].alias >= 0
-				&& (uint32_t)st->regs[p.val].alias < st->nn)
-			st->regs[st->regs[p.val].alias].fn_of = -1;
-		if (i == 0) cx->first_arg = p.val;
-		if (fn && fn->has_effects && fn->param_effects && p.slot < fn->effect_count)
-			eff = fn->param_effects[p.slot];
-		else if (fn && fn->has_vararg_effect && p.slot >= fn->param_count)
-			eff = fn->vararg_effect;
-		else if (cx->joined)
-			eff = join_eff(st, cx->jset, cx->jn, p.slot);
-		uint8_t cell = fn && fn->param_cell && p.slot < fn->param_count
-				? fn->param_cell[p.slot] : 0;
-
-		if (fn && fn->ret_alias_valid && p.slot == fn->ret_alias_arg) {
-			cx->alias_val = (int32_t)p.val;
-			continue;
-		}
-		EffectSpec es = { .reg = p.val, .eff = eff,
-				.sym = fn ? fn->destroy_sym : NO_SYMBOL, .k = cx->k,
-				.callee = fn, .cells = !cell };
-
-		apply_effect(st, &es);
-		if (cx->joined && eff == IR_EFFECT_ESCAPE) ind_mark_arg(st, p.val);
-		if (cell == 1) param_consume(st, p.val, fn, cx->k);
-		else if (cell == 2) param_own(st, fn, p.val, p.slot, cx->k);
-		if (cx->sret && p.slot == 0) cx->sret_reg = p.val;
+	if (fn && !cx->joined && (int32_t)p->slot == cx->vararg_start
+			&& fn->has_vararg_effect) {
+		if (fn->vararg_effect == IR_EFFECT_RELEASED) return ELEM_RELEASED;
+		if (fn->vararg_effect == IR_EFFECT_ESCAPE) return ELEM_ESCAPE;
+		return 0;
 	}
+	if (!fn || cx->joined || !slice_param_at(st->ir, fn, p->slot)) return 0;
+	if (cell == 1) return ELEM_RELEASED;
+	if (cell == 4) return ELEM_DROPPED;
+	if (eff == IR_EFFECT_RELEASED) return ELEM_RELEASED;
+	if (eff == IR_EFFECT_DROPPED) return ELEM_DROPPED;
+	if (eff == IR_EFFECT_ESCAPE) return ELEM_ESCAPE;
+	return 0;
+}
+
+static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
+{
+	FnState *st = cx->st;
+	IRFn *fn = cx->fn;
+	uint8_t eff = IR_EFFECT_ESCAPE;
+	uint8_t cell;
+	int ewhat;
+
+	touch_reg(st, p->val, cx->k);
+	if (p->val < st->nn && st->regs[p->val].alias >= 0
+			&& (uint32_t)st->regs[p->val].alias < st->nn)
+		st->regs[st->regs[p->val].alias].fn_of = -1;
+	if (i == 0) cx->first_arg = p->val;
+	if (fn && fn->has_effects && fn->param_effects && p->slot < fn->effect_count)
+		eff = fn->param_effects[p->slot];
+	else if (fn && fn->has_vararg_effect && p->slot >= fn->param_count)
+		eff = fn->vararg_effect;
+	else if (cx->joined)
+		eff = join_eff(st, cx->jset, cx->jn, p->slot);
+	cell = fn && fn->param_cell && p->slot < fn->param_count
+			? fn->param_cell[p->slot] : 0;
+	if (fn && fn->ret_alias_valid && p->slot == fn->ret_alias_arg) {
+		cx->alias_val = (int32_t)p->val;
+		return;
+	}
+	ewhat = elem_what_for(cx, p, eff, cell);
+	if (ewhat && elem_apply(st, p->val, ewhat, cx->k)) {
+		if (cx->sret && p->slot == 0) cx->sret_reg = p->val;
+		return;
+	}
+	EffectSpec es = { .reg = p->val, .eff = eff,
+			.sym = fn ? fn->destroy_sym : NO_SYMBOL, .k = cx->k,
+			.callee = fn, .cells = !cell };
+	apply_effect(st, &es);
+	if (cx->joined && eff == IR_EFFECT_ESCAPE) ind_mark_arg(st, p->val);
+	if (cell == 1) param_consume(st, p->val, fn, cx->k);
+	else if (cell == 2) param_own(st, fn, p->val, p->slot, cx->k);
+	if (cx->sret && p->slot == 0) cx->sret_reg = p->val;
+}
+
+static void call_apply_args (CallCtx *cx)
+{
+	FnState *st = cx->st;
+
+	for (uint32_t i = 0; i < st->arg_n; i++)
+		call_apply_arg(cx, st->args + i, i);
 }
 
 static void call_destroy_nop (CallCtx *cx)
@@ -561,6 +768,7 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	cx.sret_reg = NO_REG;
 	cx.first_arg = NO_REG;
 	cx.n_args = st->arg_n;
+	cx.vararg_start = typed_vararg_start(st->ir, fn);
 	cx.joined = ind && ind_join_set(st, k, &cx.jset, &cx.jn);
 	uint32_t rnode = fn ? fn_ret_node(st->ir, fn) : NO_NODE;
 

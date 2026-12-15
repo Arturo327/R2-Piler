@@ -7,8 +7,8 @@ class Caja {
 }
 fn make() : ptr Caja {
 	var p : ptr Caja = new Caja(5);
-	// returned: the defer body becomes the releaser (own(synthetic)),
-	// replacing the automatic destroy+free at the caller.
+	// returned: the synthetic runs the defer body first, then the
+	// automatic destroy+free, at the caller.
 	defer (p) d += 10;
 	return p;
 }

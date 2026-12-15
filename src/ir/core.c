@@ -48,7 +48,10 @@ uint32_t push_fn (IR *ir, const IRFn *fn)
 	}
 
 	uint32_t idx = ir->fn_count++;
+
 	ir->fns[idx] = *fn;
+	if (!ir->fns[idx].decl) ir->fns[idx].decl = NO_NODE;
+	if (!ir->fns[idx].sret) ir->fns[idx].sret = NO_REG;
 	return idx;
 }
 

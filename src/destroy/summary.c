@@ -58,7 +58,9 @@ static void setup_params (FnState *st, int summary)
 	st->sum.param_ids = alloc_minus1(st->ir, st->param_n);
 	st->param_regs = (uint32_t *)alloc_minus1(st->ir, st->param_n);
 	if (summary) st->sum.param_pointee_ids = alloc_minus1(st->ir, st->param_n);
-	for (uint32_t k = 0; k < cfg_entry_len(st->ir, st->fn); k++) {
+	uint32_t entry = cfg_entry_len(st->ir, st->fn);
+
+	for (uint32_t k = 0; k < entry; k++) {
 		IRInstr *in = st->ir->instrs + st->start + k;
 
 		if (in->op != IR_PARAM || in->dst == st->fn->sret) continue;
@@ -166,6 +168,7 @@ static int infer_param_cell_write (IRFn *fn, uint32_t slot,
 	int changed;
 
 	if (p->released) kind = 1;
+	else if (p->dropped) kind = 4;
 	else if (p->owned && !p->escaped && !p->dropped) {
 		kind = 2;
 		rel = p->release_sym;
@@ -199,7 +202,8 @@ static int infer_param_cell_slot (FnState *st, uint32_t slot)
 	t = fn->reg_types[reg];
 	if (type_kind(t) != TK_PTR) return 0;
 	pointee = types[t].base;
-	if (!pointee_ptr_like(pointee)) return 0;
+	if (!pointee_ptr_like(pointee) && type_kind(type_repr(pointee)) != TK_CLASS)
+		return 0;
 	p = st->d->idents + id;
 	ensure_param_cells_inf(st, fn);
 	written = p->owned && !p->escaped && !p->dropped && !p->released;
@@ -397,10 +401,12 @@ static void warn_contract (FnState *st, ASTNode *pn, uint32_t slot, uint8_t infe
 				(int)pn->len, pn->str, (int)fn->len, fn->name);
 }
 
-static void check_contract_param (FnState *st, ASTNode *pn, uint32_t slot)
+static void check_contract_param (FnState *st, ASTNode *pn, uint32_t slot,
+		int is_vararg)
 {
 	IRFn *fn = st->fn;
 
+	if (is_vararg) return;
 	if (!(pn->flags & NODE_FLAG_SELF) && slot < fn->param_count && fn->param_annot
 			&& (fn->param_annot[slot] & IR_PARAM_ANNOTATED)
 			&& !(fn->param_annot[slot] & IR_PARAM_WARNED)) {
@@ -491,8 +497,10 @@ static void check_contracts (FnState *st)
 	for (uint32_t p = args->child; p != NO_NODE; p = st->ir->ast->nodes[p].next_bro) {
 		ASTNode *pn = st->ir->ast->nodes + p;
 		uint32_t eight = struct_eightbytes(pn->data_type);
+		int is_va = (args->flags & NODE_FLAG_VARARG_TYPED)
+			&& st->ir->ast->nodes[p].next_bro == NO_NODE;
 
-		check_contract_param(st, pn, slot);
+		check_contract_param(st, pn, slot, is_va);
 		slot += eight ? eight : 1u + (uint32_t)type_dyn_rank(pn->data_type);
 	}
 	for (uint32_t s = 0; s < st->defer_n; s++)
@@ -820,6 +828,7 @@ static void analyze_setup_blocks (FnState *st)
 
 		for (uint32_t k = lo; k < hi; k++) st->block_of[k] = b;
 	}
+	build_load_pos(st);
 }
 
 static void analyze_reset_defers (Destroyer *d, uint32_t f)
@@ -878,11 +887,14 @@ int analyze_body (Destroyer *d, uint32_t f, int summary)
 	st.root_arena = d->ir->arena;
 	arena_init(&st.scratch);
 	d->ir->arena = &st.scratch;
-	setup_cfg(&st);
+	setup_cfg_blocks(&st);
 	if (!alloc_states(&st)) {
 		analyze_cap_warn(d, f, fn);
 		result = 0;
-	} else result = analyze_run(&st, summary);
+	} else {
+		setup_live(&st);
+		result = analyze_run(&st, summary);
+	}
 	d->ir->arena = st.root_arena;
 	arena_destroy(&st.scratch);
 	return result;

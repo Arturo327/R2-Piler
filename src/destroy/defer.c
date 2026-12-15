@@ -30,49 +30,79 @@ uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint3
 	return id;
 }
 
-typedef struct CloneCtx {
-	IR *ir;
-	IRBuf *b;
-	const uint32_t *map;
-	uint32_t map_count;
-	uint32_t id;
-} CloneCtx;
-
-static void clone_instr (CloneCtx *cx, const IRInstr *in)
+static uint32_t clone_map_reg (CloneSpec *sp, uint32_t r)
 {
-	IRInstr c = *in;
+	if (r == NO_REG || r >= sp->regmap_count) return r;
+	if (sp->regmap[r] < 0)
+		sp->regmap[r] = (int32_t)new_reg(sp->ir, sp->regtypes[r]);
+	return (uint32_t)sp->regmap[r];
+}
 
-	if (c.op == IR_LABEL && c.target < cx->map_count
-			&& cx->map[c.target] != NO_LABEL)
-		c.target = cx->map[c.target];
-	else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
-			&& c.target < cx->map_count && cx->map[c.target] != NO_LABEL)
-		c.target = cx->map[c.target];
-	else if (c.op == IR_JMP_TBL)
-		c.target = clone_jump_table(cx->ir, in, cx->map, cx->map_count);
-	buf_push(cx->ir, cx->b, &c, IR_ORIGIN_DEFER_CLONE, cx->id);
+static void clone_remap_regs (CloneSpec *sp, IRInstr *c)
+{
+	if (sp->mode == 1) {
+		c->dst = clone_map_reg(sp, c->dst);
+		c->src1 = clone_map_reg(sp, c->src1);
+		c->src2 = clone_map_reg(sp, c->src2);
+		if (c->op == IR_SELECT) c->cond = clone_map_reg(sp, c->cond);
+	} else if (sp->mode == 2) {
+		if (sp->holder_is_addr && c->op == IR_ADDR_LOCAL
+				&& c->src1 == sp->var_reg) {
+			c->op = IR_MOVE;
+			c->src1 = sp->holder;
+			c->src2 = NO_REG;
+		} else if (!sp->cell_target && c->dst == sp->var_reg)
+			c->dst = sp->holder;
+		else if (!sp->cell_target && c->src1 == sp->var_reg)
+			c->src1 = sp->holder;
+		else if (!sp->cell_target && c->src2 == sp->var_reg)
+			c->src2 = sp->holder;
+		else if (!sp->cell_target && c->op == IR_SELECT
+				&& c->cond == sp->var_reg)
+			c->cond = sp->holder;
+	}
+}
+
+void clone_range (CloneSpec *sp, const IRInstr *body, const uint8_t *origins,
+		const uint32_t *ids, uint32_t count)
+{
+	IR *ir = sp->ir;
+	uint32_t map_count = ir->label_count;
+	uint32_t *map = arena_alloc(ir->arena,
+			sizeof(uint32_t) * (map_count ? map_count : 1));
+
+	for (uint32_t i = 0; i < map_count; i++) map[i] = NO_LABEL;
+	for (uint32_t k = 0; k < count; k++)
+		if (body[k].op == IR_LABEL && body[k].target < map_count
+				&& map[body[k].target] == NO_LABEL)
+			map[body[k].target] = ir->label_count++;
+	for (uint32_t k = 0; k < count; k++) {
+		IRInstr c = body[k];
+		uint8_t org = sp->origin_from_src ? origins[k] : IR_ORIGIN_DEFER_CLONE;
+		uint32_t oid = sp->origin_from_src ? ids[k] : sp->origin_id;
+
+		if (sp->skip_param_ret
+				&& (c.op == IR_PARAM || c.op == IR_RET)) continue;
+		if (c.op == IR_LABEL && c.target < map_count
+				&& map[c.target] != NO_LABEL)
+			c.target = map[c.target];
+		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
+				&& c.target < map_count && map[c.target] != NO_LABEL)
+			c.target = map[c.target];
+		else if (c.op == IR_JMP_TBL)
+			c.target = clone_jump_table(ir, body + k, map, map_count);
+		clone_remap_regs(sp, &c);
+		if (sp->append_ir) push_instr_origin(ir, &c, org, oid);
+		else buf_push(ir, sp->b, &c, org, oid);
+	}
 }
 
 static void clone_defer (IR *ir, IRBuf *b, uint32_t id)
 {
 	IRDefer *d = ir->defers + id;
-	uint32_t map_count = ir->label_count;
-	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * map_count);
+	CloneSpec sp = { .ir = ir, .b = b, .mode = 0, .origin_id = id };
 
-	for (uint32_t i = 0; i < map_count; i++) map[i] = NO_LABEL;
-	for (uint32_t k = 0; k < d->body_count; k++) {
-		IRInstr *in = ir->instrs + d->body_start + k;
-
-		if (in->op == IR_LABEL) map[in->target] = ir->label_count++;
-	}
-	CloneCtx cx = { .ir = ir, .b = b, .map = map, .map_count = map_count,
-			.id = id };
-
-	for (uint32_t k = 0; k < d->body_count; k++) {
-		IRInstr *in = ir->instrs + d->body_start + k;
-
-		clone_instr(&cx, in);
-	}
+	clone_range(&sp, ir->instrs + d->body_start, NULL, NULL, d->body_count);
 }
 
 typedef struct AnchorCtx {

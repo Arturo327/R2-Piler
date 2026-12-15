@@ -608,6 +608,12 @@ static void wl_drain (Destroyer *d, SumWork *w)
 		changed = analyze_summary(d, f);
 		if (changed) wl_propagate(w, f);
 	}
+	if (w->qn && !d->wl_cap_warned) {
+		d->wl_cap_warned = 1;
+		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ 1, 1, 1 },
+				"effect summary iteration limit reached;"
+				" automatic destruction may be incomplete");
+	}
 }
 
 static void summarize_worklist (Destroyer *d)

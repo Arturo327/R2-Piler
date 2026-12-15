@@ -14,13 +14,13 @@ void make_heap_ident (FnState *st, uint32_t reg, uint32_t k)
 
 static void root_stack_prev_death (FnState *st, uint32_t root, int32_t old, uint32_t k)
 {
-	Death dth;
+	RowSpec dth;
 
 	if (old < 0 || st->d->idents[old].dropped || st->d->idents[old].escaped
-			|| has_live_alias(st, old) || !st->record)
+			|| alias_exit_pending(st, old, k) || !st->record)
 		return;
-	dth = (Death){
-		.ident = old, .reg = root, .off = 0, .use_k = k, .at = k,
+	dth = (RowSpec){
+		.id = old, .reg = root, .off = 0, .use_k = k, .point = k,
 		.cell = 0, .before = 1, .owns = 1, .space = 0, .force = 0
 	};
 	st->d->idents[old].exit_scheduled = 1;
@@ -67,10 +67,13 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 
 	while (type_kind(leaf) == TK_ARRAY) leaf = types[leaf].base;
 	if (type_kind(leaf) != TK_CLASS || sym == NO_SYMBOL || sym == 0) return;
-	if (!types[leaf].size || off % (int64_t)types[leaf].size != 0) return;
+	if (!types[leaf].size || off < 0 || off % (int64_t)types[leaf].size != 0) return;
 	if (!st->elem_ids) return;
-	uint32_t idx = root * st->elem_stride
-			+ (uint32_t)(off / (int64_t)types[leaf].size);
+	int64_t slot = off / (int64_t)types[leaf].size;
+	uint64_t uidx = (uint64_t)root * st->elem_stride + (uint64_t)slot;
+
+	if (uidx >= (uint64_t)st->nn * st->elem_stride) return;
+	uint32_t idx = (uint32_t)uidx;
 	int32_t id = st->elem_ids[idx];
 
 	if (id >= 0) purge_inserts(st, id);
@@ -264,22 +267,9 @@ void global_by (Ident *p, IRFn *callee)
 	p->by_len = callee->len;
 }
 
-void release_elem_cells (FnState *st, Repr *r, uint32_t k)
+void kill_grown_cells (FnState *st, int32_t root, uint32_t k)
 {
-	int32_t root = r->load_root >= 0 ? r->load_root : r->alias;
-	uint32_t grown = 0;
-
-	if (root < 0 || (uint32_t)root >= st->nn) return;
-	for (uint32_t i = 0; i < st->ncell; i++) {
-		Cell *c = st->cells + i;
-		Ident *p = st->d->idents + c->ident;
-
-		if (!c->dead && c->space == 2 && (int32_t)c->root == root
-				&& p->inited && p->destroy_sym != NO_SYMBOL)
-			grown++;
-	}
-	if (!grown) return;
-	int64_t *offs = alloc_bytes(st->ir, sizeof(int64_t) * grown);
+	int64_t offs[CELL_CAP];
 	uint32_t n = 0;
 
 	for (uint32_t i = 0; i < st->ncell; i++) {
@@ -292,5 +282,13 @@ void release_elem_cells (FnState *st, Repr *r, uint32_t k)
 	}
 	for (uint32_t i = 0; i < n; i++)
 		kill_cell(st, (uint32_t)root, offs[i], k, 2);
+}
+
+void release_elem_cells (FnState *st, Repr *r, uint32_t k)
+{
+	int32_t root = r->load_root >= 0 ? r->load_root : r->alias;
+
+	if (root < 0 || (uint32_t)root >= st->nn) return;
+	kill_grown_cells(st, root, k);
 }
 

@@ -61,6 +61,9 @@ static void defer_register_point (FnState *st, uint32_t slot, uint32_t k)
 		df->snap_id = (uint32_t)st->snap_ident[slot];
 	}
 	st->snap_gen[slot] = df->var_reg < st->nn ? st->root_gen[df->var_reg] : 0;
+	if (!st->record && st->snap_done[slot]
+			&& st->block_of && !st->bs[st->block_of[k]].in_final)
+		return;
 	memcpy(st->snap_regs[slot], st->regs, sizeof(Repr) * st->nn);
 	memcpy(st->snap_use[slot], st->use_k, sizeof(uint32_t) * st->nn);
 	memcpy(st->snap_roots[slot], st->root_init, sizeof(int32_t) * st->nn);
@@ -457,7 +460,12 @@ static void clear_dead_roots (FnState *st, uint32_t b)
 		for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++)
 			if (st->d->idents[j].fn == st->fidx
 					&& st->d->idents[j].alias_of == st->root_init[r]
-					&& st->d->idents[j].alias_gen == st->root_gen[r]) {
+					&& st->d->idents[j].alias_gen == st->root_gen[r]
+					&& !st->d->idents[j].escaped) {
+				Ident *cur = st->d->idents + st->root_init[r];
+
+				if (cur->alias_of >= 0 && cur->escaped)
+					cur->dropped = 1;
 				st->root_init[r] = -1;
 				break;
 			}
@@ -465,8 +473,11 @@ static void clear_dead_roots (FnState *st, uint32_t b)
 		if (!ident_row_in_block(st, b, st->root_init[r])) {
 			RowSpec rs = { .id = st->root_init[r], .reg = r, .owns = 1,
 					.point = st->use_k[r] };
+			Ident *cur = st->d->idents + st->root_init[r];
 
 			exit_death(st, &rs);
+			if (cur->alias_of >= 0 && cur->escaped)
+				cur->dropped = 1;
 		}
 		st->root_init[r] = -1;
 	}
@@ -686,7 +697,7 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 	for (uint32_t r = 0; r < st->nn; r++)
 		if (!er[r].dead && (er[r].prov == id || er[r].derived == id)) alive = 1;
 	if (!alive || pred_row_exists(st, id, lo, hi)) return 1;
-	if (!depth || !st->pred_start[p + 1] - st->pred_start[p]) return 0;
+	if (!depth || st->pred_start[p + 1] == st->pred_start[p]) return 0;
 	for (uint32_t pi = st->pred_start[p]; pi < st->pred_start[p + 1]; pi++)
 		if (!pred_covered_rec(st, st->preds[pi], id, depth - 1)) return 0;
 	return 1;
@@ -750,52 +761,52 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 	return 0;
 }
 
-static int entry_fallback_done (FnState *st, uint32_t b, Death *dth)
+static int entry_fallback_done (FnState *st, uint32_t b, RowSpec *dth)
 {
 	if (!dth->cell && st->regs[dth->reg].may_dead
-			&& !st->d->idents[dth->ident].hoisted) {
-		if (entry_edge_fallback(st, b, dth->ident)) return 1;
+			&& !st->d->idents[dth->id].hoisted) {
+		if (entry_edge_fallback(st, b, dth->id)) return 1;
 	}
-	if (st->d->idents[dth->ident].exit_scheduled
-			&& !st->d->idents[dth->ident].hoisted) {
-		if (entry_edge_fallback(st, b, dth->ident)) return 1;
+	if (st->d->idents[dth->id].exit_scheduled
+			&& !st->d->idents[dth->id].hoisted) {
+		if (entry_edge_fallback(st, b, dth->id)) return 1;
 	}
 	return 0;
 }
 
-static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
+static void entry_ident_insert (FnState *st, uint32_t b, RowSpec *dth)
 {
 	if (!st->record) return;
 	if (dth->reg == NO_REG) {
-		if (!edge_inserts(st, b, dth->ident)) {
-			st->d->idents[dth->ident].escaped = 1;
-			st->d->idents[dth->ident].unproven = 1;
+		if (!edge_inserts(st, b, dth->id)) {
+			st->d->idents[dth->id].escaped = 1;
+			st->d->idents[dth->id].unproven = 1;
 		}
 		return;
 	}
 	if (entry_fallback_done(st, b, dth)) return;
 	if (st->cfg.blocks[b].succ_count == 1
-			&& entry_row_exists(st, st->cfg.blocks[b].succ[0], dth->ident))
+			&& entry_row_exists(st, st->cfg.blocks[b].succ[0], dth->id))
 		return;
 	uint32_t bstart = st->cfg.blocks[b].start - st->start;
 	uint8_t ebefore = st->ir->instrs[st->start + bstart].op == IR_LABEL ? 0 : 1;
 	uint32_t bc = st->d->insert_count;
-	RowSpec rs = { .id = dth->ident, .reg = dth->reg, .cell = dth->cell,
+	RowSpec rs = { .id = dth->id, .reg = dth->reg, .cell = dth->cell,
 			.off = dth->off, .point = bstart, .before = ebefore };
 	rs.space = dth->space;
 	int blocked = 0;
 
 	add_defer_rows(st, &rs, &blocked);
-	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
+	if (st->d->insert_count > bc) st->d->idents[dth->id].unproven = 0;
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
-	if (st->d->idents[dth->ident].in_container) return;
+	if (st->d->idents[dth->id].in_container) return;
 	uint32_t ac = st->d->insert_count;
 
 	add_row(st, &rs);
 	if (rs.dropped && st->d->insert_count > ac)
 		st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
-	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
-		st->d->idents[dth->ident].unproven = 0;
+	if (st->d->insert_count > bc && !st->d->idents[dth->id].escaped)
+		st->d->idents[dth->id].unproven = 0;
 }
 
 
@@ -861,7 +872,7 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 		cref.reg = agg_root_reg(st, id, cref.reg);
 	if (st->record || param_slot_of(st, cref.reg) < 0)
 		destroy_mark_dead(st, id);
-	Death dth = { .ident = id, .reg = cref.reg, .off = cref.off,
+	RowSpec dth = { .id = id, .reg = cref.reg, .off = cref.off,
 			.cell = cref.cell, .space = cref.space };
 
 	entry_ident_insert(st, b, &dth);

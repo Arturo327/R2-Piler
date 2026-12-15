@@ -257,7 +257,8 @@ int x86_abi_slot (IRFn *fn, IRInstr *first, uint32_t k, uint32_t *reg, uint32_t 
 
 	for (uint32_t i = 0; i <= k; i++) {
 		IRInstr *in = first + i;
-		TypeId t = in->op == IR_PARAM ? in->data_type : fn->reg_types[in->src1];
+		TypeId t = in->op == IR_PARAM ? in->data_type
+			: (in->src1 < fn->reg_count ? fn->reg_types[in->src1] : TYPE_i64);
 		int fp = type_is_float(t);
 
 		if (fp && sse < X86_SSE_ARG_MAX) {

@@ -1,6 +1,7 @@
 #ifndef DESTROY_H
 #define DESTROY_H
 
+#include "destroy/buf.h"
 #include "ir/ir.h"
 #include "sema/sema.h"
 
@@ -16,7 +17,8 @@ enum {
 	ESC_WHY_CAST,
 	ESC_WHY_INDIRECT,
 	ESC_WHY_SLICE,
-	ESC_WHY_JOIN
+	ESC_WHY_JOIN,
+	ESC_WHY_DYNIDX
 };
 
 typedef struct Ident {
@@ -112,6 +114,8 @@ typedef struct Destroyer {
 	int skip_record;
 	int leak_report;
 	int skip_summaries;
+	int wl_cap_warned;
+	int ident_cap_warned;
 	uint8_t *ident_has_row;
 	uint8_t *defer_has_row;
 	uint8_t *ident_special_row;

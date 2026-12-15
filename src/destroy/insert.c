@@ -133,31 +133,44 @@ static uint32_t rel_hash (const char *sym, uint32_t len)
 	return h;
 }
 
+static void rel_index_insert (Destroyer *d, uint32_t i)
+{
+	IR *ir = d->ir;
+
+	if (!ir->fns[i].sym) return;
+	uint32_t at = rel_hash(ir->fns[i].sym, strlen(ir->fns[i].sym))
+		& (d->rel_index_cap - 1);
+	while (d->rel_index[at]) at = (at + 1) & (d->rel_index_cap - 1);
+	d->rel_index[at] = i + 1;
+}
+
 static void rel_index_build (Destroyer *d)
 {
 	IR *ir = d->ir;
 	uint32_t cap = 16;
 
-	while (cap < ir->fn_count * 2) cap <<= 1;
+	while (cap < ir->fn_count * 2 + 128) cap <<= 1;
 	d->rel_index_cap = cap;
-	d->rel_index_count = ir->fn_count;
+	d->rel_index_count = 0;
 	d->rel_index = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
 	memset(d->rel_index, 0, sizeof(uint32_t) * cap);
-	for (uint32_t i = 0; i < ir->fn_count; i++) {
-		uint32_t at;
-
-		if (!ir->fns[i].sym) continue;
-		at = rel_hash(ir->fns[i].sym, strlen(ir->fns[i].sym)) & (cap - 1);
-		while (d->rel_index[at]) at = (at + 1) & (cap - 1);
-		d->rel_index[at] = i + 1;
-	}
+	while (d->rel_index_count < ir->fn_count)
+		rel_index_insert(d, d->rel_index_count++);
 }
 
 uint32_t destroy_fn_by_sym (Destroyer *d, const char *sym, uint32_t len)
 {
 	IR *ir = d->ir;
 
-	if (!d->rel_index || d->rel_index_count != ir->fn_count) rel_index_build(d);
+	if (!d->rel_index || d->rel_index_count > ir->fn_count)
+		rel_index_build(d);
+	else if (d->rel_index_count < ir->fn_count) {
+		if ((d->rel_index_count + 2) * 2 > d->rel_index_cap)
+			rel_index_build(d);
+		else
+			while (d->rel_index_count < ir->fn_count)
+				rel_index_insert(d, d->rel_index_count++);
+	}
 	uint32_t at = rel_hash(sym, len) & (d->rel_index_cap - 1);
 
 	while (d->rel_index[at]) {
@@ -230,13 +243,6 @@ static uint32_t rel_addr_value (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId ht)
 	return addr;
 }
 
-static uint32_t syn_map_reg (Destroyer *d, IRFn *rf, int32_t *map, uint32_t r)
-{
-	if (r == NO_REG || r >= rf->reg_count) return r;
-	if (map[r] < 0) map[r] = (int32_t)new_reg(d->ir, rf->reg_types[r]);
-	return (uint32_t)map[r];
-}
-
 static int32_t *syn_make_map (Destroyer *d, IRFn *rf, uint32_t *vals, uint32_t nvals)
 {
 	IR *ir = d->ir;
@@ -257,34 +263,12 @@ static int32_t *syn_make_map (Destroyer *d, IRFn *rf, uint32_t *vals, uint32_t n
 static void syn_clone_body (Destroyer *d, IRBuf *b, IRFn *rf, int32_t *map)
 {
 	IR *ir = d->ir;
-	uint32_t map_count = ir->label_count;
-	uint32_t *lmap = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
+	CloneSpec cs = { .ir = ir, .b = b, .mode = 1, .regmap = map,
+			.regmap_count = rf->reg_count, .regtypes = rf->reg_types,
+			.origin_from_src = 1, .skip_param_ret = 1 };
 
-	for (uint32_t i = 0; i < map_count; i++) lmap[i] = NO_LABEL;
-	for (uint32_t k = 0; k < rf->count; k++) {
-		IRInstr *in = ir->instrs + rf->start + k;
-
-		if (in->op == IR_LABEL && in->target < map_count
-				&& lmap[in->target] == NO_LABEL)
-			lmap[in->target] = ir->label_count++;
-	}
-	for (uint32_t k = 0; k < rf->count; k++) {
-		IRInstr c = ir->instrs[rf->start + k];
-
-		if (c.op == IR_PARAM || c.op == IR_RET) continue;
-		if (c.op == IR_LABEL && c.target < map_count && lmap[c.target] != NO_LABEL)
-			c.target = lmap[c.target];
-		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
-				&& c.target < map_count && lmap[c.target] != NO_LABEL)
-			c.target = lmap[c.target];
-		else if (c.op == IR_JMP_TBL)
-			c.target = clone_jump_table(ir, &c, lmap, map_count);
-		c.dst = syn_map_reg(d, rf, map, c.dst);
-		c.src1 = syn_map_reg(d, rf, map, c.src1);
-		c.src2 = syn_map_reg(d, rf, map, c.src2);
-		if (c.op == IR_SELECT) c.cond = syn_map_reg(d, rf, map, c.cond);
-		buf_push(ir, b, &c, ir->origins[rf->start + k], ir->origin_ids[rf->start + k]);
-	}
+	clone_range(&cs, ir->instrs + rf->start, ir->origins + rf->start,
+			ir->origin_ids + rf->start, rf->count);
 }
 
 typedef struct RelCall {
@@ -478,6 +462,15 @@ typedef struct SweepCtx {
 	uint32_t lnext;
 } SweepCtx;
 
+typedef struct SweepClassCtx {
+	Destroyer *d;
+	IRBuf *b;
+	Ident *id;
+	uint32_t base;
+	uint32_t idx;
+	uint32_t eszr;
+} SweepClassCtx;
+
 static void sweep_one (SweepCtx *cx)
 {
 	Destroyer *d = cx->d;
@@ -544,6 +537,75 @@ static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 			.base = base, .idx = idx, .eszr = eszr, .lnext = lnext };
 
 	sweep_one(&cx);
+	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_ADD, .dst = idx, .a = idx, .c = one };
+	sweep_bin(&sp);
+	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
+	sweep_label(d, b, lend);
+}
+
+static void sweep_class_one (SweepClassCtx *cx)
+{
+	IR *ir = cx->d->ir;
+	uint32_t off = new_reg(ir, TYPE_i64);
+
+	SweepBinSpec sp = { .d = cx->d, .b = cx->b, .op = IR_MUL, .dst = off,
+			.a = cx->idx, .c = cx->eszr };
+
+	sweep_bin(&sp);
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	sp = (SweepBinSpec){ .d = cx->d, .b = cx->b, .op = IR_ADD, .dst = addr,
+			.a = cx->base, .c = off };
+	sweep_bin(&sp);
+	make_destroy(cx->d, cx->b, cx->id->destroy_sym, addr);
+}
+
+static uint64_t sweep_class_count (TypeId rt)
+{
+	uint64_t count = 1;
+	TypeId walk = rt;
+
+	while (type_kind(walk) == TK_ARRAY) {
+		count *= types[walk].count ? types[walk].count : 1;
+		walk = types[walk].base;
+	}
+	return count;
+}
+
+static void make_sweep_class (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+	Ident *id = d->idents + ins->ident;
+	TypeId rt = type_repr(ir->reg_types[ins->reg]);
+	TypeId elem = type_flat_element(rt);
+	uint64_t esz = types[elem].size;
+	uint64_t count = sweep_class_count(rt);
+
+	if (!esz || !count || id->destroy_sym == NO_SYMBOL) return;
+	uint32_t base = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, base, ins->reg, rt);
+	uint32_t idx = new_reg(ir, TYPE_i64);
+	uint32_t zero = sweep_const(d, b, 0);
+
+	SweepBinSpec sp = { .d = d, .b = b, .op = IR_MOVE, .dst = idx, .a = zero, .c = NO_REG };
+	sweep_bin(&sp);
+	uint32_t cnt = sweep_const(d, b, (int64_t)count);
+	uint32_t eszr = sweep_const(d, b, (int64_t)esz);
+	uint32_t one = sweep_const(d, b, 1);
+	uint32_t ltop = ir->label_count++;
+	uint32_t lend = ir->label_count++;
+
+	sweep_label(d, b, ltop);
+	uint32_t cond = new_reg(ir, TYPE_i64);
+
+	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_LT, .dst = cond, .a = idx, .c = cnt };
+	sweep_bin(&sp);
+	sweep_jump(d, b, IR_JZ, cond, lend);
+	SweepClassCtx cx = { .d = d, .b = b, .id = id, .base = base,
+			.idx = idx, .eszr = eszr };
+
+	sweep_class_one(&cx);
 	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_ADD, .dst = idx, .a = idx, .c = one };
 	sweep_bin(&sp);
 	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
@@ -634,7 +696,9 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	Ident *id = d->idents + ins->ident;
 
 	if (id->container) {
-		make_sweep(d, b, ins);
+		if (type_kind(type_repr(id->cell_type)) == TK_CLASS)
+			make_sweep_class(d, b, ins);
+		else make_sweep(d, b, ins);
 		return;
 	}
 	if (id->kind == IDENT_STACK)
@@ -789,38 +853,13 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 	IRDefer *df = ir->defers + ins->defer;
 	int holder_is_addr = 0;
 	uint32_t holder = make_defer_holder(d, b, ins, df, &holder_is_addr);
-	uint32_t map_count = ir->label_count;
-	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
+	CloneSpec cs = { .ir = ir, .b = b, .mode = 2, .var_reg = df->var_reg,
+			.holder = holder, .cell_target = df->cell_target,
+			.holder_is_addr = holder_is_addr, .origin_from_src = 1 };
 
-	for (uint32_t i = 0; i < map_count; i++) map[i] = NO_LABEL;
-	for (uint32_t k = 0; k < df->body_count; k++) {
-		IRInstr *in = ir->instrs + df->body_start + k;
-
-		if (in->op == IR_LABEL && in->target < map_count && map[in->target] == NO_LABEL)
-			map[in->target] = ir->label_count++;
-	}
-	for (uint32_t k = 0; k < df->body_count; k++) {
-		uint32_t at = df->body_start + k;
-		IRInstr c = ir->instrs[at];
-
-		if (c.op == IR_LABEL && c.target < map_count && map[c.target] != NO_LABEL)
-			c.target = map[c.target];
-		else if ((c.op == IR_JMP || c.op == IR_JZ || c.op == IR_JNZ)
-				&& c.target < map_count && map[c.target] != NO_LABEL)
-			c.target = map[c.target];
-		else if (c.op == IR_JMP_TBL)
-			c.target = clone_jump_table(ir, &c, map, map_count);
-		if (holder_is_addr && c.op == IR_ADDR_LOCAL && c.src1 == df->var_reg) {
-			c.op = IR_MOVE;
-			c.src1 = holder;
-			c.src2 = NO_REG;
-		} else if (!df->cell_target && c.dst == df->var_reg) c.dst = holder;
-		else if (!df->cell_target && c.src1 == df->var_reg) c.src1 = holder;
-		else if (!df->cell_target && c.src2 == df->var_reg) c.src2 = holder;
-		else if (!df->cell_target && c.op == IR_SELECT && c.cond == df->var_reg)
-			c.cond = holder;
-		buf_push(ir, b, &c, ir->origins[at], ir->origin_ids[at]);
-	}
+	clone_range(&cs, ir->instrs + df->body_start,
+			ir->origins + df->body_start,
+			ir->origin_ids + df->body_start, df->body_count);
 }
 
 typedef struct PointCtx {

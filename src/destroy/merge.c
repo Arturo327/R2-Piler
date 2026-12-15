@@ -10,16 +10,30 @@ static int same_slot_stack (FnState *st, uint32_t r, int32_t a, int32_t b)
 			&& x->destroy_sym == y->destroy_sym && x->destroy_sym != NO_SYMBOL;
 }
 
+static void merge_roots_dead_mark (FnState *st, uint32_t r, int32_t other_r)
+{
+	int32_t cur = st->root_init[r];
+
+	if (cur >= 0 && st->d->idents[cur].alias_of >= 0
+			&& st->d->idents[cur].escaped)
+		st->d->idents[cur].dropped = 1;
+	if (other_r >= 0 && other_r != cur
+			&& st->d->idents[other_r].alias_of >= 0
+			&& st->d->idents[other_r].escaped)
+		st->d->idents[other_r].dropped = 1;
+}
+
 static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
 	for (uint32_t r = 0; r < st->nn; r++) {
-		if (st->root_init[r] == other[r]) continue;
 		if (!(li[r >> 6] & (1ull << (r & 63)))) {
+			merge_roots_dead_mark(st, r, other[r]);
 			st->root_init[r] = -1;
 			continue;
 		}
+		if (st->root_init[r] == other[r]) continue;
 		if (st->root_init[r] < 0 || other[r] < 0) {
 			int32_t keep = st->root_init[r] >= 0 ? st->root_init[r] : other[r];
 
@@ -71,10 +85,9 @@ static uint32_t cell_index_cap (uint32_t n)
 	return cap;
 }
 
-static uint32_t *cell_index (FnState *st, const Cell *arr, uint32_t n)
+static void cell_index_fill (uint32_t *tab, const Cell *arr, uint32_t n)
 {
 	uint32_t cap = cell_index_cap(n);
-	uint32_t *tab = alloc_bytes(st->ir, sizeof(uint32_t) * cap);
 
 	memset(tab, 0, sizeof(uint32_t) * cap);
 	for (uint32_t i = 0; i < n; i++) {
@@ -83,7 +96,6 @@ static uint32_t *cell_index (FnState *st, const Cell *arr, uint32_t n)
 		while (tab[at]) at = (at + 1) & (cap - 1);
 		tab[at] = i + 1;
 	}
-	return tab;
 }
 
 static int cell_index_has (const Cell *arr, const uint32_t *tab, uint32_t cap,
@@ -107,8 +119,11 @@ static void cell_escape_mark (FnState *st, const Cell *c)
 static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
+	uint32_t stacktab[128];
 	uint32_t cap = cell_index_cap(other_n);
-	uint32_t *tab = cell_index(st, other, other_n);
+	uint32_t *tab = stacktab;
+
+	cell_index_fill(tab, other, other_n);
 
 	for (uint32_t i = st->ncell; i-- > 0;) {
 		Cell *c = st->cells + i;
@@ -122,7 +137,7 @@ static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 		}
 	}
 	cap = cell_index_cap(st->ncell);
-	tab = cell_index(st, st->cells, st->ncell);
+	cell_index_fill(tab, st->cells, st->ncell);
 	for (uint32_t i = 0; i < other_n; i++) {
 		Cell *c = other + i;
 		int live = (li[c->root >> 6] & (1ull << (c->root & 63))) != 0;
@@ -198,11 +213,13 @@ static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 	st->use_k[r] = 0;
 	if (pid >= 0 && pid != keep) {
 		st->d->idents[pid].unproven = 1;
+		if (st->d->idents[pid].alias_of >= 0) st->d->idents[pid].dropped = 1;
 		if (!st->d->idents[pid].escape_why)
 			st->d->idents[pid].escape_why = ESC_WHY_JOIN;
 	}
 	if (xid >= 0 && xid != keep) {
 		st->d->idents[xid].unproven = 1;
+		if (st->d->idents[xid].alias_of >= 0) st->d->idents[xid].dropped = 1;
 		if (!st->d->idents[xid].escape_why)
 			st->d->idents[xid].escape_why = ESC_WHY_JOIN;
 	}
@@ -520,6 +537,7 @@ int merge_in (FnState *st, uint32_t b)
 		if (st->cfg.blocks[p].reachable && !st->processed[p]) all_proc = 0;
 	}
 	load_pred(st, first);
+	merge_roots(st, b, (st->bs + first)->out_root);
 	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1]; i++) {
 		uint32_t p = st->preds[i];
 
@@ -674,6 +692,36 @@ static void alloc_block (FnState *st, uint32_t b)
 	destroy_init_state(st, bs->out, bs->out_use, bs->out_root);
 }
 
+static void build_use_lists (FnState *st, uint32_t *cursor)
+{
+	IR *ir = st->ir;
+
+	st->use_start = alloc_bytes(ir, sizeof(uint32_t) * (st->nn + 1));
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = ir->instrs + st->start + k;
+
+		if (in->src1 < st->nn) st->use_start[in->src1 + 1]++;
+		if (in->src2 < st->nn) st->use_start[in->src2 + 1]++;
+		if (in->op == IR_SELECT && in->cond < st->nn)
+			st->use_start[in->cond + 1]++;
+	}
+	for (uint32_t r = 0; r < st->nn; r++) {
+		st->use_start[r + 1] += st->use_start[r];
+		cursor[r] = st->use_start[r];
+	}
+	st->use_list = alloc_bytes(ir,
+			sizeof(uint32_t) * (st->use_start[st->nn] ? st->use_start[st->nn] : 1));
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = ir->instrs + st->start + k;
+
+		if (in->src1 < st->nn) st->use_list[cursor[in->src1]++] = k;
+		if (in->src2 < st->nn) st->use_list[cursor[in->src2]++] = k;
+		if (in->op == IR_SELECT && in->cond < st->nn)
+			st->use_list[cursor[in->cond]++] = k;
+	}
+	st->load_pos = alloc_minus1(ir, st->count ? st->count : 1);
+}
+
 static void alloc_state_tables (FnState *st)
 {
 	IR *ir = st->ir;
@@ -711,6 +759,39 @@ static void alloc_state_tables (FnState *st)
 		uint32_t dst = ir->instrs[st->start + k].dst;
 
 		if (dst < st->nn) st->def_list[cursor[dst]++] = k;
+	}
+	build_use_lists(st, cursor);
+}
+
+void build_load_pos (FnState *st)
+{
+	IR *ir = st->ir;
+
+	if (!st->load_pos || !st->use_start) return;
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = ir->instrs + st->start + k;
+		uint32_t reg = in->dst;
+
+		if ((in->op != IR_LD_GLOBAL && in->op != IR_LD_PTR
+				&& in->op != IR_LD_LOCAL) || reg >= st->nn)
+			continue;
+		CfgBlock *blk = st->cfg.blocks + st->block_of[k];
+		uint32_t bend = blk->start - st->start + blk->count;
+		uint32_t use = list_next_after(st->use_start, st->use_list, reg, k);
+		uint32_t def = list_next_after(st->def_start, st->def_list, reg, k);
+
+		if (use == NO_NODE || use >= bend || (def != NO_NODE && def < use))
+			continue;
+		uint32_t lo = st->use_start[reg];
+		uint32_t hi = st->use_start[reg + 1];
+		while (lo < hi) {
+			uint32_t mid = lo + (hi - lo) / 2;
+
+			if (st->use_list[mid] < use) lo = mid + 1;
+			else hi = mid;
+		}
+		if (lo < st->use_start[reg + 1] && st->use_list[lo] == use)
+			st->load_pos[k] = (int32_t)lo;
 	}
 }
 
@@ -768,6 +849,26 @@ static uint32_t state_defer_count (FnState *st)
 	return n;
 }
 
+static uint64_t state_bytes_extra (FnState *st, uint64_t count)
+{
+	uint32_t words = (st->nn + 63) / 64;
+	uint64_t bytes = (uint64_t)st->block_n * words * sizeof(uint64_t)
+		+ (uint64_t)words * sizeof(uint64_t);
+
+	bytes += count * (sizeof(CfgBlock) + sizeof(uint32_t));
+	bytes += (uint64_t)st->cfg.lcount * 2 * sizeof(uint32_t);
+	for (uint32_t k = 0; k < st->count; k++) {
+		if (st->ir->instrs[st->start + k].op == IR_CALL_IND) {
+			bytes += (uint64_t)st->nn * (2 * INDIRECT_CAP * sizeof(uint32_t)
+					+ 2 * sizeof(uint32_t) + 3)
+				+ count * (INDIRECT_CAP * sizeof(uint32_t)
+					+ 2 * sizeof(uint32_t));
+			break;
+		}
+	}
+	return bytes;
+}
+
 static uint64_t state_bytes (FnState *st)
 {
 	uint32_t ret_stride = st->d->ret_stride_max;
@@ -791,7 +892,9 @@ static uint64_t state_bytes (FnState *st)
 			+ 3 * sizeof(int32_t));
 	bytes += count * (6 * sizeof(int32_t) + sizeof(Pending)
 			+ (uint64_t)ret_stride * sizeof(int32_t)
-			+ (uint64_t)pcell_stride * sizeof(int32_t));
+			+ (uint64_t)pcell_stride * sizeof(int32_t)
+			+ 3 * sizeof(uint32_t))
+		+ (uint64_t)st->nn * 2 * sizeof(uint32_t);
 	bytes += field_cap * (sizeof(int32_t) + sizeof(uint32_t) + sizeof(int64_t));
 	if (any_elem) bytes += (uint64_t)st->nn * st->elem_stride * sizeof(int32_t);
 	bytes += sizeof(Cell) * CELL_CAP;
@@ -800,7 +903,7 @@ static uint64_t state_bytes (FnState *st)
 	bytes += (uint64_t)defers * st->nn
 			* (sizeof(Repr) + sizeof(uint32_t) + sizeof(int32_t));
 	bytes += (uint64_t)defers * sizeof(Cell) * CELL_CAP;
-	return bytes;
+	return bytes + state_bytes_extra(st, count);
 }
 
 static void alloc_state_ids (FnState *st)
@@ -871,7 +974,7 @@ int alloc_states (FnState *st)
 	return 1;
 }
 
-void setup_cfg (FnState *st)
+void setup_cfg_blocks (FnState *st)
 {
 	Cfg *cfg = &st->cfg;
 	IR *ir = st->ir;
@@ -890,6 +993,12 @@ void setup_cfg (FnState *st)
 	cfg_build_edges(ir, cfg);
 	cfg_mark_reachable(cfg);
 	st->block_n = cfg->block_count;
+}
+
+void setup_live (FnState *st)
+{
+	Cfg *cfg = &st->cfg;
+	IR *ir = st->ir;
 	uint32_t words = (st->nn + 63) / 64;
 	uint64_t *live = arena_alloc(ir->arena, sizeof(uint64_t) * st->block_n * words);
 	uint64_t *tmp = arena_alloc(ir->arena, sizeof(uint64_t) * words);

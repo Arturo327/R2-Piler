@@ -371,10 +371,12 @@ static void apply_decl_params (Destroyer *d, IRFn *fn, ASTNode *args)
 {
 	AST *ast = d->ir->ast;
 	uint32_t slot = 0;
+	uint32_t last_start = 0;
 
 	for (uint32_t p = args->child; p != NO_NODE; p = ast->nodes[p].next_bro) {
 		ASTNode *pn = ast->nodes + p;
 
+		last_start = slot;
 		apply_one_param(d, fn, pn, slot);
 		uint32_t eight = struct_eightbytes(pn->data_type);
 
@@ -386,7 +388,7 @@ static void apply_decl_params (Destroyer *d, IRFn *fn, ASTNode *args)
 				: IR_EFFECT_ESCAPE);
 		fn->has_vararg_effect = 1;
 	} else if ((args->flags & NODE_FLAG_VARARG_TYPED) && slot) {
-		fn->vararg_effect = fn->param_effects[slot - 1];
+		fn->vararg_effect = fn->param_effects[last_start];
 		fn->has_vararg_effect = 1;
 	}
 }

@@ -1,4 +1,30 @@
 #include "destroy/analysis.h"
+static int32_t addr_base (FnState *st, uint32_t reg, int64_t *off)
+{
+	uint32_t cur = reg;
+
+	*off = 0;
+	for (int hop = 0; hop < 8 && cur < st->nn; hop++) {
+		Repr *r = st->regs + cur;
+
+		if (r->load_root >= 0) {
+			*off = r->load_off;
+			return r->load_root;
+		}
+		if (r->alias >= 0) {
+			*off = r->alias_off;
+			return r->alias;
+		}
+		if (r->origin >= 0 && (uint32_t)r->origin != cur) {
+			cur = (uint32_t)r->origin;
+			continue;
+		}
+		if (type_kind(st->fn->reg_types[cur]) == TK_PTR) return (int32_t)cur;
+		break;
+	}
+	return -1;
+}
+
 static void handle_add_sub_tail (FnState *st, IRInstr *in, Repr *d,
 		int32_t prov, int32_t alias)
 {
@@ -22,6 +48,16 @@ static void handle_add_sub_tail (FnState *st, IRInstr *in, Repr *d,
 		d->alias_off = st->regs[in->src1].load_off
 				+ (in->op == IR_ADD ? delta : -delta);
 		d->load_root = st->regs[in->src1].load_root;
+	} else if (in->src2 < st->nn && st->regs[in->src2].is_const) {
+		int64_t boff = 0;
+		int32_t base = addr_base(st, in->src1, &boff);
+
+		if (base >= 0) {
+			int64_t delta = st->regs[in->src2].const_val;
+
+			d->load_root = base;
+			d->load_off = boff + (in->op == IR_ADD ? delta : -delta);
+		}
 	}
 }
 
@@ -300,11 +336,81 @@ int dyn_mark (FnState *st, int32_t root, int32_t id, uint32_t k)
 	return 1;
 }
 
+static int dyn_elem_class (FnState *st, int32_t base)
+{
+	TypeId leaf;
+
+	if (base < 0 || (uint32_t)base >= st->nn) return 0;
+	if (type_kind(type_repr(st->fn->reg_types[base])) != TK_ARRAY) return 0;
+	leaf = type_repr(type_flat_element(st->fn->reg_types[base]));
+	return type_kind(leaf) == TK_CLASS
+		&& class_destroy_sym(st->d, leaf) != NO_SYMBOL;
+}
+
+static uint32_t dyn_leaf_count (TypeId t)
+{
+	uint32_t n = 1;
+
+	while (type_kind(t) == TK_ARRAY) {
+		n *= types[t].count ? types[t].count : 1;
+		t = types[t].base;
+	}
+	return n;
+}
+
+static int dyn_class_container (FnState *st, int32_t root, Ident *v, uint32_t k)
+{
+	uint32_t leaves;
+
+	if (!st->elem_ids) return 0;
+	leaves = dyn_leaf_count(type_repr(st->fn->reg_types[root]));
+	uint32_t base = (uint32_t)root * st->elem_stride;
+
+	for (uint32_t i = 0; i < leaves; i++) {
+		int32_t eid = st->elem_ids[base + i];
+
+		if (eid < 0 || !st->d->idents[eid].inited) return 0;
+	}
+	int32_t cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
+	if (cid < 0) return 0;
+	st->dyn_ids[root] = cid;
+	st->dyn_state[root] = 1;
+	st->d->idents[cid].container = 1;
+	st->d->idents[cid].owned = 1;
+	st->d->idents[cid].inited = 1;
+	st->d->idents[cid].destroy_sym = v->destroy_sym;
+	st->d->idents[cid].cell_type =
+		type_flat_element(st->fn->reg_types[root]);
+	return 1;
+}
+
+int dyn_mark_class (FnState *st, int32_t root, int32_t tid, uint32_t k)
+{
+	Ident *v = st->d->idents + tid;
+
+	if (!dyn_elem_class(st, root)) return 0;
+	if (!v->inited || v->destroy_sym == NO_SYMBOL) return 0;
+	if (st->dyn_state[root] == 2) return 0;
+	if (st->dyn_state[root] == 1) {
+		Ident *c = st->d->idents + st->dyn_ids[root];
+
+		if (c->destroy_sym != v->destroy_sym) {
+			st->dyn_state[root] = 2;
+			return 0;
+		}
+	} else if (!dyn_class_container(st, root, v, k)) return 0;
+	v->returned = 1;
+	v->in_container = 1;
+	touch_ident(st, st->dyn_ids[root], k);
+	return 1;
+}
+
 void dyn_taint (FnState *st, int32_t root)
 {
 	int32_t base = dyn_base(st, root);
 
-	if (dyn_elem_ptr(st, base)) st->dyn_state[base] = 2;
+	if (dyn_elem_ptr(st, base) || dyn_elem_class(st, base))
+		st->dyn_state[base] = 2;
 }
 
 static int handle_store_space (FnState *st, CellRef *c)
@@ -474,8 +580,14 @@ void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 		if (st->snap_ident[s] != id) continue;
 		df = st->ir->defers + st->defer_list[s];
 		if (df->smart) {
+			Ident *p = st->d->idents + id;
+
 			df->returns_value = 1;
 			df->ret_slot = i;
+			if (p->kind == IDENT_HEAP && p->owned)
+				df->ret_owned_seen = 1;
+			else
+				df->ret_borrowed_seen = 1;
 		}
 	}
 }

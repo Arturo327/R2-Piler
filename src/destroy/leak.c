@@ -52,23 +52,6 @@ static void add_global_row (Destroyer *d, int32_t id, uint32_t fn, uint32_t poin
 	ins->defer = NO_DEFER;
 }
 
-static void schedule_private (Destroyer *d, int32_t id)
-{
-	Ident *p = d->idents + id;
-	IRFn *fn = d->ir->fns + p->last_fn;
-
-	if (p->multi || !fn_runs_once(d->ir, p->last_fn)) return;
-	if (!ident_owned(p) && !ident_destroy(p)) return;
-	for (uint32_t k = 0; k < fn->count; k++) {
-		uint8_t op = d->ir->instrs[fn->start + k].op;
-		uint8_t prev = k ? d->ir->instrs[fn->start + k - 1].op : IR_NOP;
-
-		if ((op != IR_RET && op != IR_RETHI) || prev == IR_RET
-				|| prev == IR_RETHI) continue;
-		add_global_row(d, id, p->last_fn, k, 1);
-	}
-}
-
 static void warn_public_globals (Destroyer *d)
 {
 	AST *ast = d->ir->ast;
@@ -149,16 +132,12 @@ static void schedule_module (Destroyer *d)
 	schedule_module_rest(d, done, point);
 }
 
-static void finalize_private_global (Destroyer *d, IRGlobal *gl, Ident *p)
+static void finalize_private_global (IRGlobal *gl, Ident *p)
 {
-	if (p->last_fn == d->ir->init_fn) {
-		if (!ident_owned(p) && !ident_destroy(p)) return;
-		gl->owns_heap = p->owned;
-		gl->release_sym = p->release_sym;
-		p->module_end = 1;
-		return;
-	}
-	schedule_private(d, (int32_t)(p - d->idents));
+	if (!ident_owned(p) && !ident_destroy(p)) return;
+	gl->owns_heap = p->owned;
+	gl->release_sym = p->release_sym;
+	p->module_end = 1;
 }
 
 static void finalize_globals (Destroyer *d)
@@ -179,7 +158,7 @@ static void finalize_globals (Destroyer *d)
 			continue;
 		}
 		if (!gl->is_pub) {
-			finalize_private_global(d, gl, p);
+			finalize_private_global(gl, p);
 			continue;
 		}
 		if (!gl->is_const) continue;
@@ -388,23 +367,31 @@ static void defer_borrowed_warns (Destroyer *d)
 
 static int leak_slice_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, uint16_t col)
 {
-	if (p->escape_why != ESC_WHY_SLICE || !(p->owned || p->inited)) return 0;
+	const char *what;
+	const char *tail;
+
+	if (p->escape_why != ESC_WHY_SLICE && p->escape_why != ESC_WHY_DYNIDX)
+		return 0;
+	if (!(p->owned || p->inited)) return 0;
 	if (p->warned || (p->name && p->name[0] == '_')) return 0;
 	p->warned = 1;
+	what = p->escape_why == ESC_WHY_DYNIDX ? "class array" : "class slice";
+	tail = p->escape_why == ESC_WHY_DYNIDX
+		? "deleting the array" : "deleting the slice";
 	if (p->name)
 		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, p->name_len },
 				"'%.*s' in '%.*s' holds class elements built through a"
 				" dynamic index; their destructors are not inserted"
 				" automatically; destroy the elements explicitly before"
-				" deleting the slice",
-				(int)p->name_len, p->name, (int)fn->len, fn->name);
+				" %s",
+				(int)p->name_len, p->name, (int)fn->len, fn->name, tail);
 	else
 		error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
-				"class slice in '%.*s' holds elements built through a"
+				"%s in '%.*s' holds elements built through a"
 				" dynamic index; their destructors are not inserted"
 				" automatically; destroy the elements explicitly before"
-				" deleting the slice",
-				(int)fn->len, fn->name);
+				" %s",
+				what, (int)fn->len, fn->name, tail);
 	return 1;
 }
 

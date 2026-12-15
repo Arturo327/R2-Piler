@@ -105,11 +105,29 @@ int holder_live_after (FnState *st, int32_t id, uint32_t excl, uint32_t k)
 	return 0;
 }
 
+static void ident_cap_warn (FnState *st, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	if (d->ident_cap_warned) return;
+	d->ident_cap_warned = 1;
+	uint16_t line = 1;
+	if (st->start + k < st->ir->instr_count
+			&& st->ir->instrs[st->start + k].line)
+		line = st->ir->instrs[st->start + k].line;
+	error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ line, 1, 1 },
+			"ownership analysis ran out of identities;"
+			" automatic destruction skipped for some values");
+}
+
 int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 {
 	Destroyer *d = st->d;
 
-	if (d->ident_count >= d->ident_cap) return -1;
+	if (d->ident_count >= d->ident_cap) {
+		ident_cap_warn(st, k);
+		return -1;
+	}
 	int32_t id = (int32_t)d->ident_count++;
 	Ident *p = d->idents + id;
 
@@ -274,7 +292,7 @@ void escape_arg (FnState *st, Repr *r, int cells, uint32_t reg)
 	int32_t oroot = r->origin >= 0 ? r->origin : (int32_t)reg;
 
 	for (uint32_t i = 0; i < st->ncell; i++)
-		if (st->cells[i].space == 1
+		if ((st->cells[i].space == 1 || st->cells[i].space == 2)
 				&& ((int32_t)st->cells[i].root == oroot || (int32_t)st->cells[i].root == r->load_root))
 			st->d->idents[st->cells[i].ident].escaped = 1;
 }
@@ -321,12 +339,29 @@ const char *local_name (FnState *st, uint32_t reg, uint16_t *len)
 	return st->reg_names[reg];
 }
 
+static int reg_names_prepare (FnState *st)
+{
+	uint32_t n = st->nn ? st->nn : 1;
+
+	if (st->fn->reg_names) {
+		st->reg_names = st->fn->reg_names;
+		st->reg_name_lens = st->fn->reg_name_lens;
+		return 1;
+	}
+	st->reg_names = arena_alloc(st->root_arena, sizeof(const char *) * n);
+	st->reg_name_lens = arena_alloc(st->root_arena, sizeof(uint16_t) * n);
+	memset(st->reg_names, 0, sizeof(const char *) * n);
+	memset(st->reg_name_lens, 0, sizeof(uint16_t) * n);
+	return 0;
+}
+
 void setup_reg_names (FnState *st)
 {
 	IR *ir = st->ir;
 	uint32_t decl = st->fn->decl;
 	uint32_t sp = 0;
 
+	if (reg_names_prepare(st)) return;
 	if (!ir->ast || decl == NO_NODE || decl >= ir->ast->count) return;
 	uint32_t *stack = arena_alloc(ir->arena, sizeof(uint32_t) * (ir->ast->count + 1));
 	stack[sp++] = decl;
@@ -348,6 +383,8 @@ void setup_reg_names (FnState *st)
 				k = ir->ast->nodes[k].next_bro)
 			stack[sp++] = k;
 	}
+	st->fn->reg_names = st->reg_names;
+	st->fn->reg_name_lens = st->reg_name_lens;
 }
 
 const char *ident_name (FnState *st, int32_t id, uint16_t *len)
@@ -408,20 +445,29 @@ int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space)
 	return -1;
 }
 
+uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg,
+		uint32_t from)
+{
+	uint32_t lo = starts[reg];
+	uint32_t hi = starts[reg + 1];
+
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (list[mid] <= from) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo < starts[reg + 1] ? list[lo] : NO_NODE;
+}
+
 static uint32_t death_find_use (FnState *st, uint32_t from, uint32_t reg)
 {
-	IR *ir = st->ir;
-
-	for (uint32_t f = from + 1; f < st->bend; f++) {
-		IRInstr *in = ir->instrs + st->start + f;
-
-		if (in->op == IR_LABEL) return NO_NODE;
-		if (in->src1 == reg || in->src2 == reg
-				|| (in->op == IR_SELECT && in->cond == reg))
-			return f;
-		if (in->dst == reg) return NO_NODE;
-	}
-	return NO_NODE;
+	if (reg >= st->nn || !st->use_start || !st->def_start) return NO_NODE;
+	uint32_t use = list_next_after(st->use_start, st->use_list, reg, from);
+	uint32_t def = list_next_after(st->def_start, st->def_list, reg, from);
+	if (use == NO_NODE || use >= st->bend) return NO_NODE;
+	if (def != NO_NODE && def < use) return NO_NODE;
+	return use;
 }
 
 static int death_loc_match (IRInstr *ld, IRInstr *st)
@@ -481,6 +527,30 @@ static uint32_t death_slice_end (DeathSlice *ds)
 	return ds->fallback;
 }
 
+static uint32_t load_use_after (FnState *st, uint32_t d, uint32_t reg,
+		uint32_t point)
+{
+	if (reg >= st->nn || !st->load_pos || !st->use_start)
+		return death_find_use(st, point, reg);
+	int32_t pos = st->load_pos[d];
+
+	if (pos < 0) return death_find_use(st, point, reg);
+	uint32_t end = st->use_start[reg + 1];
+	uint32_t p = (uint32_t)pos;
+
+	while (p < end && st->use_list[p] <= point) p++;
+	if (p >= end) return NO_NODE;
+	uint32_t f = st->use_list[p];
+
+	if (f >= st->bend) return NO_NODE;
+	if (p > (uint32_t)pos) {
+		uint32_t def = list_next_after(st->def_start, st->def_list, reg, point);
+
+		if (def != NO_NODE && def < f) return NO_NODE;
+	}
+	return f;
+}
+
 static void death_chain_advance (FnState *st, uint32_t *point)
 {
 	IR *ir = st->ir;
@@ -496,13 +566,14 @@ static void death_chain_advance (FnState *st, uint32_t *point)
 				&& def->op != IR_LD_LOCAL)
 				continue;
 			uint32_t reg = def->dst;
-			if (reg == NO_REG) continue;
-			uint32_t k = d + 1;
 
-			while (k <= *point && ir->instrs[st->start + k].dst != reg)
-				k++;
-			if (k <= *point) continue;
-			uint32_t f = death_find_use(st, *point, reg);
+			if (reg == NO_REG || reg >= st->nn) continue;
+			uint32_t redef = st->def_start
+				? list_next_after(st->def_start, st->def_list, reg, d)
+				: NO_NODE;
+
+			if (redef != NO_NODE && redef <= *point) continue;
+			uint32_t f = load_use_after(st, d, reg, *point);
 			if (f == NO_NODE || ir->instrs[st->start + f].line != line)
 				continue;
 			DeathSlice ds = { .st = st, .f = f, .fallback = *point };
@@ -674,10 +745,29 @@ int row_hash_has_block (FnState *st, uint32_t b, int32_t id)
 	return row_hash_has(st, &key);
 }
 
+static void row_point_fix (FnState *st, RowSpec *r)
+{
+	uint32_t point = r->point;
+
+	if (point >= st->count) return;
+	IRInstr *in = st->ir->instrs + st->start + point;
+	if (r->before && (in->op == IR_CALL || in->op == IR_CALL_IND
+			|| in->op == IR_ARG)) {
+		while (point > 0 && st->ir->instrs[st->start + point - 1].op == IR_ARG)
+			point--;
+	} else if (!r->before && in->op == IR_ARG) {
+		while (point < st->count
+				&& st->ir->instrs[st->start + point].op == IR_ARG)
+			point++;
+	}
+	r->point = point;
+}
+
 void add_row (FnState *st, RowSpec *r)
 {
 	Destroyer *d = st->d;
 
+	row_point_fix(st, r);
 	if (d->insert_count >= d->insert_cap
 			|| (d->idents[r->id].kind == IDENT_PARAM && !d->idents[r->id].owned)) return;
 	Insertion *ins = d->inserts + d->insert_count++;
@@ -706,19 +796,6 @@ static int defer_row_exists (FnState *st, uint32_t idx, int32_t id, uint32_t poi
 	return row_hash_has(st, &key);
 }
 
-int has_live_alias (FnState *st, int32_t id)
-{
-	Destroyer *d = st->d;
-
-	for (uint32_t j = st->ident_mark; j < d->ident_count; j++) {
-		Ident *c = d->idents + j;
-
-		if (c->fn == st->fidx && c->alias_of == id && !c->dropped && !c->exit_scheduled)
-			return 1;
-	}
-	return 0;
-}
-
 static int ident_referenced (FnState *st, int32_t id)
 {
 	for (uint32_t r = 0; r < st->nn; r++)
@@ -740,6 +817,37 @@ static int has_referenced_alias (FnState *st, int32_t id, int32_t excl)
 
 		if (c->fn == st->fidx && c->alias_of == id && (int32_t)j != excl
 			&& !c->dropped && !c->exit_scheduled && ident_referenced(st, (int32_t)j))
+			return 1;
+	}
+	return 0;
+}
+
+int has_live_alias (FnState *st, int32_t id)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t j = st->ident_mark; j < d->ident_count; j++) {
+		Ident *c = d->idents + j;
+
+		if (c->fn == st->fidx && c->alias_of == id && !c->dropped && !c->exit_scheduled)
+			return 1;
+	}
+	return 0;
+}
+
+int alias_exit_pending (FnState *st, int32_t id, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t j = st->ident_mark; j < d->ident_count; j++) {
+		Ident *c = d->idents + j;
+
+		if (c->fn != st->fidx || c->alias_of != id || c->dropped)
+			continue;
+		if (c->exit_scheduled) return 1;
+		if (!ident_referenced(st, (int32_t)j)) continue;
+		if (c->root >= st->nn
+				|| !reg_live_out(st, st->block_of[k], c->root))
 			return 1;
 	}
 	return 0;
@@ -817,15 +925,15 @@ int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 	return added;
 }
 
-void add_insert (FnState *st, Death *dth)
+void add_insert (FnState *st, RowSpec *dth)
 {
-	if (!st->record || dth->ident < 0) return;
-	if (!dth->force && st->d->idents[dth->ident].in_container) return;
+	if (!st->record || dth->id < 0) return;
+	if (!dth->force && st->d->idents[dth->id].in_container) return;
 	if (!dth->owns) {
-		st->d->idents[dth->ident].escaped = 1;
+		st->d->idents[dth->id].escaped = 1;
 		return;
 	}
-	uint32_t point = dth->at;
+	uint32_t point = dth->point;
 	uint8_t before = dth->before;
 
 	if (!before) {
@@ -835,20 +943,20 @@ void add_insert (FnState *st, Death *dth)
 				&& st->ir->instrs[st->start + point - 1].op == IR_ARG) point--;
 	}
 	uint32_t bc = st->d->insert_count;
-	RowSpec rs = { .id = dth->ident, .reg = dth->reg, .cell = dth->cell,
+	RowSpec rs = { .id = dth->id, .reg = dth->reg, .cell = dth->cell,
 			.off = dth->off, .point = point, .before = before };
 	rs.space = dth->space;
 	int blocked = 0;
 
 	add_defer_rows(st, &rs, &blocked);
-	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
+	if (st->d->insert_count > bc) st->d->idents[dth->id].unproven = 0;
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
-	if (has_live_alias(st, dth->ident)) return;
+	if (has_live_alias(st, dth->id)) return;
 	uint32_t ac = st->d->insert_count;
 
 	add_row(st, &rs);
-	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
-		st->d->idents[dth->ident].unproven = 0;
+	if (st->d->insert_count > bc && !st->d->idents[dth->id].escaped)
+		st->d->idents[dth->id].unproven = 0;
 	if (st->d->insert_count > ac && rs.dropped)
 		st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
 	if (dth->force && st->d->insert_count > ac)
@@ -859,9 +967,9 @@ void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 {
 	if (!(reg < st->nn)) return;
 	Repr *r = st->regs + reg;
-	Death dth = {
-		.ident = r->dead ? -1 : (r->prov >= 0 ? r->prov : r->derived),
-		.reg = reg, .off = 0, .use_k = k, .at = k,
+	RowSpec dth = {
+		.id = r->dead ? -1 : (r->prov >= 0 ? r->prov : r->derived),
+		.reg = reg, .off = 0, .use_k = k, .point = k,
 		.cell = 0, .before = 1, .owns = r->prov >= 0
 	};
 
@@ -872,8 +980,8 @@ void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 			st->ncell--;
 			st->cells[i] = st->cells[st->ncell];
 		}
-	if (dth.ident >= 0 && !has_holder(st, dth.ident)) {
-		if (dth.owns) st->d->idents[dth.ident].exit_scheduled = 1;
+	if (dth.id >= 0 && !has_holder(st, dth.id)) {
+		if (dth.owns) st->d->idents[dth.id].exit_scheduled = 1;
 		add_insert(st, &dth);
 	}
 }
@@ -884,21 +992,21 @@ void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t spa
 	int32_t at = find_cell(st, root, off, space);
 
 	if (at < 0) return;
-	Death dth = {
-		.ident = (int32_t)st->cells[at].ident, .reg = root,
-		.off = st->cells[at].off, .use_k = k, .at = k,
+	RowSpec dth = {
+		.id = (int32_t)st->cells[at].ident, .reg = root,
+		.off = st->cells[at].off, .use_k = k, .point = k,
 		.cell = 1, .before = 1, .owns = 1, .space = space
 	};
 
 	st->ncell--;
 	st->cells[at] = st->cells[st->ncell];
-	int held = space == 0 ? has_other_holder(st, dth.ident, root)
-			: has_holder(st, dth.ident);
+	int held = space == 0 ? has_other_holder(st, dth.id, root)
+			: has_holder(st, dth.id);
 
 	if (!held || types[st->fn->reg_types[root]].size > 8) {
-		st->d->idents[dth.ident].exit_scheduled = 1;
+		st->d->idents[dth.id].exit_scheduled = 1;
 		add_insert(st, &dth);
-		destroy_mark_dead(st, dth.ident);
+		destroy_mark_dead(st, dth.id);
 	}
 }
 
@@ -1102,14 +1210,19 @@ int destroy_releases_field (FnState *st, TypeId root_type, int64_t off)
 
 int32_t pointee_root (FnState *st, uint32_t reg, int64_t *off)
 {
-	if (!(reg < st->nn)) return -1;
-	if (type_kind(st->fn->reg_types[reg]) != TK_PTR) return -1;
-	Repr *r = st->regs + reg;
+	Repr *r;
+	TypeKind kind;
 
-	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn) {
+	if (!(reg < st->nn)) return -1;
+	r = st->regs + reg;
+	kind = type_kind(st->fn->reg_types[reg]);
+	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
+			&& (kind == TK_PTR
+				|| (kind == TK_INT && types[st->fn->reg_types[reg]].size == 8))) {
 		*off = r->load_off;
 		return r->load_root;
 	}
+	if (kind != TK_PTR) return -1;
 	return r->origin >= 0 ? r->origin : (int32_t)reg;
 }
 
@@ -1136,6 +1249,7 @@ int param_pointee_lazy (FnState *st, uint32_t root, int64_t off, uint32_t dst, u
 {
 	int32_t slot = param_slot_of(st, root);
 
+
 	if (!st->summary || slot < 0 || st->sum.param_pointee_ids[slot] != -1) return 0;
 	int32_t id = new_ident(st, IDENT_PARAM, k, root);
 
@@ -1153,9 +1267,9 @@ int param_pointee_lazy (FnState *st, uint32_t root, int64_t off, uint32_t dst, u
 
 void exit_death (FnState *st, RowSpec *r)
 {
-	Death dth = {
-		.ident = r->id, .reg = r->reg, .off = r->off, .use_k = r->point,
-		.at = 0, .cell = r->cell, .before = 0, .owns = r->owns,
+	RowSpec dth = {
+		.id = r->id, .reg = r->reg, .off = r->off, .use_k = r->point,
+		.point = 0, .cell = r->cell, .before = 0, .owns = r->owns,
 		.space = r->space, .force = r->force
 	};
 

@@ -93,6 +93,13 @@ typedef struct IRFn {
 	uint32_t reg_count;
 	uint32_t reg_cap;
 	uint32_t addressed_cap;
+	const char **reg_names;
+	uint16_t *reg_name_lens;
+	uint32_t *fnptr_off;
+	uint32_t *fnptr_n;
+	uint32_t *fnptr_pool;
+	uint8_t fnptr_done;
+	uint8_t fnptr_ready;
 	uint32_t param_count;
 	uint32_t decl;
 	uint32_t destroy_sym;
@@ -294,6 +301,8 @@ typedef struct IRDefer {
 	uint8_t var_space;
 	int64_t var_off;
 	uint8_t returns_value;
+	uint8_t ret_owned_seen;
+	uint8_t ret_borrowed_seen;
 	uint8_t body_releases;
 	uint8_t body_drops;
 	uint8_t body_escapes;

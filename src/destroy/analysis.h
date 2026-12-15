@@ -57,24 +57,12 @@ typedef struct Pending {
 	uint32_t val;
 } Pending;
 
-typedef struct Death {
-	int32_t ident;
-	uint32_t reg;
-	int64_t off;
-	uint32_t use_k;
-	uint32_t at;
-	uint8_t cell;
-	uint8_t before;
-	uint8_t owns;
-	uint8_t space;
-	uint8_t force;
-} Death;
-
 typedef struct RowSpec {
 	int32_t id;
 	uint32_t reg;
 	int64_t off;
 	uint32_t point;
+	uint32_t use_k;
 	uint8_t cell;
 	uint8_t before;
 	uint8_t space;
@@ -221,6 +209,9 @@ typedef struct FnState {
 	uint32_t *block_of;
 	uint32_t *def_start;
 	uint32_t *def_list;
+	uint32_t *use_start;
+	uint32_t *use_list;
+	int32_t *load_pos;
 	uint8_t *seen;
 	uint32_t *stk;
 	uint8_t *processed;
@@ -305,6 +296,9 @@ typedef struct IdentVol {
 
 void *alloc_bytes (IR *ir, uint64_t n);
 int32_t *alloc_minus1 (IR *ir, uint32_t n);
+uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg,
+		uint32_t from);
+void build_load_pos (FnState *st);
 void repr_clear (Repr *r);
 int repr_eq (const Repr *a, const Repr *b);
 void destroy_init_state (FnState *st, Repr *regs, uint32_t *use, int32_t *roots);
@@ -332,8 +326,9 @@ uint32_t class_sym_of (Destroyer *d, TypeId t);
 int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space);
 void add_row (FnState *st, RowSpec *r);
 int has_live_alias (FnState *st, int32_t id);
+int alias_exit_pending (FnState *st, int32_t id, uint32_t k);
 int add_defer_rows (FnState *st, RowSpec *r, int *blocked);
-void add_insert (FnState *st, Death *dth);
+void add_insert (FnState *st, RowSpec *dth);
 void kill_reg (FnState *st, uint32_t reg, uint32_t k);
 void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t space);
 void put_cell (FnState *st, CellRef *c);
@@ -364,6 +359,7 @@ int row_hash_has_block (FnState *st, uint32_t b, int32_t id);
 void global_diag (FnState *st, int32_t id, uint32_t k);
 void global_by (Ident *p, IRFn *callee);
 void release_elem_cells (FnState *st, Repr *r, uint32_t k);
+void kill_grown_cells (FnState *st, int32_t root, uint32_t k);
 void param_consume (FnState *st, uint32_t reg, IRFn *callee, uint32_t k);
 void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k);
 void apply_effect (FnState *st, EffectSpec *e);
@@ -378,6 +374,7 @@ void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write);
 void handle_load (FnState *st, IRInstr *in, uint32_t k);
 int repr_is_null (Repr *r, Repr *all, uint32_t nn);
 int dyn_mark (FnState *st, int32_t root, int32_t id, uint32_t k);
+int dyn_mark_class (FnState *st, int32_t root, int32_t tid, uint32_t k);
 void dyn_taint (FnState *st, int32_t root);
 void handle_store_ident (FnState *st, CellRef *c);
 int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
@@ -422,7 +419,8 @@ void solve_fn (FnState *st);
 void record_fn (FnState *st);
 void destroy_build_preds (FnState *st);
 int alloc_states (FnState *st);
-void setup_cfg (FnState *st);
+void setup_cfg_blocks (FnState *st);
+void setup_live (FnState *st);
 int fn_eligible (Destroyer *d, uint32_t f);
 int analyze_body (Destroyer *d, uint32_t f, int summary);
 int summarizable (Destroyer *d, uint32_t f);
