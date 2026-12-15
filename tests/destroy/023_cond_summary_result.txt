@@ -1,0 +1,6 @@
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects maybe_free: 0=escape 1=none ret=none
+effects maybe_drop: 0=escape 1=none ret=none
+effects main: ret=none
+ident 0: fn 0, global 'dc', birth +1, death +5, line 1:1

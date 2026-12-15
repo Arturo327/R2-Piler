@@ -335,7 +335,13 @@ uint32_t call_ret_count (IR *ir, ASTNode *call)
 
 TypeId call_ret_type (IR *ir, ASTNode *call, uint32_t i)
 {
-	if (call->flags & NODE_FLAG_INDIRECT) return types[types[call->sym].base].rets[i];
+	if (call->flags & NODE_FLAG_INDIRECT) {
+		TypeId sig = types[call->sym].base;
+
+		if (type_kind(sig) != TK_FN || i >= types[sig].ret_count)
+			return TYPE_VOID;
+		return types[sig].rets[i];
+	}
 	return ir->ast->nodes[ast_ret_at(ir->ast, call_ret_node(ir, call), i)].data_type;
 }
 

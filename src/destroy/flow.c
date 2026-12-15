@@ -359,7 +359,8 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 	if (!cref.cell && cref.reg != NO_REG
 			&& defer_ident_redefined(st, id, st->bend, cref.reg))
 		return;
-	destroy_mark_dead(st, id);
+	if (st->record || param_slot_of(st, cref.reg) < 0)
+		destroy_mark_dead(st, id);
 	if (cref.reg != NO_REG) {
 		RowSpec rs = { .id = id, .reg = cref.reg, .cell = cref.cell,
 				.off = cref.off, .point = use, .owns = 1, .space = cref.space,
@@ -475,7 +476,8 @@ void block_exit (FnState *st, uint32_t b)
 {
 	exit_deaths(st, b);
 	for (uint32_t r = 0; r < st->nn; r++)
-		if (!reg_live_out(st, b, r) && !defer_home_reg(st, r))
+		if (!reg_live_out(st, b, r) && !defer_home_reg(st, r)
+			&& (st->record || param_slot_of(st, r) < 0))
 			repr_clear(st->regs + r);
 	for (uint32_t i = st->ncell; i-- > 0;)
 		if (st->cells[i].dead || !reg_live_out(st, b, st->cells[i].root)) {
@@ -550,12 +552,15 @@ static int edge_place_rows (FnState *st, RowSpec *rs)
 
 	if (st->d->defer_mode != DESTROY_DEFER_ONLY)
 		add_row(st, rs);
-	if (st->d->insert_count > bc) {
-		st->d->inserts[st->d->insert_count - 1].edge = 1;
+	int auto_row = st->d->insert_count > bc;
+
+	if (auto_row) {
+		st->d->inserts[bc].edge = 1;
 		added++;
 	}
 	rs->edge = 1;
 	if (add_defer_rows(st, rs, NULL)) added++;
+	if (auto_row && rs->dropped) st->d->inserts[bc].skip_destroy = 1;
 	return added;
 }
 
@@ -687,6 +692,12 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 	return 1;
 }
 
+static int purge_keep_defer (FnState *st, Insertion *in, int32_t id)
+{
+	if (in->defer == NO_DEFER) return 0;
+	return st->d->idents[id].released || st->d->idents[id].escaped;
+}
+
 static void entry_edge_purge_preds (FnState *st, uint32_t b, int32_t id)
 {
 	uint32_t j = 0;
@@ -695,7 +706,8 @@ static void entry_edge_purge_preds (FnState *st, uint32_t b, int32_t id)
 		Insertion *in = st->d->inserts + i;
 
 		if (in->fn == st->fidx && (int32_t)in->ident == id && in->point < st->count
-				&& pred_block(st, b, st->block_of[in->point]))
+				&& pred_block(st, b, st->block_of[in->point])
+				&& !purge_keep_defer(st, in, id))
 			continue;
 		st->d->inserts[j++] = *in;
 	}
@@ -738,6 +750,19 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 	return 0;
 }
 
+static int entry_fallback_done (FnState *st, uint32_t b, Death *dth)
+{
+	if (!dth->cell && st->regs[dth->reg].may_dead
+			&& !st->d->idents[dth->ident].hoisted) {
+		if (entry_edge_fallback(st, b, dth->ident)) return 1;
+	}
+	if (st->d->idents[dth->ident].exit_scheduled
+			&& !st->d->idents[dth->ident].hoisted) {
+		if (entry_edge_fallback(st, b, dth->ident)) return 1;
+	}
+	return 0;
+}
+
 static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
 {
 	if (!st->record) return;
@@ -748,14 +773,7 @@ static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
 		}
 		return;
 	}
-	if (!dth->cell && st->regs[dth->reg].may_dead
-			&& !st->d->idents[dth->ident].hoisted) {
-		if (entry_edge_fallback(st, b, dth->ident)) return;
-	}
-	if (st->d->idents[dth->ident].exit_scheduled
-			&& !st->d->idents[dth->ident].hoisted) {
-		if (entry_edge_fallback(st, b, dth->ident)) return;
-	}
+	if (entry_fallback_done(st, b, dth)) return;
 	if (st->cfg.blocks[b].succ_count == 1
 			&& entry_row_exists(st, st->cfg.blocks[b].succ[0], dth->ident))
 		return;
@@ -771,7 +789,11 @@ static void entry_ident_insert (FnState *st, uint32_t b, Death *dth)
 	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (st->d->idents[dth->ident].in_container) return;
+	uint32_t ac = st->d->insert_count;
+
 	add_row(st, &rs);
+	if (rs.dropped && st->d->insert_count > ac)
+		st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
 	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
 		st->d->idents[dth->ident].unproven = 0;
 }
@@ -837,7 +859,8 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 	entry_ident_pick(st, id, &cref);
 	if (!cref.cell && cref.reg != NO_REG)
 		cref.reg = agg_root_reg(st, id, cref.reg);
-	destroy_mark_dead(st, id);
+	if (st->record || param_slot_of(st, cref.reg) < 0)
+		destroy_mark_dead(st, id);
 	Death dth = { .ident = id, .reg = cref.reg, .off = cref.off,
 			.cell = cref.cell, .space = cref.space };
 

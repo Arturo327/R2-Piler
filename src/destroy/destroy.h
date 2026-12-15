@@ -79,6 +79,7 @@ typedef struct Insertion {
 	uint8_t global;
 	uint8_t space;
 	uint8_t edge;
+	uint8_t skip_destroy;
 	uint32_t defer;
 } Insertion;
 
@@ -101,6 +102,7 @@ typedef struct Destroyer {
 	uint32_t insert_count;
 	uint32_t insert_cap;
 	int32_t *global_ids;
+	int32_t *global_value;
 	uint32_t global_count;
 	uint32_t ret_stride_max;
 	uint8_t *cap_warned;

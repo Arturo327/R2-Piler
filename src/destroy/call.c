@@ -59,6 +59,19 @@ static void reg_mark_opaque (FnState *st, uint32_t reg, int *changed)
 	}
 }
 
+static void fnptrs_copy (FnState *st, IRInstr *in, int *changed, int from_slot)
+{
+	if (!(in->dst < st->nn) || !(in->src1 < st->nn)) return;
+	uint32_t *set = (from_slot ? st->slot_set : st->reg_set)
+			+ in->src1 * INDIRECT_CAP;
+	uint32_t *cnt = from_slot ? st->slot_n : st->reg_n;
+	uint8_t *opaque = from_slot ? st->slot_opaque : st->reg_opaque;
+
+	reg_add_all(st, in->dst, set, cnt[in->src1], changed);
+	if (opaque[in->src1] || st->slot_opaque[in->src1] || st->slot_stale[in->src1])
+		reg_mark_opaque(st, in->dst, changed);
+}
+
 static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
 {
 	switch (in->op)
@@ -67,18 +80,10 @@ static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
 		if (in->dst < st->nn) reg_add(st, in->dst, in->target, changed);
 		return;
 	case IR_MOVE: case IR_EXTEND: case IR_CVT:
-		if (in->dst < st->nn && in->src1 < st->nn) {
-			reg_add_all(st, in->dst, st->reg_set + in->src1 * INDIRECT_CAP,
-					st->reg_n[in->src1], changed);
-			if (st->reg_opaque[in->src1]) reg_mark_opaque(st, in->dst, changed);
-		}
+		fnptrs_copy(st, in, changed, 0);
 		return;
 	case IR_LD_LOCAL:
-		if (in->dst < st->nn && in->src1 < st->nn) {
-			reg_add_all(st, in->dst, st->slot_set + in->src1 * INDIRECT_CAP,
-					st->slot_n[in->src1], changed);
-			if (st->slot_opaque[in->src1]) reg_mark_opaque(st, in->dst, changed);
-		}
+		fnptrs_copy(st, in, changed, 1);
 		return;
 	case IR_PARAM:
 		reg_mark_opaque(st, in->dst, changed);
@@ -93,7 +98,10 @@ static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
 		if (in->src1 < st->nn && in->src2 < st->nn)
 			slot_add_reg(st, in->src1, in->src2, changed);
 		return;
-	default: return;
+	default:
+		if (in->dst < st->nn && in->dst != NO_REG)
+			reg_mark_opaque(st, in->dst, changed);
+		return;
 	}
 }
 
@@ -176,8 +184,21 @@ void scan_fnptrs (FnState *st)
 	st->reg_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn);
 	st->reg_set = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn * INDIRECT_CAP);
 	st->slot_opaque = alloc_bytes(st->ir, st->nn);
+	st->slot_stale = alloc_bytes(st->ir, st->nn);
 	st->slot_n = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn);
 	st->slot_set = alloc_bytes(st->ir, sizeof(uint32_t) * st->nn * INDIRECT_CAP);
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = st->ir->instrs + st->start + k;
+
+		if (in->op != IR_STR_PTR || !(in->src2 < st->nn)) continue;
+		TypeId t = type_repr(st->fn->reg_types[in->src2]);
+
+		if (type_kind(t) == TK_FN
+				|| (type_kind(t) == TK_PTR && type_kind(types[t].base) == TK_FN)) {
+			memset(st->slot_stale, 1, st->nn);
+			break;
+		}
+	}
 	scan_fixpoint(st);
 	if (st->call_ready && fnptr_any_set(st)) scan_snapshot(st);
 }
@@ -219,6 +240,17 @@ int release_same (const char *a, const char *b)
 	return strcmp(a, b) == 0;
 }
 
+static int join_any_may_null (FnState *st, uint32_t *set, uint32_t n)
+{
+	for (uint32_t i = 0; i < n; i++) {
+		IRFn *cf = st->ir->fns + set[i];
+
+		if (cf->ret_may_null && cf->ret_may_null[0]) return 1;
+		if (cf->is_extern) return 1;
+	}
+	return 0;
+}
+
 static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint32_t k)
 {
 	IRFn *cf0 = st->ir->fns + set[0];
@@ -233,6 +265,7 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 		if (cf->ret_effect != eff) uniform = 0;
 		if (cf->ret_effect != IR_RET_NONE) any = 1;
 	}
+	int may_null = join_any_may_null(st, set, n);
 	if (uniform && eff == IR_RET_NONE) return;
 	if (uniform && eff == IR_RET_RELEASE) {
 		int same = 1;
@@ -242,7 +275,7 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 				same = 0;
 		if (same) {
 			RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
-					.release = cf0->ret_release };
+					.release = cf0->ret_release, .may_null = (uint8_t)may_null };
 
 			ret_heap(st, &rs);
 			return;
@@ -250,7 +283,7 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 	}
 	if (!any) return;
 	RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
-			.release = cf0->ret_release };
+			.release = cf0->ret_release, .may_null = (uint8_t)may_null };
 
 	ret_heap(st, &rs);
 	Repr *r = st->regs + in->dst;
@@ -276,9 +309,12 @@ static void apply_ret (FnState *st, IRFn *fn, IRInstr *in, uint32_t k, uint32_t 
 	st->last_ret_class = -1;
 	if (ret == NO_NODE) {
 		if (in->dst < st->nn && fn->ret_effect != IR_RET_NONE) {
+			uint8_t may_null = fn->ret_may_null ? fn->ret_may_null[0]
+					: (uint8_t)fn->is_extern;
 			RetSpec rs = { .root = in->dst, .k = k, .sym = NO_SYMBOL,
 					.release = fn->ret_release,
-					.init = fn->ret_effect == IR_RET_DELETE };
+					.init = fn->ret_effect == IR_RET_DELETE,
+					.may_null = may_null };
 
 			ret_heap(st, &rs);
 		}
@@ -319,6 +355,9 @@ static void call_apply_args (CallCtx *cx)
 		uint8_t eff = IR_EFFECT_ESCAPE;
 
 		touch_reg(st, p.val, cx->k);
+		if (p.val < st->nn && st->regs[p.val].alias >= 0
+				&& (uint32_t)st->regs[p.val].alias < st->nn)
+			st->regs[st->regs[p.val].alias].fn_of = -1;
 		if (i == 0) cx->first_arg = p.val;
 		if (fn && fn->has_effects && fn->param_effects && p.slot < fn->effect_count)
 			eff = fn->param_effects[p.slot];

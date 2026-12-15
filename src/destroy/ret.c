@@ -67,6 +67,13 @@ static int32_t ret_whole_snap (FnState *st, IRInstr *in)
 	return -1;
 }
 
+static void ret_mark_may_null (FnState *st, IRInstr *in)
+{
+	if (st->ret_may_null && st->ret_n > 0 && in->src1 < st->nn
+			&& repr_is_null(st->regs + in->src1, st->regs, st->nn))
+		st->ret_may_null[0] = 1;
+}
+
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
 	touch_reg(st, in->src1, k);
@@ -82,6 +89,7 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 
 			ret_track(st, 0, id, did >= 0 && id == did);
 			if (pid >= 0) ret_track_pointee(st, 0, pid);
+			ret_mark_may_null(st, in);
 		}
 		return;
 	}
@@ -179,6 +187,7 @@ void ret_heap (FnState *st, RetSpec *r)
 
 	p->owned = 1;
 	p->release_sym = release;
+	if (r->may_null) p->may_null = 1;
 	if (!init) return;
 	p->inited = 1;
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
@@ -206,6 +215,7 @@ void ret_cell (FnState *st, RetSpec *r)
 	p->owned = 1;
 	p->release_sym = release;
 	p->cell_type = type;
+	if (r->may_null) p->may_null = 1;
 	if (init) {
 		p->inited = 1;
 		if (sym != NO_SYMBOL) p->destroy_sym = sym;
@@ -313,7 +323,8 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 	if (cx->i < st->ret_stride) {
 		RetSpec rs = { .root = root, .off = ret_off(st->ir, cx->ret, cx->i),
 				.k = cx->k, .idx = cx->i, .sym = cx->sym,
-				.release = cx->release, .init = cx->init, .type = cx->type };
+				.release = cx->release, .init = cx->init, .type = cx->type,
+				.may_null = cx->fn->ret_may_null ? cx->fn->ret_may_null[cx->i] : 0 };
 
 		ret_cell(st, &rs);
 	}
@@ -340,7 +351,8 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 			st->last_ret_class = (int32_t)sym;
 		} else {
 			RetSpec rs = { .root = in->dst, .k = k, .sym = sym,
-					.release = release, .init = init };
+					.release = release, .init = init,
+					.may_null = fn->ret_may_null ? fn->ret_may_null[i] : 0 };
 
 			ret_heap(st, &rs);
 		}

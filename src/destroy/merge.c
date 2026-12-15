@@ -220,7 +220,6 @@ static void merge_pred (FnState *st, uint32_t b, uint32_t p)
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *a = st->regs + r;
 		Repr *x = ps->out + r;
-
 		if (repr_eq(a, x)) continue;
 		if (!(li[r >> 6] & (1ull << (r & 63))))
 			merge_pred_dead(st, p, r);
@@ -246,7 +245,8 @@ static void filter_live_in (FnState *st, uint32_t b)
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
 	for (uint32_t r = 0; r < st->nn; r++)
-		if (!(li[r >> 6] & (1ull << (r & 63))) && !defer_home_reg(st, r))
+		if (!(li[r >> 6] & (1ull << (r & 63))) && !defer_home_reg(st, r)
+			&& (st->record || param_slot_of(st, r) < 0))
 			repr_clear(st->regs + r);
 }
 
@@ -309,16 +309,19 @@ int save_out (FnState *st, uint32_t b)
 
 static void add_edge_row (FnState *st, RowSpec *r)
 {
-	uint32_t before = st->d->insert_count;
 	int blocked = 0;
 
 	r->edge = 1;
 	if (!r->cell && defer_ident_redefined(st, r->id, r->point + 1, r->reg)) return;
 	add_defer_rows(st, r, &blocked);
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
+	uint32_t ac = st->d->insert_count;
+
 	add_row(st, r);
-	if (st->d->insert_count > before)
+	if (st->d->insert_count > ac) {
 		st->d->inserts[st->d->insert_count - 1].edge = 1;
+		if (r->dropped) st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
+	}
 }
 
 static int snap_param_cell (FnState *st, BlockState *ps, int32_t id)
@@ -444,7 +447,6 @@ static void may_dead_scan (FnState *st, uint32_t b)
 		for (uint32_t r = 0; r < st->nn; r++) {
 			int32_t id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
 			int32_t id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
-
 			if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead) {
 				st->d->idents[id1].may_released = 1;
 				st->d->idents[id1].released = 0;

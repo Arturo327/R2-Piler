@@ -78,6 +78,7 @@ static void setup_ret (FnState *st)
 			c = st->ir->ast->nodes[c].next_bro) n++;
 	st->ret_n = n;
 	st->ret_ids = alloc_minus1(st->ir, n ? n : 1);
+	st->ret_may_null = alloc_bytes(st->ir, n ? n : 1);
 	st->ret_pointee_ids = alloc_minus1(st->ir, n ? n : 1);
 	st->ret_offs = alloc_bytes(st->ir, sizeof(uint32_t) * (n ? n : 1));
 	for (uint32_t i = 0; i < n; i++)
@@ -308,6 +309,20 @@ static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred,
 	return IR_RET_NONE;
 }
 
+static void write_ret_may_null (FnState *st, IRFn *fn, uint32_t i, int *changed)
+{
+	if (!st->ret_may_null || !st->ret_may_null[i]) return;
+	if (!fn->ret_may_null) {
+		fn->ret_may_null = arena_alloc(st->root_arena,
+				st->ret_n > 1 ? st->ret_n : 1);
+		memset(fn->ret_may_null, 0, st->ret_n > 1 ? st->ret_n : 1);
+	}
+	if (!fn->ret_may_null[i]) {
+		fn->ret_may_null[i] = 1;
+		*changed = 1;
+	}
+}
+
 static int write_ret_effects (FnState *st)
 {
 	IRFn *fn = st->fn;
@@ -318,6 +333,7 @@ static int write_ret_effects (FnState *st)
 		const char *release = NULL;
 		TypeId t = fn_ret_type_at(st->ir, fn, i);
 
+		write_ret_may_null(st, fn, i, &changed);
 		if (fn->ret_annot && i < (fn->ret_count > 1 ? fn->ret_count : 1)
 				&& fn->ret_annot[i]) continue;
 		int32_t pid = st->ret_pointee_ids ? st->ret_pointee_ids[i] : -1;

@@ -517,12 +517,123 @@ static void take_global_owner (Destroyer *d, int32_t gid, Repr *r)
 	if (r->gref >= 0) d->idents[r->gref].escaped = 1;
 }
 
+static void cycle_push (FnState *st, uint32_t s, uint32_t *sp)
+{
+	if (st->seen[s]) return;
+	st->seen[s] = 1;
+	st->stk[(*sp)++] = s;
+}
+
+static int block_in_cycle (FnState *st, uint32_t b)
+{
+	if (b >= st->block_n) return 0;
+	uint32_t sp = 0;
+
+	memset(st->seen, 0, st->block_n);
+	for (uint32_t i = 0; i < st->cfg.blocks[b].succ_count; i++)
+		cycle_push(st, st->cfg.blocks[b].succ[i], &sp);
+	int found = 0;
+
+	while (sp && !found) {
+		uint32_t x = st->stk[--sp];
+
+		if (x == b) {
+			found = 1;
+			break;
+		}
+		for (uint32_t i = 0; i < st->cfg.blocks[x].succ_count; i++)
+			cycle_push(st, st->cfg.blocks[x].succ[i], &sp);
+	}
+	return found;
+}
+
+static int reg_used_after (FnState *st, uint32_t r, uint32_t k)
+{
+	for (uint32_t u = k + 1; u < st->bend; u++) {
+		IRInstr *in = st->ir->instrs + st->start + u;
+
+		if (in->dst == r) break;
+		if (in->src1 == r || in->src2 == r
+				|| (in->op == IR_SELECT && in->cond == r))
+			return 1;
+	}
+	return 0;
+}
+
+static int global_prev_held (FnState *st, int32_t prev, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		Repr *rp = st->regs + r;
+
+		if (rp->dead || !(rp->prov == prev || rp->derived == prev)) continue;
+		if (reg_live_out(st, st->block_of[k], r)) return 1;
+		if (reg_used_after(st, r, k)) return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == prev) return 1;
+	return 0;
+}
+
+static void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	if (d->insert_count >= d->insert_cap) return;
+	Insertion *ins = d->inserts + d->insert_count++;
+	ins->fn = st->fidx;
+	ins->point = k;
+	ins->ident = (uint32_t)gid;
+	ins->reg = target;
+	ins->birth = d->idents[gid].birth;
+	ins->off = 0;
+	ins->before = 1;
+	ins->cell = 0;
+	ins->global = 1;
+	ins->space = 0;
+	ins->edge = 1;
+	ins->skip_destroy = 0;
+	ins->defer = NO_DEFER;
+}
+
+static int global_overwrite_kill (FnState *st, IRGlobal *gl, int32_t vid,
+		int32_t prev, uint32_t k)
+{
+	TypeId gt = type_repr(gl->type);
+	int ptr_like = type_kind(gt) == TK_PTR || type_kind(gt) == TK_SLICE;
+
+	if (gl->is_extern || (gl->is_pub && !gl->is_const)) return 0;
+	if (!ptr_like || vid < 0 || vid == prev) return 0;
+	if (!st->d->idents[vid].owned && !st->d->idents[vid].inited) return 0;
+	if (prev >= 0) {
+		if (!st->d->idents[prev].owned && !st->d->idents[prev].inited) return 0;
+		return !global_prev_held(st, prev, k);
+	}
+	return block_in_cycle(st, st->block_of[k]) || !fn_runs_once(st->ir, st->fidx);
+}
+
+static void global_replace_owner (FnState *st, int32_t gid, int32_t vid)
+{
+	Ident *p = st->d->idents + gid;
+	Ident *vp = st->d->idents + vid;
+
+	p->owned = vp->owned;
+	p->inited = vp->inited;
+	p->destroy_sym = vp->destroy_sym;
+	p->release_sym = vp->owned ? vp->release_sym : NULL;
+	p->escaped = 0;
+	p->dropped = 0;
+	p->released = 0;
+	p->returned = 0;
+	vp->escaped = 1;
+	vp->returned = 1;
+}
+
 void handle_store_global (FnState *st, IRInstr *in, uint32_t k)
 {
 	int32_t gid = global_ident(st, in->target, k);
 
 	touch_reg(st, in->src1, k);
-	if (st->summary) {
+	if (st->summary || st->in_defer_body) {
 		Repr *v0 = in->src1 < st->nn ? st->regs + in->src1 : NULL;
 		int32_t vid0 = v0 && v0->prov >= 0 ? v0->prov : (v0 ? v0->derived : -1);
 
@@ -538,10 +649,17 @@ void handle_store_global (FnState *st, IRInstr *in, uint32_t k)
 	int32_t vid = v && v->prov >= 0 ? v->prov : (v ? v->derived : -1);
 	int owned = (v && v->gref >= 0) || (vid >= 0
 			&& (st->d->idents[vid].owned || st->d->idents[vid].inited));
+	int32_t prev = st->d->global_value ? st->d->global_value[in->target] : -1;
+	int kill_prev = global_overwrite_kill(st, gl, vid, prev, k);
 
-	if (adopt) take_global_owner(st->d, gid, v);
+	if (kill_prev) {
+		global_kill_row(st, gid, in->target, k);
+		global_replace_owner(st, gid, vid);
+	} else if (adopt) take_global_owner(st->d, gid, v);
 	else if (owned) escape_repr(st, v, st->root_init);
 	p->stored = 1;
-	if (!adopt && (owned || p->owned || p->inited)) p->escaped = 1;
+	if (!kill_prev && !adopt && (owned || p->owned || p->inited)) p->escaped = 1;
+	if (st->d->global_value && (adopt || kill_prev || prev >= 0))
+		st->d->global_value[in->target] = vid;
 }
 

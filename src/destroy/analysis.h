@@ -81,6 +81,7 @@ typedef struct RowSpec {
 	uint8_t edge;
 	uint8_t force;
 	uint8_t owns;
+	int dropped;
 } RowSpec;
 
 typedef struct CellRef {
@@ -116,6 +117,7 @@ typedef struct RetSpec {
 	uint32_t sym;
 	const char *release;
 	int init;
+	uint8_t may_null;
 	TypeId type;
 } RetSpec;
 
@@ -220,6 +222,7 @@ typedef struct FnState {
 	int32_t *param_pointee_ids;
 	uint32_t param_n;
 	int32_t *ret_ids;
+	uint8_t *ret_may_null;
 	int32_t *ret_pointee_ids;
 	int64_t *ret_list;
 	uint32_t ret_list_n;
@@ -268,6 +271,7 @@ typedef struct FnState {
 	uint32_t *slot_set;
 	uint32_t *slot_n;
 	uint8_t *slot_opaque;
+	uint8_t *slot_stale;
 	uint32_t *call_off;
 	uint32_t *call_n;
 	uint32_t *call_pool;
@@ -286,6 +290,7 @@ typedef struct IdentVol {
 	uint8_t dropped;
 	uint8_t warned;
 	uint8_t unproven;
+	uint8_t exit_scheduled;
 } IdentVol;
 
 void *alloc_bytes (IR *ir, uint64_t n);

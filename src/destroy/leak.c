@@ -48,6 +48,7 @@ static void add_global_row (Destroyer *d, int32_t id, uint32_t fn, uint32_t poin
 	ins->global = 1;
 	ins->space = 0;
 	ins->edge = 0;
+	ins->skip_destroy = 0;
 	ins->defer = NO_DEFER;
 }
 
@@ -101,6 +102,30 @@ static int global_is_static (Destroyer *d, uint32_t g)
 	return 0;
 }
 
+static void schedule_module_rest (Destroyer *d, uint8_t *done, uint32_t point)
+{
+	SymbolTable *tab = d->ir->symtab;
+
+	for (uint32_t i = tab->count; i > 0; i--) {
+		Symbol *s = tab->symbols + i - 1;
+
+		if (s->kind != SYMBOL_VAR || !s->is_static || s->ir_id >= d->global_count)
+			continue;
+		int32_t id = d->global_ids[s->ir_id];
+
+		if (id >= 0 && d->idents[id].module_end) {
+			add_global_row(d, id, d->ir->destroy_fn, point, 1);
+			done[s->ir_id] = 1;
+		}
+	}
+	for (uint32_t g = d->global_count; g > 0; g--) {
+		int32_t id = d->global_ids[g - 1];
+
+		if (id >= 0 && d->idents[id].module_end && !done[g - 1])
+			add_global_row(d, id, d->ir->destroy_fn, point, 1);
+	}
+}
+
 static void schedule_module (Destroyer *d)
 {
 	if (d->ir->destroy_fn == NO_REG) return;
@@ -108,6 +133,8 @@ static void schedule_module (Destroyer *d)
 	uint32_t point = d->ir->destroy_globs_point;
 
 	if (point >= count) point = count ? count - 1 : 0;
+	uint8_t *done = alloc_bytes(d->ir, d->global_count ? d->global_count : 1);
+
 	for (uint32_t i = d->ir->init_order_count; i > 0; i--) {
 		uint32_t node = d->ir->init_order[i - 1];
 		Symbol *s = d->ir->symtab->symbols + d->ir->ast->nodes[node].sym;
@@ -117,19 +144,21 @@ static void schedule_module (Destroyer *d)
 
 		if (id < 0 || !d->idents[id].module_end) continue;
 		add_global_row(d, id, d->ir->destroy_fn, point, 1);
+		done[s->ir_id] = 1;
 	}
-	SymbolTable *tab = d->ir->symtab;
+	schedule_module_rest(d, done, point);
+}
 
-	for (uint32_t i = tab->count; i > 0; i--) {
-		Symbol *s = tab->symbols + i - 1;
-		int32_t id;
-
-		if (s->kind != SYMBOL_VAR || !s->is_static || s->ir_id >= d->global_count)
-			continue;
-		id = d->global_ids[s->ir_id];
-		if (id >= 0 && d->idents[id].module_end)
-			add_global_row(d, id, d->ir->destroy_fn, point, 1);
+static void finalize_private_global (Destroyer *d, IRGlobal *gl, Ident *p)
+{
+	if (p->last_fn == d->ir->init_fn) {
+		if (!ident_owned(p) && !ident_destroy(p)) return;
+		gl->owns_heap = p->owned;
+		gl->release_sym = p->release_sym;
+		p->module_end = 1;
+		return;
 	}
+	schedule_private(d, (int32_t)(p - d->idents));
 }
 
 static void finalize_globals (Destroyer *d)
@@ -150,7 +179,7 @@ static void finalize_globals (Destroyer *d)
 			continue;
 		}
 		if (!gl->is_pub) {
-			schedule_private(d, id);
+			finalize_private_global(d, gl, p);
 			continue;
 		}
 		if (!gl->is_const) continue;
@@ -574,6 +603,7 @@ void analyze_all (Destroyer *d)
 	d->insert_count = 0;
 	d->global_count = d->ir->global_count;
 	d->global_ids = alloc_minus1(d->ir, d->global_count);
+	d->global_value = alloc_minus1(d->ir, d->global_count);
 	collect_special_records(d);
 	for (uint32_t f = 0; f < d->ir->fn_count; f++)
 		if (fn_eligible(d, f)) analyze_body(d, f, 0);

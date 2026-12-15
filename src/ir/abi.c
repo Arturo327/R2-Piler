@@ -10,7 +10,10 @@ typedef struct Leaf {
 
 uint32_t struct_eightbytes (TypeId type)
 {
-	uint32_t size = types[type].size;
+	uint32_t size;
+
+	if (type >= type_count) return 0;
+	size = types[type].size;
 
 	if (!type_is_struct_like(type) || size > ABI_REG_BYTES) return 0;
 	return (size + 7) >> 3;

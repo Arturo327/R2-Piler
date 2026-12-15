@@ -543,6 +543,8 @@ static uint32_t make_space2_base (Destroyer *d, IRBuf *b, Insertion *ins)
 static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
 {
 	IR *ir = d->ir;
+
+	if (ins->skip_destroy) return;
 	uint32_t addr = new_reg(ir, TYPE_i64);
 
 	if (ins->space == 2)
@@ -574,6 +576,7 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 	IR *ir = d->ir;
 	uint32_t ptr = ins->reg;
 
+	if (ins->skip_destroy && ident_pointee(id)) return;
 	if (ins->cell) {
 		uint32_t rfn = find_release(d, id->release_sym);
 		int wide = id->cell_type && types[id->cell_type].size > 8;
@@ -585,11 +588,13 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
-	if (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited)) {
+	if (!ins->skip_destroy
+			&& (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited))) {
 		if (id->may_null) make_destroy_guarded(d, b, id->destroy_sym, ptr);
 		else make_destroy(d, b, id->destroy_sym, ptr);
 	}
-	if (ident_owned(id) || (ins->edge && id->owned)) {
+	if (ident_owned(id) || (ins->edge && id->owned)
+			|| (ins->skip_destroy && id->owned)) {
 		RelCall rc = { .d = d, .b = b, .ptr = ptr };
 
 		rc.sym = id->release_sym;
@@ -638,8 +643,11 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	uint32_t val = new_reg(ir, t);
 
 	make_global_ins(ir, b, IR_LD_GLOBAL, val, ins->reg, t);
-	if (ident_destroy(id)) make_destroy(d, b, id->destroy_sym, val);
-	if (!ident_owned(id)) return;
+	if (ident_destroy(id) || (ins->edge && id->inited && id->destroy_sym != NO_SYMBOL)) {
+		if (id->may_null || ins->edge) make_destroy_guarded(d, b, id->destroy_sym, val);
+		else make_destroy(d, b, id->destroy_sym, val);
+	}
+	if (!ident_owned(id) && !(ins->edge && id->owned)) return;
 	RelCall rc = { .d = d, .b = b, .ptr = val };
 
 	rc.sym = id->release_sym;
@@ -672,15 +680,74 @@ static uint32_t make_defer_value (Destroyer *d, IRBuf *b, Insertion *ins, IRDefe
 	return val;
 }
 
+static uint32_t make_cell_add_off (Destroyer *d, IRBuf *b, uint32_t addr, int64_t off)
+{
+	IR *ir = d->ir;
+
+	if (!off) return addr;
+	uint32_t c = new_reg(ir, TYPE_i64);
+	IRInstr ci = blank(IR_CONST);
+
+	ci.dst = c;
+	ci.imm64 = off;
+	ci.data_type = TYPE_i64;
+	buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
+	uint32_t sum = new_reg(ir, TYPE_i64);
+	IRInstr ai = blank(IR_ADD);
+
+	ai.dst = sum;
+	ai.src1 = addr;
+	ai.src2 = c;
+	ai.data_type = TYPE_i64;
+	buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
+	return sum;
+}
+
+static uint32_t make_cell_addr (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+
+	if (ins->space == 2)
+		return make_cell_add_off(d, b, make_space2_base(d, b, ins), ins->off);
+	if (ins->space == 1)
+		return make_cell_add_off(d, b, ins->reg, ins->off);
+	uint32_t addr = new_reg(ir, TYPE_i64);
+	make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	return make_cell_add_off(d, b, addr, ins->off);
+}
+
+static int defer_body_only_addr (IR *ir, IRDefer *df)
+{
+	for (uint32_t k = 0; k < df->body_count; k++) {
+		IRInstr *in = ir->instrs + df->body_start + k;
+
+		if (in->dst == df->var_reg) return 0;
+		if (in->src1 == df->var_reg && in->op != IR_ADDR_LOCAL) return 0;
+		if (in->src2 == df->var_reg) return 0;
+		if (in->op == IR_SELECT && in->cond == df->var_reg) return 0;
+	}
+	return 1;
+}
+
+static uint32_t make_defer_holder (Destroyer *d, IRBuf *b, Insertion *ins,
+		IRDefer *df, int *is_addr)
+{
+	*is_addr = 0;
+	if (df->cell_target || !ins->cell) return ins->reg;
+	if (ins->space == 0 && types[df->var_type].size > 8) return ins->reg;
+	if (type_is_aggregate(df->var_type) && defer_body_only_addr(d->ir, df)) {
+		*is_addr = 1;
+		return make_cell_addr(d, b, ins);
+	}
+	return make_defer_value(d, b, ins, df);
+}
+
 static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
 	IRDefer *df = ir->defers + ins->defer;
-	uint32_t holder = ins->reg;
-
-	if (!df->cell_target && ins->cell
-			&& !(ins->space == 0 && types[df->var_type].size > 8))
-		holder = make_defer_value(d, b, ins, df);
+	int holder_is_addr = 0;
+	uint32_t holder = make_defer_holder(d, b, ins, df, &holder_is_addr);
 	uint32_t map_count = ir->label_count;
 	uint32_t *map = arena_alloc(ir->arena, sizeof(uint32_t) * (map_count ? map_count : 1));
 
@@ -702,10 +769,14 @@ static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 			c.target = map[c.target];
 		else if (c.op == IR_JMP_TBL)
 			c.target = clone_jump_table(ir, &c, map, map_count);
-		if (!df->cell_target && c.dst == df->var_reg) c.dst = holder;
-		if (!df->cell_target && c.src1 == df->var_reg) c.src1 = holder;
-		if (!df->cell_target && c.src2 == df->var_reg) c.src2 = holder;
-		if (!df->cell_target && c.op == IR_SELECT && c.cond == df->var_reg)
+		if (holder_is_addr && c.op == IR_ADDR_LOCAL && c.src1 == df->var_reg) {
+			c.op = IR_MOVE;
+			c.src1 = holder;
+			c.src2 = NO_REG;
+		} else if (!df->cell_target && c.dst == df->var_reg) c.dst = holder;
+		else if (!df->cell_target && c.src1 == df->var_reg) c.src1 = holder;
+		else if (!df->cell_target && c.src2 == df->var_reg) c.src2 = holder;
+		else if (!df->cell_target && c.op == IR_SELECT && c.cond == df->var_reg)
 			c.cond = holder;
 		buf_push(ir, b, &c, ir->origins[at], ir->origin_ids[at]);
 	}
@@ -724,7 +795,7 @@ static void make_point (Destroyer *d, IRBuf *b, uint32_t f, uint32_t k, uint32_t
 			make_global_ident(d, b, d->inserts + *pos);
 			*touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
-				|| d->inserts[*pos].edge) {
+				|| d->inserts[*pos].edge || d->inserts[*pos].skip_destroy) {
 			make_ident(d, b, d->inserts + *pos);
 			*touched = 1;
 		}

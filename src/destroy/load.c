@@ -219,7 +219,7 @@ static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k
 	int32_t cur = st->root_ids[root];
 
 	if (cur >= 0 && st->d->idents[cur].alias_of < 0 && st->root_init[root] == cur
-			&& (!st->record || has_live_alias(st, cur)))
+			&& !st->record)
 		return 0;
 	int32_t cid = new_ident(st, IDENT_STACK, k, (uint32_t)root);
 

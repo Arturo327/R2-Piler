@@ -85,6 +85,16 @@ static TypeId slice_elem_type (FnState *st, int32_t root)
 	return t;
 }
 
+static TypeId slice_field_type (FnState *st, int32_t root, int64_t off)
+{
+	TypeId t = type_repr(st->fn->reg_types[root]);
+	TypeId ft;
+
+	if (type_kind(t) != TK_STRUCT) return slice_elem_type(st, root);
+	ft = field_type_at(st, (uint32_t)root, off);
+	return ft == TYPE_ERROR ? t : type_repr(ft);
+}
+
 static int32_t slice_elem_root (FnState *st, IRInstr *in, int32_t root, uint8_t *space)
 {
 	uint32_t reg;
@@ -144,8 +154,15 @@ static int32_t slice_elem_source (FnState *st, IRInstr *in, CellRef *c)
 	c->root = (uint32_t)root;
 	c->space = space;
 	if (type_kind(type_repr(st->fn->reg_types[root])) == TK_CLASS) return -1;
-	if (type_kind(slice_elem_type(st, root)) != TK_CLASS) return -1;
+	if (type_kind(slice_field_type(st, root, c->off)) != TK_CLASS) return -1;
 	if (sroot >= 0 && (uint32_t)sroot < st->nn) tid = st->root_init[sroot];
+	if (tid < 0 && sroot >= 0 && (uint32_t)sroot < st->nn) {
+		int64_t soff = st->regs[in->src2].load_off;
+		int32_t at = find_cell(st, (uint32_t)sroot, soff, 0);
+
+		if (at < 0) at = find_cell(st, (uint32_t)sroot, soff, 1);
+		if (at >= 0) tid = (int32_t)st->cells[at].ident;
+	}
 	if (tid < 0) return -1;
 	Ident *tp = st->d->idents + tid;
 	if (!tp->inited || tp->destroy_sym == NO_SYMBOL) return -1;
@@ -167,6 +184,7 @@ typedef struct SliceCopy {
 	uint8_t space;
 	TypeId leaf;
 	Ident *tp;
+	int32_t tid;
 } SliceCopy;
 
 static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
@@ -183,6 +201,9 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 	p->dropped = 0;
 	p->returned = 0;
 	p->destroy_sym = cp->tp->destroy_sym;
+	p->alias_of = cp->tid;
+	p->alias_gen = cp->sroot >= 0 && (uint32_t)cp->sroot < st->nn
+			? st->root_gen[cp->sroot] : 0;
 	p->cell_type = cp->leaf;
 	cell.k = cp->k;
 	cell.space = cp->space;
@@ -230,11 +251,12 @@ static int slice_elem_copy (FnState *st, IRInstr *in, CellRef *c)
 	cp.space = c->space;
 	cp.k = c->k;
 	cp.sroot = st->regs[in->src2].load_root;
+	cp.tid = tid;
 	cp.tp = st->d->idents + tid;
-	cp.leaf = slice_elem_type(st, cp.root);
+	cp.eoff = c->off - st->regs[in->src2].load_off;
+	cp.leaf = slice_field_type(st, cp.root, cp.eoff);
 	int64_t esz = types[cp.leaf].size;
 
-	cp.eoff = c->off - st->regs[in->src2].load_off;
 	if (!esz || cp.eoff < 0 || cp.eoff % esz) return 0;
 	return slice_elem_install(st, &cp);
 }
@@ -374,6 +396,8 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 			int32_t pid = cell_at_value(st, in->src2);
 			if (rid >= 0) ret_track(st, i, rid, did >= 0 && rid == did);
 			if (pid >= 0) ret_track_pointee(st, i, pid);
+			if (st->ret_may_null && repr_is_null(st->regs + in->src2, st->regs, st->nn))
+				st->ret_may_null[i] = 1;
 		}
 	} else if (st->regs[in->src2].load_root >= 0
 			&& st->root_init[st->regs[in->src2].load_root] >= 0) {
@@ -525,6 +549,14 @@ void handle_store (FnState *st, IRInstr *in, uint32_t k)
 		escape_root(st, (uint32_t)st->regs[in->src2].alias);
 	store_sret(st, in, root, off);
 	handle_store_value(st, in, &cref, root, off);
+	if (root >= 0 && (uint32_t)root < st->nn && off == 0 && space == 0
+			&& in->src2 < st->nn) {
+		TypeId rt = type_repr(st->fn->reg_types[root]);
+
+		if (type_kind(rt) == TK_FN
+				|| (type_kind(rt) == TK_PTR && type_kind(types[rt].base) == TK_FN))
+			st->regs[root].fn_of = st->regs[in->src2].fn_of;
+	}
 }
 
 static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref,

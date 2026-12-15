@@ -168,6 +168,7 @@ IdentVol *ident_vol_snap (FnState *st, uint32_t *n)
 		v->dropped = p->dropped;
 		v->warned = p->warned;
 		v->unproven = p->unproven;
+		v->exit_scheduled = p->exit_scheduled;
 	}
 	return snap;
 }
@@ -179,6 +180,7 @@ static void ident_vol_zero (Ident *p)
 	p->dropped = 0;
 	p->warned = 0;
 	p->unproven = 0;
+	p->exit_scheduled = 0;
 }
 
 void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
@@ -199,6 +201,7 @@ void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
 		p->dropped = v->dropped;
 		p->warned = v->warned;
 		p->unproven = v->unproven;
+		p->exit_scheduled = v->exit_scheduled;
 	}
 }
 
@@ -670,6 +673,7 @@ void add_row (FnState *st, RowSpec *r)
 	ins->global = 0;
 	ins->space = r->space;
 	ins->edge = 0;
+	ins->skip_destroy = 0;
 	ins->defer = NO_DEFER;
 	row_hash_add_row(st, r->id, r->point);
 }
@@ -695,6 +699,32 @@ int has_live_alias (FnState *st, int32_t id)
 	return 0;
 }
 
+static int ident_referenced (FnState *st, int32_t id)
+{
+	for (uint32_t r = 0; r < st->nn; r++)
+		if (!st->regs[r].dead && (st->regs[r].prov == id || st->regs[r].derived == id))
+			return 1;
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == id) return 1;
+	for (uint32_t r = 0; r < st->nn; r++)
+		if (st->root_init[r] == id || st->root_ids[r] == id) return 1;
+	return 0;
+}
+
+static int has_referenced_alias (FnState *st, int32_t id, int32_t excl)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t j = st->ident_mark; j < d->ident_count; j++) {
+		Ident *c = d->idents + j;
+
+		if (c->fn == st->fidx && c->alias_of == id && (int32_t)j != excl
+			&& !c->dropped && !c->exit_scheduled && ident_referenced(st, (int32_t)j))
+			return 1;
+	}
+	return 0;
+}
+
 typedef struct DeferRowCtx {
 	RowSpec *r;
 	int32_t id;
@@ -703,6 +733,7 @@ typedef struct DeferRowCtx {
 	uint32_t bc;
 	int releases;
 	int escapes;
+	int drops;
 } DeferRowCtx;
 
 static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
@@ -715,13 +746,15 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 	if (cx->aid == cx->id && st->snap_ident[s] == cx->id
 			&& has_live_alias(st, cx->id))
 		return 0;
-	if (cx->aid != cx->id) {
+	if (df->body_drops) cx->drops = 1;
+	if (cx->aid != cx->id && st->snap_ident[s] == cx->aid) {
 		if (st->snap_gen[s] != cx->p->alias_gen) return 0;
-	} else if (df->var_reg < st->nn
+		if (has_referenced_alias(st, cx->aid, cx->id)) return 0;
+	} else if (cx->aid == cx->id && df->var_reg < st->nn
 			&& st->snap_gen[s] != st->root_gen[df->var_reg]) {
 		return 0;
 	}
-	if (cx->r->cell && cx->r->space != 2
+	if (cx->aid == cx->id && cx->r->cell && cx->r->space != 2
 			&& type_kind(type_repr(df->var_type)) == TK_CLASS)
 		return 0;
 	if (defer_row_exists(st, idx, cx->id, cx->r->point, cx->r->before))
@@ -743,6 +776,7 @@ int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 	Destroyer *d = st->d;
 
 	if (blocked) *blocked = 0;
+	r->dropped = 0;
 	if (d->idents[r->id].escaped || d->idents[r->id].released) return 0;
 	int32_t aid = r->id;
 
@@ -755,6 +789,10 @@ int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 	for (uint32_t s = 0; s < st->defer_n; s++)
 		added += add_defer_row_one(st, &cx, s);
 	if (cx.releases) d->idents[r->id].released = 1;
+	if (cx.drops) {
+		d->idents[r->id].dropped = 1;
+		r->dropped = 1;
+	}
 	if (blocked) *blocked = (cx.releases || cx.escapes) != 0;
 	return added;
 }
@@ -786,10 +824,14 @@ void add_insert (FnState *st, Death *dth)
 	if (st->d->insert_count > bc) st->d->idents[dth->ident].unproven = 0;
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (has_live_alias(st, dth->ident)) return;
+	uint32_t ac = st->d->insert_count;
+
 	add_row(st, &rs);
 	if (st->d->insert_count > bc && !st->d->idents[dth->ident].escaped)
 		st->d->idents[dth->ident].unproven = 0;
-	if (dth->force && st->d->insert_count > bc)
+	if (st->d->insert_count > ac && rs.dropped)
+		st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
+	if (dth->force && st->d->insert_count > ac)
 		st->d->inserts[st->d->insert_count - 1].edge = 1;
 }
 

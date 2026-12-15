@@ -116,6 +116,7 @@ typedef struct IRFn {
 	const char **field_rec_release;
 	uint32_t *field_rec_destroy;
 	uint8_t *ret_effects;
+	uint8_t *ret_may_null;
 	uint8_t ret_effect;
 	uint16_t ret_alias_arg;
 	uint16_t hoist_escape_arg;

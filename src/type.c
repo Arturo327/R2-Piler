@@ -351,6 +351,8 @@ TypeId type_fn_of (const TypeId *params, uint16_t param_count,
 	TypeId *rcopy = arena_alloc(&type_arena, sizeof(TypeId) * (ret_count + 1u));
 	for (uint16_t i = 0; i < param_count; i++) pcopy[i] = params[i];
 	for (uint16_t i = 0; i < ret_count; i++) rcopy[i] = rets[i];
+	pcopy[param_count] = TYPE_VOID;
+	rcopy[ret_count] = TYPE_VOID;
 
 	types[id].params = pcopy;
 	types[id].rets = rcopy;

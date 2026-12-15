@@ -1,0 +1,6 @@
+effects rel: 0=released ret=none
+effects borrowfn: 0=none ret=none
+effects main: ret=none
+ident 0: fn 0, global 'freed', birth +1, death +13, line 1:1
+ident 1: fn 5, heap free, birth +7, death +11, line 10:1, name 'p', release free
+insert 0: fn 5, heap free id 1 at +11
