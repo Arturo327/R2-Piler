@@ -140,6 +140,23 @@ static void finalize_private_global (IRGlobal *gl, Ident *p)
 	p->module_end = 1;
 }
 
+static int global_agg_with_heap (IR *ir, IRGlobal *gl, Ident *p)
+{
+	TypeId t = type_repr(gl->type);
+	TypeKind k = type_kind(t);
+
+	(void)ir;
+	if (!(p->owned || p->inited || p->destroy_sym != NO_SYMBOL)) return 0;
+	if (k == TK_STRUCT || k == TK_ARRAY) return 1;
+	if (k == TK_SLICE) {
+		TypeId leaf = type_flat_element(t);
+
+		k = type_kind(type_repr(leaf));
+		return k == TK_CLASS || k == TK_STRUCT || k == TK_ARRAY;
+	}
+	return 0;
+}
+
 static void finalize_globals (Destroyer *d)
 {
 	for (uint32_t g = 0; g < d->global_count; g++) {
@@ -150,6 +167,7 @@ static void finalize_globals (Destroyer *d)
 		Ident *p = d->idents + id;
 
 		if (gl->is_extern || p->escaped || p->released || p->dropped) continue;
+		if (global_agg_with_heap(d->ir, gl, p)) continue;
 		if (global_is_static(d, g)) {
 			if (!ident_owned(p) && !ident_destroy(p)) continue;
 			gl->owns_heap = p->owned;
@@ -174,7 +192,8 @@ void drop_empty_destroy (Destroyer *d)
 {
 	IR *ir = d->ir;
 
-	if (ir->destroy_fn == NO_REG || ir->fns[ir->destroy_fn].count > 1) return;
+	if (ir->destroy_fn == NO_REG
+			|| ir->fns[ir->destroy_fn].count > DESTROY_GUARD_INSTRS) return;
 	for (uint32_t i = 0; i < d->insert_count; i++)
 		if (d->inserts[i].fn == ir->destroy_fn) return;
 	if (ir->destroy_all_fn != NO_REG && ir->destroy_all_fn == ir->fn_count - 1

@@ -27,6 +27,14 @@ static void root_stack_prev_death (FnState *st, uint32_t root, int32_t old, uint
 	add_insert(st, &dth);
 }
 
+static void sret_track_construct (FnState *st, uint32_t root, int64_t off,
+		int32_t id)
+{
+	if (!st->summary || root != st->fn->sret || id < 0) return;
+	for (uint32_t i = 0; i < st->sum.ret_n; i++)
+		if (st->sum.ret_offs[i] == off) ret_track(st, i, id, 0);
+}
+
 void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 {
 	int32_t id = k < st->count ? st->root_site[k] : -1;
@@ -58,6 +66,7 @@ void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
 	st->root_init[root] = id;
 	touch_ident(st, id, k);
+	sret_track_construct(st, root, 0, id);
 }
 
 
@@ -76,8 +85,14 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	uint32_t idx = (uint32_t)uidx;
 	int32_t id = st->elem_ids[idx];
 
-	if (id >= 0) purge_inserts(st, id);
-	else {
+	if (id >= 0) {
+		int32_t at = find_cell(st, root, off, 0);
+
+		if (at >= 0) kill_cell(st, root, off, k, 0);
+		id = new_ident(st, IDENT_STACK, k, root);
+		if (id < 0) return;
+		st->elem_ids[idx] = id;
+	} else {
 		id = new_ident(st, IDENT_STACK, k, root);
 		if (id < 0) return;
 		st->elem_ids[idx] = id;
@@ -108,12 +123,29 @@ static int32_t field_lookup (FnState *st, uint32_t root, int64_t off)
 	uint32_t at = field_slot(st, root, off);
 
 	for (uint32_t n = 0; n < st->field_cap; n++) {
-		if (st->field_ids[at] < 0) return -1;
-		if (st->field_roots[at] == root && st->field_offs[at] == off)
+		if (st->field_ids[at] == -1) return -1;
+		if (st->field_ids[at] >= 0 && st->field_roots[at] == root
+				&& st->field_offs[at] == off)
 			return st->field_ids[at];
 		at = (at + 1) & (st->field_cap - 1);
 	}
 	return -1;
+}
+
+void field_forget (FnState *st, uint32_t root, int64_t off)
+{
+	uint32_t at = field_slot(st, root, off);
+
+	if (!st->field_ids) return;
+	for (uint32_t n = 0; n < st->field_cap; n++) {
+		if (st->field_ids[at] == -1) return;
+		if (st->field_ids[at] >= 0 && st->field_roots[at] == root
+				&& st->field_offs[at] == off) {
+			st->field_ids[at] = -2;
+			return;
+		}
+		at = (at + 1) & (st->field_cap - 1);
+	}
 }
 
 static void field_grow (FnState *st)
@@ -178,6 +210,7 @@ void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 	p->destroy_sym = sym;
 	p->dropped = 0;
 	if (at < 0) put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
+	sret_track_construct(st, root, off, id);
 }
 
 void make_stack_ident (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
@@ -185,6 +218,18 @@ void make_stack_ident (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 	if (!(reg < st->nn)) return;
 	Repr *r = st->regs + reg;
 
+	if (r->alias == ALIAS_SRET && st->summary) {
+		int32_t id = new_ident(st, IDENT_STACK, k, st->fn->sret);
+
+		if (id >= 0) {
+			Ident *p = st->d->idents + id;
+
+			p->inited = 1;
+			p->destroy_sym = sym;
+			sret_track_construct(st, st->fn->sret, r->alias_off, id);
+		}
+		return;
+	}
 	if (r->alias < 0) return;
 	uint32_t root = (uint32_t)r->alias;
 	TypeId rt = st->fn->reg_types[root];

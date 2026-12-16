@@ -58,6 +58,7 @@ typedef struct Ident {
 	uint16_t birth_line;
 	uint16_t birth_col;
 	uint8_t pointee_owned;
+	uint8_t borrowed;
 	uint8_t returned;
 	uint8_t may_released;
 	uint8_t hoisted;
@@ -116,6 +117,7 @@ typedef struct Destroyer {
 	int skip_summaries;
 	int wl_cap_warned;
 	int ident_cap_warned;
+	int insert_cap_warned;
 	uint8_t *ident_has_row;
 	uint8_t *defer_has_row;
 	uint8_t *ident_special_row;

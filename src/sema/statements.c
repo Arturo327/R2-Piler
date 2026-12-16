@@ -1018,7 +1018,8 @@ static uint32_t defer_target_root (Sema *s, uint32_t target, int *cell, uint32_t
 		return NO_SYMBOL;
 	}
 	sp = s->table.symbols + n->sym;
-	if ((sp->kind != SYMBOL_VAR && sp->kind != SYMBOL_PARAM) || sp->depth == 0) {
+	if ((sp->kind != SYMBOL_VAR && sp->kind != SYMBOL_PARAM) || sp->depth == 0
+			|| sp->is_static) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"the target '%.*s' of 'defer (x)' is not a local variable",
 				(int)n->len, n->str);

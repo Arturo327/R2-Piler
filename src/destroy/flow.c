@@ -242,8 +242,11 @@ static int touches_root (FnState *st, uint32_t block, uint32_t root)
 	CfgBlock *blk = st->cfg.blocks + block;
 	uint32_t lo = blk->start - st->start;
 
-	for (uint32_t k = lo; k < lo + blk->count; k++)
-		if (st->ir->instrs[st->start + k].src1 == root) return 1;
+	for (uint32_t k = lo; k < lo + blk->count; k++) {
+		IRInstr *in = st->ir->instrs + st->start + k;
+
+		if (in->src1 == root) return 1;
+	}
 	return 0;
 }
 
@@ -305,12 +308,16 @@ static int exit_ident_guard (FnState *st, uint32_t b, int32_t id, int force)
 		if (!st->summary) st->d->idents[id].escaped = 1;
 		return 1;
 	}
-	if (has_live_alias(st, id)) return 1;
+	if (has_live_alias(st, id)) {
+		return 1;
+	}
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *rp = st->regs + r;
 
 		if (rp->dead || !(rp->prov == id || rp->derived == id)) continue;
-		if (reg_live_out(st, b, r)) return 1;
+		if (reg_live_out(st, b, r)) {
+			return 1;
+		}
 	}
 	if (!force)
 		for (uint32_t i = 0; i < st->ncell; i++)
@@ -351,6 +358,40 @@ static void exit_ident_pick (FnState *st, int32_t id, CellRef *cref, uint32_t *u
 	agg_prefer_cell(st, id, cref);
 }
 
+static int cell_container (FnState *st, Cell *c)
+{
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (st->cells[i].root == c->root && st->cells[i].space == 0)
+			return (int32_t)st->cells[i].ident;
+	return -1;
+}
+
+static uint32_t container_delay_use (FnState *st, int32_t id, uint32_t use)
+{
+	uint8_t cbefore = 0;
+	uint32_t maxpoint = death_point_of(st, use, &cbefore);
+	uint32_t maxuse = use;
+
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+		CellRef tc = { .reg = NO_REG };
+		uint32_t euse = 0;
+		uint8_t ebefore = 0;
+		uint32_t epoint;
+
+		if (c->dead || c->space == 0) continue;
+		if (cell_container(st, c) != id) continue;
+		exit_ident_pick(st, (int32_t)c->ident, &tc, &euse);
+		if (!euse) continue;
+		epoint = death_point_of(st, euse, &ebefore);
+		if (epoint > maxpoint) {
+			maxpoint = epoint;
+			maxuse = euse;
+		}
+	}
+	return maxuse;
+}
+
 static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 {
 	if (exit_ident_guard(st, b, id, force)) return;
@@ -362,6 +403,8 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 	if (!cref.cell && cref.reg != NO_REG
 			&& defer_ident_redefined(st, id, st->bend, cref.reg))
 		return;
+	if (cref.reg != NO_REG)
+		use = container_delay_use(st, id, use);
 	if (st->record || param_slot_of(st, cref.reg) < 0)
 		destroy_mark_dead(st, id);
 	if (cref.reg != NO_REG) {
@@ -377,6 +420,22 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 		st->d->idents[id].unproven = 1;
 	}
 }
+static int reg_traces_to_param (FnState *st, uint32_t reg)
+{
+	uint32_t cur = reg;
+
+	for (int hop = 0; hop < 8 && cur < st->nn; hop++) {
+		Repr *r = st->regs + cur;
+
+		if (cur != st->fn->sret && param_slot_of(st, cur) >= 0) return 1;
+		if (r->alias >= 0 && (uint32_t)r->alias != cur) { cur = (uint32_t)r->alias; continue; }
+		if (r->origin >= 0 && (uint32_t)r->origin != cur) { cur = (uint32_t)r->origin; continue; }
+		if (r->load_root >= 0 && (uint32_t)r->load_root != cur) { cur = (uint32_t)r->load_root; continue; }
+		break;
+	}
+	return 0;
+}
+
 static int ident_cell_alive (FnState *st, uint32_t b, int32_t id)
 {
 	for (uint32_t i = 0; i < st->ncell; i++) {
@@ -389,16 +448,23 @@ static int ident_cell_alive (FnState *st, uint32_t b, int32_t id)
 	return 0;
 }
 
+static void exit_mark_borrowed (FnState *st, int32_t id)
+{
+	destroy_mark_dead(st, id);
+	st->d->idents[id].escaped = 1;
+	st->d->idents[id].returned = 1;
+}
+
 static void exit_deaths (FnState *st, uint32_t b)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *rp = st->regs + r;
 
 		if (rp->dead || rp->prov < 0 || reg_live_out(st, b, r)) continue;
+		if (reg_traces_to_param(st, r)
+				&& !defer_snap_id(st, rp->prov)) continue;
 		if (field_manually_released(st, rp->prov)) {
-			destroy_mark_dead(st, rp->prov);
-			st->d->idents[rp->prov].escaped = 1;
-			st->d->idents[rp->prov].returned = 1;
+			exit_mark_borrowed(st, rp->prov);
 			continue;
 		}
 		exit_ident(st, b, rp->prov, 0);
@@ -407,10 +473,9 @@ static void exit_deaths (FnState *st, uint32_t b)
 		Cell *c = st->cells + i;
 
 		if (c->dead || ident_cell_alive(st, b, (int32_t)c->ident)) continue;
+		if (c->param || reg_traces_to_param(st, c->root)) continue;
 		if (field_manually_released(st, (int32_t)c->ident)) {
-			destroy_mark_dead(st, (int32_t)c->ident);
-			st->d->idents[c->ident].escaped = 1;
-			st->d->idents[c->ident].returned = 1;
+			exit_mark_borrowed(st, (int32_t)c->ident);
 			continue;
 		}
 		exit_ident(st, b, (int32_t)c->ident, 1);
@@ -448,36 +513,55 @@ static int ident_row_in_block (FnState *st, uint32_t b, int32_t id)
 	return pred_row_exists(st, id, lo, hi);
 }
 
+static int root_has_live_child (FnState *st, uint32_t r, int32_t id)
+{
+	for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++) {
+		Ident *c = st->d->idents + j;
+
+		if (c->fn != st->fidx || c->alias_of != id) continue;
+		if (c->alias_gen != st->root_gen[r]) continue;
+		if (!c->escaped && !c->dropped) return 1;
+	}
+	return 0;
+}
+
+static int root_copy_parent_live (FnState *st, uint32_t b, int32_t id)
+{
+	Ident *cur = st->d->idents + id;
+	Ident *par;
+	int par_live;
+
+	if (cur->alias_of < 0) return 0;
+	par = st->d->idents + cur->alias_of;
+	par_live = has_holder(st, cur->alias_of)
+			|| (par->root < st->nn && reg_live_out(st, b, par->root)
+				&& st->root_init[par->root] == cur->alias_of);
+	if (par_live) cur->dropped = 1;
+	return par_live;
+}
+
 static void clear_dead_roots (FnState *st, uint32_t b)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
-		if (st->root_init[r] < 0 || root_alias_live(st, r)) continue;
-		uint32_t init = st->block_of[st->d->idents[st->root_init[r]].birth];
+		int32_t id = st->root_init[r];
+		uint32_t init;
 
+		if (id < 0 || root_alias_live(st, r)) continue;
+		init = st->block_of[st->d->idents[id].birth];
 		if (reg_live_out(st, b, r) && reach_use(st, b, init, r)) continue;
-		if (defer_ident_redefined(st, st->root_init[r], st->bend, r))
+		if (defer_ident_redefined(st, id, st->bend, r)) continue;
+		if (root_has_live_child(st, r, id)) continue;
+		if (root_copy_parent_live(st, b, id)) {
+			st->root_init[r] = -1;
 			continue;
-		for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++)
-			if (st->d->idents[j].fn == st->fidx
-					&& st->d->idents[j].alias_of == st->root_init[r]
-					&& st->d->idents[j].alias_gen == st->root_gen[r]
-					&& !st->d->idents[j].escaped) {
-				Ident *cur = st->d->idents + st->root_init[r];
-
-				if (cur->alias_of >= 0 && cur->escaped)
-					cur->dropped = 1;
-				st->root_init[r] = -1;
-				break;
-			}
-		if (st->root_init[r] < 0) continue;
-		if (!ident_row_in_block(st, b, st->root_init[r])) {
-			RowSpec rs = { .id = st->root_init[r], .reg = r, .owns = 1,
+		}
+		if (!ident_row_in_block(st, b, id)) {
+			RowSpec rs = { .id = id, .reg = r, .owns = 1,
 					.point = st->use_k[r] };
-			Ident *cur = st->d->idents + st->root_init[r];
+			Ident *cur = st->d->idents + id;
 
 			exit_death(st, &rs);
-			if (cur->alias_of >= 0 && cur->escaped)
-				cur->dropped = 1;
+			if (cur->alias_of >= 0 && cur->escaped) cur->dropped = 1;
 		}
 		st->root_init[r] = -1;
 	}
@@ -576,7 +660,7 @@ static int edge_place_rows (FnState *st, RowSpec *rs)
 }
 
 static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b,
-		int32_t id, uint32_t hi)
+		int32_t id, EdgePoint *pt)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
@@ -587,19 +671,18 @@ static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b,
 				&& !(li[r >> 6] & (1ull << (r & 63)))) {
 			uint32_t areg = agg_root_reg(st, id, r);
 
-			if (!defer_ident_redefined(st, id, hi, r)) {
-				RowSpec rs = { .id = id, .reg = areg, .point = hi - 1, .before = 1 };
+			if (defer_ident_redefined(st, id, pt->hi, r)) return 0;
+			RowSpec rs = { .id = id, .reg = areg,
+					.point = pt->hi - 1, .before = pt->before };
 
-				return edge_place_rows(st, &rs);
-			}
-			return 0;
+			return edge_place_rows(st, &rs);
 		}
 	}
 	return -1;
 }
 
 static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b,
-		int32_t id, uint32_t hi)
+		int32_t id, EdgePoint *pt)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
@@ -610,13 +693,41 @@ static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b,
 				|| param_slot_of(st, c->root) >= 0
 				|| (li[c->root >> 6] & (1ull << (c->root & 63))))
 			continue;
-		if (!defer_ident_redefined(st, id, hi, c->root)) {
+		if (!defer_ident_redefined(st, id, pt->hi, c->root)) {
 			RowSpec rs = { .id = id, .reg = c->root, .cell = 1, .off = c->off,
-					.point = hi - 1, .before = 1, .space = c->space };
+					.point = pt->hi - 1, .before = pt->before, .space = c->space };
 
 			return edge_place_rows(st, &rs);
 		}
 		return 0;
+	}
+	return -1;
+}
+
+static int edge_pred_reg_dead (BlockState *ps, uint32_t nn, int32_t id)
+{
+	for (uint32_t q = 0; q < nn; q++)
+		if (ps->exit_regs[q].prov == id && ps->exit_regs[q].dead) return 1;
+	return 0;
+}
+
+static int edge_inserts_root_pred (FnState *st, BlockState *ps, uint32_t b,
+		int32_t id, EdgePoint *pt)
+{
+	uint64_t *li = st->cfg.blocks[b].live_in;
+
+	for (uint32_t r = 0; r < st->nn; r++) {
+		uint32_t areg;
+		RowSpec rs;
+
+		if (ps->out_root[r] != id) continue;
+		if (edge_pred_reg_dead(ps, st->nn, id)) continue;
+		if (li[r >> 6] & (1ull << (r & 63))) continue;
+		if (defer_ident_redefined(st, id, pt->hi, r)) return 0;
+		areg = agg_root_reg(st, id, r);
+		rs = (RowSpec){ .id = id, .reg = areg,
+				.point = pt->hi - 1, .before = pt->before };
+		return edge_place_rows(st, &rs);
 	}
 	return -1;
 }
@@ -633,16 +744,43 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 		uint32_t lo = blk->start - st->start;
 		uint32_t hi = lo + blk->count;
 		BlockState *ps = st->bs + p;
+		EdgePoint pt = { .hi = hi, .before = 1 };
 		int got;
 
-		if (!blk->reachable || blk->succ_count != 1 || blk->succ[0] != b
-				|| pred_row_exists(st, id, lo, hi)) continue;
-		got = edge_inserts_regs(st, ps, b, id, hi);
+		if (!blk->reachable || pred_row_exists(st, id, lo, hi)) continue;
+		if (!edge_place_ok(st, p, b, &pt.before)) continue;
+		got = edge_inserts_regs(st, ps, b, id, &pt);
 		if (got >= 0) {
 			added += got;
 			continue;
 		}
-		got = edge_inserts_cells(st, ps, b, id, hi);
+		got = edge_inserts_cells(st, ps, b, id, &pt);
+		if (got >= 0) {
+			added += got;
+			continue;
+		}
+		got = edge_inserts_root_pred(st, ps, b, id, &pt);
+		if (got >= 0) added += got;
+	}
+	return added;
+}
+
+static int edge_inserts_roots (FnState *st, uint32_t b, int32_t id)
+{
+	int added = 0;
+
+	if (cell_param_rooted(st, id) || entry_row_exists(st, b, id)) return 0;
+	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
+		uint32_t p = st->preds[pi];
+		CfgBlock *blk = st->cfg.blocks + p;
+		uint32_t lo = blk->start - st->start;
+		uint32_t hi = lo + blk->count;
+		EdgePoint pt = { .hi = hi, .before = 1 };
+		int got;
+
+		if (!blk->reachable || pred_row_exists(st, id, lo, hi)) continue;
+		if (!edge_place_ok(st, p, b, &pt.before)) continue;
+		got = edge_inserts_root_pred(st, st->bs + p, b, id, &pt);
 		if (got >= 0) added += got;
 	}
 	return added;
@@ -696,6 +834,8 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 
 	for (uint32_t r = 0; r < st->nn; r++)
 		if (!er[r].dead && (er[r].prov == id || er[r].derived == id)) alive = 1;
+	for (uint32_t r = 0; r < st->nn; r++)
+		if ((st->bs + p)->out_root[r] == id) alive = 1;
 	if (!alive || pred_row_exists(st, id, lo, hi)) return 1;
 	if (!depth || st->pred_start[p + 1] == st->pred_start[p]) return 0;
 	for (uint32_t pi = st->pred_start[p]; pi < st->pred_start[p + 1]; pi++)
@@ -729,6 +869,8 @@ static void entry_edge_purge_preds (FnState *st, uint32_t b, int32_t id)
 static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 {
 	int added = edge_inserts(st, b, id);
+
+	if (!added) added = edge_inserts_roots(st, b, id);
 	int multi = 0;
 
 	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
@@ -763,7 +905,8 @@ static int entry_edge_fallback (FnState *st, uint32_t b, int32_t id)
 
 static int entry_fallback_done (FnState *st, uint32_t b, RowSpec *dth)
 {
-	if (!dth->cell && st->regs[dth->reg].may_dead
+	if (!dth->cell && (st->regs[dth->reg].may_dead
+			|| st->d->idents[dth->id].may_released)
 			&& !st->d->idents[dth->id].hoisted) {
 		if (entry_edge_fallback(st, b, dth->id)) return 1;
 	}
@@ -878,17 +1021,72 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 	entry_ident_insert(st, b, &dth);
 }
 
+static void entry_ident_root (FnState *st, uint32_t b, int32_t id, uint32_t r)
+{
+	CellRef cref = { .reg = r };
+	RowSpec dth;
+
+	if (entry_ident_guard(st, b, id)) return;
+	cref.reg = agg_root_reg(st, id, cref.reg);
+	if (st->record || param_slot_of(st, cref.reg) < 0)
+		destroy_mark_dead(st, id);
+	st->regs[cref.reg].may_dead = 1;
+	dth = (RowSpec){ .id = id, .reg = cref.reg, .off = cref.off,
+			.cell = cref.cell, .space = cref.space };
+	entry_ident_insert(st, b, &dth);
+}
+
+static int entry_has_live_holder (FnState *st, int32_t id, uint64_t *li)
+{
+	for (uint32_t q = 0; q < st->nn; q++)
+		if ((st->regs[q].prov == id || st->regs[q].derived == id)
+				&& !(st->regs[q].dead && !st->regs[q].may_dead)
+				&& !(li[q >> 6] & (1ull << (q & 63))))
+			return 1;
+	for (uint32_t q = 0; q < st->ncell; q++) {
+		Cell *c = st->cells + q;
+
+		if ((int32_t)c->ident == id && !c->dead
+				&& !(li[c->root >> 6] & (1ull << (c->root & 63))))
+			return 1;
+	}
+	return 0;
+}
+
+static void entry_deaths_roots (FnState *st, uint32_t b, uint64_t *li)
+{
+	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
+		BlockState *ps = st->bs + st->preds[pi];
+		uint32_t rel = st->cfg.blocks[b].start - st->start;
+
+		if (!st->cfg.blocks[st->preds[pi]].reachable) continue;
+		for (uint32_t r = 0; r < st->nn; r++) {
+			int32_t id = ps->out_root[r];
+
+			if (id < 0 || (li[r >> 6] & (1ull << (r & 63)))) continue;
+			if (st->d->idents[id].dropped
+					|| (st->d->idents[id].released
+						&& !st->d->idents[id].may_released)) continue;
+			if (row_hash_has_block(st, b, id)) continue;
+			if (entry_has_live_holder(st, id, li)) continue;
+			if (defer_ident_redefined(st, id, rel, r)) continue;
+			entry_ident_root(st, b, id, r);
+		}
+	}
+}
+
 void entry_deaths (FnState *st, uint32_t b)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
+	uint32_t rel = st->cfg.blocks[b].start - st->start;
 
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *rp = st->regs + r;
-		uint32_t rel = st->cfg.blocks[b].start - st->start;
 
-		if ((rp->dead && !rp->may_dead) || rp->prov < 0 || (li[r >> 6] & (1ull << (r & 63)))) continue;
-		if (defer_ident_redefined(st, rp->prov, rel, r))
+		if ((rp->dead && !rp->may_dead) || rp->prov < 0
+				|| (li[r >> 6] & (1ull << (r & 63))))
 			continue;
+		if (defer_ident_redefined(st, rp->prov, rel, r)) continue;
 		entry_ident(st, b, rp->prov);
 	}
 	for (uint32_t i = 0; i < st->ncell; i++) {
@@ -897,5 +1095,6 @@ void entry_deaths (FnState *st, uint32_t b)
 		if (c->dead || (li[c->root >> 6] & (1ull << (c->root & 63)))) continue;
 		entry_ident(st, b, (int32_t)c->ident);
 	}
+	entry_deaths_roots(st, b, li);
 }
 

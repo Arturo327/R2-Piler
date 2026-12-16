@@ -318,6 +318,42 @@ static int join_ret_release_same (FnState *st, IRFn *cf0, uint32_t *set,
 	return 1;
 }
 
+static uint8_t join_cell_uniform (FnState *st, uint32_t *set, uint32_t n,
+		uint32_t slot)
+{
+	uint8_t v = 0;
+
+	for (uint32_t i = 0; i < n; i++) {
+		IRFn *cf = st->ir->fns + set[i];
+		uint8_t c = cf->param_cell && slot < cf->param_count
+				? cf->param_cell[slot] : 0;
+
+		if (!i) v = c;
+		else if (c != v) return 255;
+	}
+	return v;
+}
+
+static int32_t pointee_value_ident (FnState *st, uint32_t reg)
+{
+	Repr *r = st->regs + reg;
+	int64_t off = 0;
+	int32_t root;
+	int32_t at;
+
+	if (r->alias >= 0) {
+		at = find_cell(st, (uint32_t)r->alias, r->alias_off, 0);
+		if (at >= 0) return (int32_t)st->cells[at].ident;
+		if ((uint32_t)r->alias < st->nn && st->regs[r->alias].prov >= 0)
+			return st->regs[r->alias].prov;
+		return -1;
+	}
+	root = pointee_root(st, reg, &off);
+	if (root < 0) return -1;
+	at = find_cell(st, (uint32_t)root, off, 1);
+	return at >= 0 ? (int32_t)st->cells[at].ident : -1;
+}
+
 static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint32_t k)
 {
 	IRFn *cf0 = st->ir->fns + set[0];
@@ -331,6 +367,15 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 	if (uniform && eff == IR_RET_NONE) return;
 	if (uniform && eff == IR_RET_DELETE) {
 		join_ret_delete(st, in, cf0, may_null, k);
+		return;
+	}
+	if (uniform && eff == IR_RET_DROP) {
+		TypeId rt = fn_ret_node(st->ir, cf0) != NO_NODE
+				? fn_ret_type_at(st->ir, cf0, 0) : st->fn->reg_types[in->dst];
+		int32_t sym = (int32_t)class_sym_of(st->d, rt);
+
+		st->regs[in->dst].class_ret = sym;
+		st->sum.last_ret_class = sym;
 		return;
 	}
 	if (uniform && eff == IR_RET_RELEASE
@@ -534,13 +579,64 @@ static int elem_what_for (CallCtx *cx, Pending *p, uint8_t eff, uint8_t cell)
 		if (fn->vararg_effect == IR_EFFECT_ESCAPE) return ELEM_ESCAPE;
 		return 0;
 	}
-	if (!fn || cx->joined || !slice_param_at(st->ir, fn, p->slot)) return 0;
+	if (cx->joined) {
+		IRFn *cf0 = st->ir->fns + cx->jset[0];
+		uint8_t jc;
+
+		if (!slice_param_at(st->ir, cf0, p->slot)) return 0;
+		jc = join_cell_uniform(st, cx->jset, cx->jn, p->slot);
+		if (jc == 1 || jc == 2) return ELEM_RELEASED;
+		if (jc == 4) return ELEM_DROPPED;
+		if (jc == 255) return ELEM_ESCAPE;
+		return 0;
+	}
+	if (!fn || !slice_param_at(st->ir, fn, p->slot)) return 0;
 	if (cell == 1) return ELEM_RELEASED;
 	if (cell == 4) return ELEM_DROPPED;
 	if (eff == IR_EFFECT_RELEASED) return ELEM_RELEASED;
 	if (eff == IR_EFFECT_DROPPED) return ELEM_DROPPED;
 	if (eff == IR_EFFECT_ESCAPE) return ELEM_ESCAPE;
 	return 0;
+}
+
+static uint8_t arg_cell_kind (CallCtx *cx, IRFn *fn, Pending *p)
+{
+	uint8_t cell = fn && fn->param_cell && p->slot < fn->param_count
+			? fn->param_cell[p->slot] : 0;
+
+	if (cx->joined && !fn) {
+		uint8_t jc = join_cell_uniform(cx->st, cx->jset, cx->jn, p->slot);
+
+		if (jc != 255) cell = jc;
+	}
+	return cell;
+}
+
+static void arg_apply_cell (CallCtx *cx, Pending *p, uint8_t cell)
+{
+	FnState *st = cx->st;
+	int32_t pid;
+
+	if (cell == 1 || (cell == 2 && cx->joined)) {
+		param_consume(st, p->val, cx->fn, cx->k);
+		return;
+	}
+	if (cell == 2) {
+		param_own(st, cx->fn, p->val, p->slot, cx->k);
+		return;
+	}
+	if (cell == 4) {
+		pid = pointee_value_ident(st, p->val);
+		if (pid >= 0) {
+			st->d->idents[pid].dropped = 1;
+			destroy_mark_dead(st, pid);
+		}
+		return;
+	}
+	if (cx->joined && join_cell_uniform(st, cx->jset, cx->jn, p->slot) == 255) {
+		pid = pointee_value_ident(st, p->val);
+		if (pid >= 0) escape_ident(st->d, pid, ESC_WHY_INDIRECT);
+	}
 }
 
 static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
@@ -562,8 +658,7 @@ static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 		eff = fn->vararg_effect;
 	else if (cx->joined)
 		eff = join_eff(st, cx->jset, cx->jn, p->slot);
-	cell = fn && fn->param_cell && p->slot < fn->param_count
-			? fn->param_cell[p->slot] : 0;
+	cell = arg_cell_kind(cx, fn, p);
 	if (fn && fn->ret_alias_valid && p->slot == fn->ret_alias_arg) {
 		cx->alias_val = (int32_t)p->val;
 		return;
@@ -578,8 +673,7 @@ static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 			.callee = fn, .cells = !cell };
 	apply_effect(st, &es);
 	if (cx->joined && eff == IR_EFFECT_ESCAPE) ind_mark_arg(st, p->val);
-	if (cell == 1) param_consume(st, p->val, fn, cx->k);
-	else if (cell == 2) param_own(st, fn, p->val, p->slot, cx->k);
+	arg_apply_cell(cx, p, cell);
 	if (cx->sret && p->slot == 0) cx->sret_reg = p->val;
 }
 
@@ -721,7 +815,7 @@ static void apply_field_transfers (FnState *st, IRFn *fn, uint32_t k)
 }
 static void apply_release_records (FnState *st, IRFn *fn, uint32_t k)
 {
-	if (!st->summary || !fn->field_rec_count) return;
+	if (!fn->field_rec_count) return;
 	for (uint32_t i = 0; i < fn->field_rec_count; i++) {
 		uint32_t reg = NO_REG;
 
@@ -733,6 +827,7 @@ static void apply_release_records (FnState *st, IRFn *fn, uint32_t k)
 		int32_t root = release_root_of(st, reg, k, &off);
 
 		if (root < 0 || (uint32_t)root >= st->nn) continue;
+		if (!st->summary) continue;
 		int32_t slot = param_slot_of(st, (uint32_t)root);
 
 		if (slot < 0) continue;
@@ -746,6 +841,19 @@ static void apply_release_records (FnState *st, IRFn *fn, uint32_t k)
 
 		field_rec_add(st, &rs);
 	}
+}
+
+static void track_assign_init (FnState *st, IRFn *fn, CallCtx *cx, uint32_t k)
+{
+	Repr *ar;
+
+	if (!fn || fn->len < 9 || cx->first_arg >= st->nn) return;
+	if (memcmp(fn->name + fn->len - 9, "op$assign", 9) != 0) return;
+	ar = st->regs + cx->first_arg;
+	if (ar->alias < 0 || ar->alias_off != 0) return;
+	if (st->root_init[ar->alias] >= 0) return;
+	root_stack_ident(st, (uint32_t)ar->alias,
+			class_sym_of(st->d, st->fn->reg_types[ar->alias]), k);
 }
 
 void apply_call (FnState *st, IRInstr *in, uint32_t k)
@@ -776,6 +884,7 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	if (ind) touch_reg(st, in->src1, k);
 	st->in_args = 1;
 	call_apply_args(&cx);
+	track_assign_init(st, fn, &cx, k);
 	if (fn) apply_field_transfers(st, fn, k);
 	if (fn) apply_release_records(st, fn, k);
 	if (ind && !cx.joined)

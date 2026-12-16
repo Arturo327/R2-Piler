@@ -221,7 +221,8 @@ static int slice_elem_install (FnState *st, SliceCopy *cp)
 {
 	int32_t at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
 
-	if (at >= 0 && (int32_t)st->cells[at].src_root == cp->sroot) {
+	if (at >= 0 && (int32_t)st->cells[at].src_root == cp->sroot
+			&& st->cells[at].birth == cp->k) {
 		st->cells[at].use_k = cp->k;
 		touch_ident(st, (int32_t)st->cells[at].ident, cp->k);
 		return 1;
@@ -320,6 +321,8 @@ static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
 {
 	if (!(in->src2 < st->nn && st->regs[in->src2].class_ret >= 0 && root >= 0))
 		return 0;
+	if (st->regs[in->src2].prov >= 0)
+		st->d->idents[st->regs[in->src2].prov].escaped = 1;
 	if (type_kind(st->fn->reg_types[root]) == TK_CLASS && off == 0) {
 		root_stack_ident(st, (uint32_t)root,
 				(uint32_t)st->regs[in->src2].class_ret, k);
@@ -331,6 +334,7 @@ static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
 		int32_t at = find_cell(st, (uint32_t)root, off, 0);
 
 		if (at >= 0) kill_cell(st, (uint32_t)root, off, k, 0);
+		field_forget(st, (uint32_t)root, off);
 		make_field_ident(st, &(CellRef){ .root = (uint32_t)root,
 				.off = off, .k = k },
 				(uint32_t)st->regs[in->src2].class_ret);
@@ -342,6 +346,10 @@ static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
 		return 1;
 	}
 	if (type_kind(st->fn->reg_types[root]) == TK_STRUCT) {
+		int32_t at = find_cell(st, (uint32_t)root, off, 0);
+
+		if (at >= 0) kill_cell(st, (uint32_t)root, off, k, 0);
+		field_forget(st, (uint32_t)root, off);
 		make_field_ident(st, &(CellRef){ .root = (uint32_t)root,
 				.off = off, .k = k },
 				(uint32_t)st->regs[in->src2].class_ret);
@@ -416,6 +424,9 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 			if ((int64_t)st->sum.ret_offs[i] != off) continue;
 			int32_t pid = cell_at_value(st, in->src2);
 			if (rid >= 0) ret_track(st, i, rid, did >= 0 && rid == did);
+			if (rid >= 0 && st->sum.ret_borrowed
+					&& st->d->idents[rid].borrowed)
+				st->sum.ret_borrowed[i] = 1;
 			if (pid >= 0) ret_track_pointee(st, i, pid);
 			if (st->sum.ret_may_null && repr_is_null(st->regs + in->src2, st->regs, st->nn))
 				st->sum.ret_may_null[i] = 1;
@@ -480,6 +491,78 @@ static void store_kill_cell (FnState *st, IRInstr *in, CellRef *c)
 		dyn_taint(st, root);
 }
 
+static int32_t src_param_slot (FnState *st, IRInstr *in)
+{
+	uint32_t reg = in->src2;
+	Repr *r;
+	int32_t at;
+	int32_t slot;
+
+	if (reg >= st->nn) return -1;
+	slot = param_slot_of(st, reg);
+	if (reg != st->fn->sret && slot >= 0) return slot;
+	r = st->regs + reg;
+	if (r->load_root >= 0) {
+		at = find_cell(st, (uint32_t)r->load_root, r->load_off, 0);
+		if (at >= 0 && st->cells[at].borrowed_slot >= 0)
+			return st->cells[at].borrowed_slot;
+	}
+	if (r->origin >= 0 && (uint32_t)r->origin != reg
+			&& (uint32_t)r->origin != st->fn->sret) {
+		slot = param_slot_of(st, (uint32_t)r->origin);
+		if (slot >= 0) return slot;
+	}
+	for (int hop = 0, j = r->prov; hop < 64 && j >= 0; hop++) {
+		Ident *p = st->d->idents + j;
+
+		if ((int32_t)p->root != (int32_t)st->fn->sret) {
+			slot = param_slot_of(st, p->root);
+			if (slot >= 0) return slot;
+		}
+		j = p->alias_of;
+	}
+	return -1;
+}
+
+static int store_hits_global (FnState *st, uint32_t root, uint32_t addr_reg)
+{
+	uint32_t cur = addr_reg;
+
+	for (int hop = 0; hop < 8; hop++) {
+		if (cur >= st->nn) break;
+		if (st->regs[cur].gref >= 0) return 1;
+		if (st->regs[cur].origin >= 0 && (uint32_t)st->regs[cur].origin != cur) {
+			cur = (uint32_t)st->regs[cur].origin;
+			continue;
+		}
+		if (st->regs[cur].load_root >= 0
+				&& (uint32_t)st->regs[cur].load_root != cur) {
+			cur = (uint32_t)st->regs[cur].load_root;
+			continue;
+		}
+		break;
+	}
+	if (root < st->nn && st->regs[root].gref >= 0) return 1;
+	return 0;
+}
+
+static void mark_param_derived (FnState *st, IRInstr *in, CellRef *c)
+{
+	int32_t pslot = src_param_slot(st, in);
+	int32_t dat;
+
+	if (pslot < 0) return;
+	dat = find_cell(st, c->root, c->off, c->space);
+	if (dat >= 0) {
+		st->cells[dat].borrowed = 1;
+		st->cells[dat].borrowed_slot = pslot;
+	}
+	if (c->id >= 0) st->d->idents[c->id].borrowed = 1;
+	if (c->root < st->nn && st->root_init[c->root] >= 0)
+		st->d->idents[st->root_init[c->root]].borrowed = 1;
+	if (c->root < st->nn) st->regs[c->root].origin = in->src2;
+}
+
 static void store_transfer_mark (FnState *st, IRInstr *in, CellRef *c)
 {
 	int32_t root = (int32_t)c->root;
@@ -487,13 +570,20 @@ static void store_transfer_mark (FnState *st, IRInstr *in, CellRef *c)
 	uint8_t space = c->space;
 	int32_t id = c->id;
 	int32_t slot;
-	int32_t at;
 
-	if (root < 0 || id < 0 || in->op == IR_STR_LOCAL) return;
+	if (root < 0 || in->op == IR_STR_LOCAL) return;
+	mark_param_derived(st, in, c);
+	if (id < 0) return;
+	if (store_hits_global(st, (uint32_t)root, c->reg)) {
+		st->d->idents[id].escaped = 1;
+		touch_ident(st, id, c->k);
+		return;
+	}
 	slot = param_slot_of(st, (uint32_t)root);
 	if (slot < 0) return;
 	st->d->idents[id].returned = 1;
-	at = find_cell(st, (uint32_t)root, off, space);
+	int32_t at = find_cell(st, (uint32_t)root, off, space);
+
 	if (at >= 0) st->cells[at].param = 1;
 	if (!st->summary) return;
 	if (off == 0) track_param_pointee(st, slot, id);

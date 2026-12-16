@@ -393,6 +393,12 @@ static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const ch
 	j.target = skip;
 	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
 	buf_push(ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	{
+		Ident *id = d->idents + ins->ident;
+
+		if (id->inited && id->destroy_sym != NO_SYMBOL)
+			make_destroy_guarded(d, b, id->destroy_sym, val);
+	}
 	make_arg_ins(ir, b, val, 0);
 	make_call_ins(ir, b, fn, 1);
 	IRInstr l = blank(IR_LABEL);

@@ -1114,9 +1114,6 @@ static char *dup_suffix (IR *ir, const char *base, const char *suffix)
 static void gen_destroy_all (IR *ir, uint32_t destroy_idx)
 {
 	const char *dsym = ir->fns[destroy_idx].sym;
-	uint32_t gid = ir_declare_scratch_global(ir, dup_suffix(ir, dsym, "_done"));
-
-	ir->destroy_done_global = gid;
 	IRFn fn = {0};
 
 	fn.sym = dup_suffix(ir, dsym, "_all");
@@ -1129,13 +1126,7 @@ static void gen_destroy_all (IR *ir, uint32_t destroy_idx)
 	uint32_t fidx = push_fn(ir, &fn);
 
 	reset_fn_state(ir, fidx, NO_NODE);
-	uint32_t seen = make_ld_global(ir, gid, TYPE_i64);
-	uint32_t skip = ir->label_count++;
-
-	make_jump(ir, IR_JNZ, seen, skip);
-	make_str_global(ir, gid, make_const(ir, 1, TYPE_i64), TYPE_i64);
 	make_call(ir, destroy_idx, 0, TYPE_VOID);
-	make_label(ir, skip);
 	fn_end(ir, fidx);
 	ir->destroy_all_fn = fidx;
 }
@@ -1158,11 +1149,19 @@ uint32_t gen_destroy_fn (IR *ir)
 	uint32_t fidx = push_fn(ir, &fn);
 
 	reset_fn_state(ir, fidx, NO_NODE);
+	uint32_t gid = ir_declare_scratch_global(ir, dup_suffix(ir, fn.sym, "_done"));
+	uint32_t seen = make_ld_global(ir, gid, TYPE_i64);
+	uint32_t skip = ir->label_count++;
+
+	ir->destroy_done_global = gid;
+	make_jump(ir, IR_JNZ, seen, skip);
+	make_str_global(ir, gid, make_const(ir, 1, TYPE_i64), TYPE_i64);
 	for (uint32_t i = count; i > 0; i--)
 		gen_stmt(ir, ir->ast->nodes + (uint32_t)ir->ast->nodes[nodes[i - 1]].u64);
 	ir->destroy_globs_point = ir->instr_count - ir->fns[fidx].start;
-	for (uint32_t i = ir->destroy_dep_count; i > 0; i--)
-		make_call(ir, ir->symtab->symbols[ir->destroy_deps[i - 1]].ir_id, 0, TYPE_VOID);
+	for (uint32_t i = 0; i < ir->destroy_dep_count; i++)
+		make_call(ir, ir->symtab->symbols[ir->destroy_deps[i]].ir_id, 0, TYPE_VOID);
+	make_label(ir, skip);
 	fn_end(ir, fidx);
 	if (count && ir->fns[fidx].count <= 1) {
 		ir->fn_count--;

@@ -64,9 +64,9 @@ static void setup_params (FnState *st, int summary)
 		IRInstr *in = st->ir->instrs + st->start + k;
 
 		if (in->op != IR_PARAM || in->dst == st->fn->sret) continue;
-		if (in->target >= st->param_n || type_kind(in->data_type) != TK_PTR)
-			continue;
+		if (in->target >= st->param_n) continue;
 		st->param_regs[in->target] = in->dst;
+		if (type_kind(in->data_type) != TK_PTR) continue;
 		setup_param_ident(st, in, k, summary);
 	}
 }
@@ -82,6 +82,7 @@ static void setup_ret (FnState *st)
 			c = st->ir->ast->nodes[c].next_bro) n++;
 	st->sum.ret_n = n;
 	st->sum.ret_ids = alloc_minus1(st->ir, n ? n : 1);
+	st->sum.ret_borrowed = alloc_bytes(st->ir, n ? n : 1);
 	st->sum.ret_may_null = alloc_bytes(st->ir, n ? n : 1);
 	st->sum.ret_pointee_ids = alloc_minus1(st->ir, n ? n : 1);
 	st->sum.ret_offs = alloc_bytes(st->ir, sizeof(uint32_t) * (n ? n : 1));
@@ -309,7 +310,14 @@ static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred,
 		return IR_RET_RELEASE;
 	}
 	if (inferred) return IR_RET_NONE;
-	if (st->sum.ret_n == 1 && type_kind(t) == TK_CLASS) return IR_RET_DROP;
+	if (type_kind(t) == TK_CLASS) {
+		if (st->sum.ret_ids[i] == RET_CONFLICT) return IR_RET_NONE;
+		if (st->sum.ret_borrowed && st->sum.ret_borrowed[i])
+			return IR_RET_NONE;
+		if (st->sum.ret_n == 1 || st->sum.ret_ids[i] >= 0)
+			return IR_RET_DROP;
+		return IR_RET_NONE;
+	}
 	if (st->sum.ret_ids[i] >= 0) return ret_effect_from(st, st->sum.ret_ids[i], release);
 	if (st->sum.ret_ids[i] == RET_CONFLICT) return ret_join_effect(st, i, 0, release);
 	return IR_RET_NONE;

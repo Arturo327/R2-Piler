@@ -36,7 +36,7 @@ static TypeId syn_word_type (TypeId t, uint32_t i)
 {
 	TypeKind k = type_kind(type_repr(t));
 
-	if (k == TK_STRUCT && struct_eightbytes(t)) return TYPE_u64;
+	if ((k == TK_STRUCT || k == TK_CLASS) && struct_eightbytes(t)) return TYPE_u64;
 	if (type_dyn_rank(t) > 0) return i == 0 ? type_ptr_to(type_flat_element(t)) : TYPE_i64;
 	if (k == TK_STRUCT) return type_ptr_to(t);
 	if (k == TK_ARRAY) return type_ptr_to(type_flat_element(t));

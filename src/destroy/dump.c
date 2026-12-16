@@ -70,6 +70,7 @@ static const char *escape_why_name (const Ident *id)
 	if (id->escape_why == ESC_WHY_INDIRECT) return "indirect";
 	if (id->escape_why == ESC_WHY_SLICE) return "dyn-index";
 	if (id->escape_why == ESC_WHY_DYNIDX) return "dyn-array-index";
+	if (id->escape_why == ESC_WHY_JOIN) return "join";
 	return NULL;
 }
 

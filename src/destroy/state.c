@@ -69,6 +69,43 @@ int fn_runs_once (IR *ir, uint32_t f)
 }
 
 
+static int32_t ident_family_root (FnState *st, int32_t id)
+{
+	for (int hop = 0; hop < 64 && id >= 0; hop++) {
+		int32_t up = st->d->idents[id].alias_of;
+
+		if (up < 0 || up == id) break;
+		id = up;
+	}
+	return id;
+}
+
+static int same_family_ident (FnState *st, int32_t a, int32_t b)
+{
+	return a >= 0 && b >= 0
+			&& ident_family_root(st, a) == ident_family_root(st, b);
+}
+
+static int family_held (FnState *st, int32_t id, uint32_t excl, int use_excl)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		int32_t j;
+
+		if (use_excl && r == excl) continue;
+		if (st->regs[r].dead) continue;
+		j = st->regs[r].prov >= 0 ? st->regs[r].prov : st->regs[r].derived;
+		if (j >= 0 && same_family_ident(st, j, id)) {
+			return 1;
+		}
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (!use_excl || st->cells[i].root != excl)
+				&& same_family_ident(st, (int32_t)st->cells[i].ident, id)) {
+			return 1;
+		}
+	return 0;
+}
+
 int has_other_holder (FnState *st, int32_t id, uint32_t excl)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
@@ -234,7 +271,7 @@ void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n)
 		p->exit_scheduled = v->exit_scheduled;
 		p->returned = v->returned;
 		p->may_null = v->may_null;
-		p->may_released = v->may_released;
+		p->may_released = v->may_released || p->may_released;
 		p->pointee_owned = v->pointee_owned;
 		p->in_container = v->in_container;
 		p->escape_why = v->escape_why;
@@ -611,6 +648,14 @@ static void death_point (FnState *st, uint32_t u, uint32_t *point, uint8_t *befo
 		(*point)--;
 }
 
+uint32_t death_point_of (FnState *st, uint32_t u, uint8_t *before)
+{
+	uint32_t point = u;
+
+	death_point(st, u, &point, before);
+	return point;
+}
+
 static uint32_t row_hash_of (RowKey *k)
 {
 	uint32_t h = k->fn * 2654435761u;
@@ -768,8 +813,16 @@ void add_row (FnState *st, RowSpec *r)
 	Destroyer *d = st->d;
 
 	row_point_fix(st, r);
-	if (d->insert_count >= d->insert_cap
-			|| (d->idents[r->id].kind == IDENT_PARAM && !d->idents[r->id].owned)) return;
+	if (d->insert_count >= d->insert_cap) {
+		if (!d->insert_cap_warned) {
+			d->insert_cap_warned = 1;
+			error_report(d->sema->err, ERR_WARNING, (ErrorLoc){ 1, 1, 1 },
+					"ownership analysis ran out of insertion points;"
+					" automatic destruction skipped for some values");
+		}
+		return;
+	}
+	if (d->idents[r->id].kind == IDENT_PARAM && !d->idents[r->id].owned) return;
 	Insertion *ins = d->inserts + d->insert_count++;
 
 	ins->fn = st->fidx;
@@ -876,7 +929,8 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 		return 0;
 	if (df->body_drops) cx->drops = 1;
 	if (cx->aid != cx->id && st->snap_ident[s] == cx->aid) {
-		if (st->snap_gen[s] != cx->p->alias_gen) return 0;
+		if (st->snap_gen[s] != cx->p->alias_gen
+				&& !same_family_ident(st, cx->id, cx->aid)) return 0;
 		if (has_referenced_alias(st, cx->aid, cx->id)) return 0;
 	} else if (cx->aid == cx->id && df->var_reg < st->nn
 			&& st->snap_gen[s] != st->root_gen[df->var_reg]) {
@@ -925,6 +979,18 @@ int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 	return added;
 }
 
+static int family_row_exists (FnState *st, int32_t id)
+{
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn != st->fidx || in->defer != NO_DEFER) continue;
+		if ((int32_t)in->ident == id) continue;
+		if (same_family_ident(st, (int32_t)in->ident, id)) return 1;
+	}
+	return 0;
+}
+
 void add_insert (FnState *st, RowSpec *dth)
 {
 	if (!st->record || dth->id < 0) return;
@@ -952,6 +1018,7 @@ void add_insert (FnState *st, RowSpec *dth)
 	if (st->d->insert_count > bc) st->d->idents[dth->id].unproven = 0;
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (has_live_alias(st, dth->id)) return;
+	if (family_row_exists(st, dth->id)) return;
 	uint32_t ac = st->d->insert_count;
 
 	add_row(st, &rs);
@@ -986,7 +1053,6 @@ void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 	}
 }
 
-
 void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t space)
 {
 	int32_t at = find_cell(st, root, off, space);
@@ -1000,13 +1066,18 @@ void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t spa
 
 	st->ncell--;
 	st->cells[at] = st->cells[st->ncell];
-	int held = space == 0 ? has_other_holder(st, dth.id, root)
+	int held_exact = space == 0 ? has_other_holder(st, dth.id, root)
 			: has_holder(st, dth.id);
+	int held = held_exact
+			|| (space == 0 ? family_held(st, dth.id, root, 1)
+					: family_held(st, dth.id, root, 0));
 
 	if (!held || types[st->fn->reg_types[root]].size > 8) {
 		st->d->idents[dth.id].exit_scheduled = 1;
 		add_insert(st, &dth);
 		destroy_mark_dead(st, dth.id);
+	} else if (!held_exact) {
+		st->d->idents[dth.id].dropped = 1;
 	}
 }
 
@@ -1031,6 +1102,7 @@ void put_cell (FnState *st, CellRef *c)
 	st->cells[at].off = off;
 	st->cells[at].ident = ident;
 	st->cells[at].use_k = k;
+	if (at == (int32_t)st->ncell - 1) st->cells[at].borrowed_slot = -1;
 	st->cells[at].birth = k;
 	st->cells[at].src_root = 0;
 	st->cells[at].dead = 0;
@@ -1164,6 +1236,39 @@ int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 	return root;
 }
 
+static int32_t chain_param_slot (FnState *st, int32_t id)
+{
+	for (int hop = 0; hop < 64 && id >= 0; hop++) {
+		Ident *p = st->d->idents + id;
+		int32_t slot;
+
+		if ((int32_t)p->root != (int32_t)st->fn->sret) {
+			slot = param_slot_of(st, p->root);
+			if (slot >= 0) return slot;
+		}
+		id = p->alias_of;
+	}
+	return -1;
+}
+
+static int32_t release_param_slot (FnState *st, uint32_t root, int64_t off)
+{
+	int32_t slot = param_slot_of(st, root);
+	Repr *r = st->regs + root;
+	int32_t at;
+
+	if (slot < 0 && r->origin >= 0 && (uint32_t)r->origin != st->fn->sret)
+		slot = param_slot_of(st, (uint32_t)r->origin);
+	if (slot < 0) {
+		at = find_cell(st, root, off, 0);
+		if (at >= 0 && st->cells[at].borrowed_slot >= 0)
+			slot = st->cells[at].borrowed_slot;
+	}
+	if (slot < 0 && st->root_init[root] >= 0)
+		slot = chain_param_slot(st, st->root_init[root]);
+	return slot;
+}
+
 void record_release (FnState *st, uint32_t reg, uint32_t k)
 {
 	int64_t off = 0;
@@ -1174,7 +1279,7 @@ void record_release (FnState *st, uint32_t reg, uint32_t k)
 	if (!st->summary || !(reg < st->nn)) return;
 	root = release_root_of(st, reg, k, &off);
 	if (root < 0 || (uint32_t)root >= st->nn) return;
-	slot = param_slot_of(st, (uint32_t)root);
+	slot = release_param_slot(st, (uint32_t)root, off);
 	if (slot < 0) return;
 	ft = field_type_at(st, (uint32_t)root, off);
 	if (ft == TYPE_ERROR) ft = st->fn->reg_types[reg];
@@ -1272,7 +1377,10 @@ void exit_death (FnState *st, RowSpec *r)
 		.point = 0, .cell = r->cell, .before = 0, .owns = r->owns,
 		.space = r->space, .force = r->force
 	};
+	uint32_t before = st->d->insert_count;
 
 	add_insert(st, &dth);
+	if (st->d->insert_count > before && r->id >= 0)
+		st->d->idents[r->id].exit_scheduled = 1;
 }
 

@@ -1,0 +1,4 @@
+tests/asm/339_global_overwrite_alias_src.r2:10:4: WARNING: owned value allocated here escapes in 'main' and will not be released automatically; free it before it escapes or annotate the destination 'borrow'/'consume'/'own(...)'
+     10 |         g = new Caja(4);
+        |           ^
+0 errors, 1 warning

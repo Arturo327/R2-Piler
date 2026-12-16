@@ -379,6 +379,7 @@ typedef struct IR {
 	uint32_t destroy_all_fn;
 	uint32_t destroy_done_global;
 	uint32_t cur_fn;
+#define DESTROY_GUARD_INSTRS 8u
 	uint8_t defer_expanded;
 
 	uint8_t *origins;

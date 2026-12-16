@@ -1,0 +1,4 @@
+tests/asm/337_defer_wide_class_ret_src.r2:4:28: WARNING: unused variable 'q'
+      4 | pub fn main () : i64 { var q : Caja = make(); return hits; }
+        |                            ^
+0 errors, 1 warning

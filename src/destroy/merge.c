@@ -5,9 +5,29 @@ static int same_slot_stack (FnState *st, uint32_t r, int32_t a, int32_t b)
 	if (a < 0 || b < 0 || a == b) return 0;
 	Ident *x = st->d->idents + a;
 	Ident *y = st->d->idents + b;
-	return x->kind == IDENT_STACK && y->kind == IDENT_STACK
-			&& x->root == r && y->root == r
-			&& x->destroy_sym == y->destroy_sym && x->destroy_sym != NO_SYMBOL;
+
+	if (x->kind == IDENT_STACK && y->kind == IDENT_STACK)
+		return x->root == r && y->root == r
+				&& x->destroy_sym == y->destroy_sym && x->destroy_sym != NO_SYMBOL;
+	if (x->kind == IDENT_HEAP && y->kind == IDENT_HEAP)
+		return x->root == r && y->root == r
+				&& x->destroy_sym == y->destroy_sym
+				&& release_same(x->release_sym, y->release_sym);
+	return 0;
+}
+
+static int heap_same_owner (const Ident *x, const Ident *y)
+{
+	return x->kind == IDENT_HEAP && y->kind == IDENT_HEAP
+			&& x->destroy_sym == y->destroy_sym
+			&& release_same(x->release_sym, y->release_sym);
+}
+
+static void drop_heap_root (Ident *y)
+{
+	y->escaped = 1;
+	y->unproven = 1;
+	y->dropped = 1;
 }
 
 static void merge_roots_dead_mark (FnState *st, uint32_t r, int32_t other_r)
@@ -43,6 +63,11 @@ static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 		}
 		if (same_slot_stack(st, r, st->root_init[r], other[r])) {
 			st->d->idents[other[r]].escaped = 0;
+			continue;
+		}
+		if (heap_same_owner(st->d->idents + st->root_init[r],
+				st->d->idents + other[r])) {
+			drop_heap_root(st->d->idents + other[r]);
 			continue;
 		}
 		if (st->root_init[r] >= 0) {
@@ -147,6 +172,14 @@ static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 	}
 }
 
+static int pred_has_dead_cell (BlockState *ps, int32_t id)
+{
+	for (uint32_t i = 0; i < ps->exit_ncell; i++)
+		if ((int32_t)ps->exit_cells[i].ident == id && ps->exit_cells[i].dead)
+			return 1;
+	return 0;
+}
+
 static void merge_pred_dead (FnState *st, uint32_t p, uint32_t r)
 {
 	BlockState *ps = st->bs + p;
@@ -159,7 +192,46 @@ static void merge_pred_dead (FnState *st, uint32_t p, uint32_t r)
 		a->may_dead = 1;
 		st->d->idents[pid].may_released = 1;
 		st->d->idents[pid].released = 0;
+	} else if ((pid < 0) != (xid < 0)) {
+		Repr *live = pid >= 0 ? a : x;
+		int32_t id = pid >= 0 ? pid : xid;
+		int absent_dead = 0;
+
+		if (pid >= 0) {
+			absent_dead = pred_has_dead_cell(ps, id);
+		} else {
+			for (uint32_t i = 0; i < st->ncell; i++)
+				if ((int32_t)st->cells[i].ident == id && st->cells[i].dead)
+					absent_dead = 1;
+		}
+		if (!live->dead && absent_dead) {
+			a->prov = id;
+			a->derived = -1;
+			a->dead = 0;
+			a->may_dead = 1;
+			st->d->idents[id].may_released = 1;
+			st->d->idents[id].released = 0;
+		}
 	}
+}
+
+static int merge_null_pref (FnState *st, Repr *a, Repr *x, BlockState *ps,
+		int32_t pid, int32_t xid)
+{
+	if (pid >= 0 && xid < 0 && repr_is_null(x, ps->out, st->nn)) {
+		st->d->idents[pid].may_null = 1;
+		a->prov = pid;
+		a->derived = -1;
+		a->dead = 0;
+		return 1;
+	}
+	if (xid >= 0 && pid < 0 && repr_is_null(a, st->regs, st->nn)) {
+		st->d->idents[xid].may_null = 1;
+		repr_clear(a);
+		a->prov = xid;
+		return 1;
+	}
+	return 0;
 }
 
 static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
@@ -170,21 +242,18 @@ static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
 	int32_t pid = a->prov >= 0 ? a->prov : a->derived;
 	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
 
-	if (pid >= 0 && xid < 0 && repr_is_null(x, ps->out, st->nn)) {
-		st->d->idents[pid].may_null = 1;
+	if (merge_null_pref(st, a, x, ps, pid, xid)) return -2;
+	if (same_slot_stack(st, r, pid, xid)) {
+		st->d->idents[xid].escaped = 0;
 		a->prov = pid;
 		a->derived = -1;
 		a->dead = 0;
 		return -2;
 	}
-	if (xid >= 0 && pid < 0 && repr_is_null(a, st->regs, st->nn)) {
-		st->d->idents[xid].may_null = 1;
-		repr_clear(a);
-		a->prov = xid;
-		return -2;
-	}
-	if (same_slot_stack(st, r, pid, xid)) {
-		st->d->idents[xid].escaped = 0;
+	if (pid >= 0 && xid >= 0
+			&& heap_same_owner(st->d->idents + pid, st->d->idents + xid)) {
+		drop_heap_root(st->d->idents + xid);
+		st->d->idents[xid].unproven = 0;
 		a->prov = pid;
 		a->derived = -1;
 		a->dead = 0;
@@ -197,6 +266,29 @@ static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
 	return -1;
 }
 
+static int merge_pred_loop_copy (FnState *st, uint32_t p, int32_t xid)
+{
+	if (xid < 0 || st->d->idents[xid].alias_of < 0) return 0;
+	if (st->d->idents[xid].birth >= st->count) return 0;
+	return st->block_of[st->d->idents[xid].birth] == p;
+}
+
+static void join_escape_ident (FnState *st, int32_t id, int32_t keep)
+{
+	if (id < 0 || id == keep) return;
+	st->d->idents[id].unproven = 1;
+	if (st->d->idents[id].alias_of >= 0) st->d->idents[id].dropped = 1;
+	if (!st->d->idents[id].escape_why)
+		st->d->idents[id].escape_why = ESC_WHY_JOIN;
+}
+
+static void merge_keep_alias (FnState *st, Repr *a, int32_t keep)
+{
+	if (keep < 0) return;
+	st->d->idents[keep].escaped = 0;
+	a->prov = keep;
+}
+
 static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 {
 	BlockState *ps = st->bs + p;
@@ -206,27 +298,21 @@ static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
 	int32_t keep = merge_pred_keep(st, p, r);
 
+	int skip_xid;
+
 	if (keep == -2) return;
+	skip_xid = pid < 0 && merge_pred_loop_copy(st, p, xid);
 	escape_repr(st, a, st->root_init);
-	escape_repr(st, x, ps->out_root);
+	if (!skip_xid) escape_repr(st, x, ps->out_root);
 	repr_clear(a);
 	st->use_k[r] = 0;
-	if (pid >= 0 && pid != keep) {
-		st->d->idents[pid].unproven = 1;
-		if (st->d->idents[pid].alias_of >= 0) st->d->idents[pid].dropped = 1;
-		if (!st->d->idents[pid].escape_why)
-			st->d->idents[pid].escape_why = ESC_WHY_JOIN;
+	if (skip_xid) {
+		merge_keep_alias(st, a, keep);
+		return;
 	}
-	if (xid >= 0 && xid != keep) {
-		st->d->idents[xid].unproven = 1;
-		if (st->d->idents[xid].alias_of >= 0) st->d->idents[xid].dropped = 1;
-		if (!st->d->idents[xid].escape_why)
-			st->d->idents[xid].escape_why = ESC_WHY_JOIN;
-	}
-	if (keep >= 0) {
-		st->d->idents[keep].escaped = 0;
-		a->prov = keep;
-	}
+	join_escape_ident(st, pid, keep);
+	join_escape_ident(st, xid, keep);
+	merge_keep_alias(st, a, keep);
 }
 
 static void merge_pred (FnState *st, uint32_t b, uint32_t p)
@@ -237,6 +323,7 @@ static void merge_pred (FnState *st, uint32_t b, uint32_t p)
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *a = st->regs + r;
 		Repr *x = ps->out + r;
+
 		if (repr_eq(a, x)) continue;
 		if (!(li[r >> 6] & (1ull << (r & 63))))
 			merge_pred_dead(st, p, r);
@@ -373,7 +460,8 @@ typedef struct EdgeCtx {
 
 static int edge_death_skip (FnState *st, EdgeCtx *cx, int32_t id)
 {
-	return st->d->idents[id].escaped || st->d->idents[id].in_container
+	return (st->d->idents[id].escaped && !st->d->idents[id].may_released)
+			|| st->d->idents[id].in_container
 			|| holder_live_in(st, cx->b, id)
 			|| entry_row_exists(st, cx->b, id)
 			|| snap_param_cell(st, cx->ps, id)
@@ -442,6 +530,29 @@ static void edge_deaths (FnState *st, uint32_t b)
 		edge_deaths_cells(st, &cx);
 	}
 }
+static void may_dead_merge (FnState *st, uint32_t r, int32_t id)
+{
+	st->d->idents[id].may_released = 1;
+	st->d->idents[id].released = 0;
+	if (!defer_snap_id(st, id)) st->d->idents[id].escaped = 1;
+	if (st->regs[r].prov < 0) {
+		st->regs[r].prov = id;
+		st->regs[r].dead = 0;
+	}
+	st->regs[r].may_dead = 1;
+}
+
+static void may_dead_scan_pair (FnState *st, uint32_t r, uint32_t first, uint32_t p)
+{
+	Repr *base = (st->bs + first)->exit_regs;
+	Repr *other = (st->bs + p)->exit_regs;
+	int32_t id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
+	int32_t id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
+
+	if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead)
+		may_dead_merge(st, r, id1);
+}
+
 static void may_dead_scan (FnState *st, uint32_t b)
 {
 	uint32_t first = CFG_NO_BLOCK;
@@ -458,24 +569,10 @@ static void may_dead_scan (FnState *st, uint32_t b)
 	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1]; i++) {
 		uint32_t p = st->preds[i];
 
-		if (p == first || !st->cfg.blocks[p].reachable || !st->processed[p]) continue;
-		Repr *base = (st->bs + first)->exit_regs;
-		Repr *other = (st->bs + p)->exit_regs;
-		for (uint32_t r = 0; r < st->nn; r++) {
-			int32_t id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
-			int32_t id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
-			if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead) {
-				st->d->idents[id1].may_released = 1;
-				st->d->idents[id1].released = 0;
-				if (!defer_snap_id(st, id1))
-					st->d->idents[id1].escaped = 1;
-				if (st->regs[r].prov < 0) {
-					st->regs[r].prov = id1;
-					st->regs[r].dead = 0;
-				}
-				st->regs[r].may_dead = 1;
-			}
-		}
+		if (p == first || !st->cfg.blocks[p].reachable
+				|| !st->processed[p]) continue;
+		for (uint32_t r = 0; r < st->nn; r++)
+			may_dead_scan_pair(st, r, first, p);
 	}
 }
 
@@ -530,6 +627,7 @@ int merge_in (FnState *st, uint32_t b)
 			break;
 		}
 	}
+	
 	if (first == CFG_NO_BLOCK) return -1;
 	for (uint32_t i = st->pred_start[b]; i < st->pred_start[b + 1] && all_proc; i++) {
 		uint32_t p = st->preds[i];

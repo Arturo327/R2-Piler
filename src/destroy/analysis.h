@@ -50,6 +50,8 @@ typedef struct Cell {
 	uint8_t dead;
 	uint8_t space;
 	uint8_t param;
+	uint8_t borrowed;
+	int32_t borrowed_slot;
 } Cell;
 
 typedef struct Pending {
@@ -71,6 +73,11 @@ typedef struct RowSpec {
 	uint8_t owns;
 	int dropped;
 } RowSpec;
+
+typedef struct EdgePoint {
+	uint32_t hi;
+	uint8_t before;
+} EdgePoint;
 
 typedef struct CellRef {
 	uint32_t root;
@@ -169,6 +176,7 @@ typedef struct SummaryState {
 	int32_t *param_ids;
 	int32_t *param_pointee_ids;
 	int32_t *ret_ids;
+	uint8_t *ret_borrowed;
 	uint8_t *ret_may_null;
 	int32_t *ret_pointee_ids;
 	int64_t *ret_list;
@@ -345,10 +353,12 @@ int32_t cell_at_value (FnState *st, uint32_t reg);
 void track_param_pointee (FnState *st, int32_t slot, int32_t id);
 int param_pointee_lazy (FnState *st, uint32_t root, int64_t off, uint32_t dst, uint32_t k);
 void exit_death (FnState *st, RowSpec *r);
+uint32_t death_point_of (FnState *st, uint32_t u, uint8_t *before);
 void make_heap_ident (FnState *st, uint32_t reg, uint32_t k);
 void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k);
 void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uint32_t k);
 void make_field_ident (FnState *st, CellRef *c, uint32_t sym);
+void field_forget (FnState *st, uint32_t root, int64_t off);
 void make_stack_ident (FnState *st, uint32_t reg, uint32_t sym, uint32_t k);
 void destroy_mark_dead (FnState *st, int32_t id);
 void mark_live (FnState *st, int32_t id);

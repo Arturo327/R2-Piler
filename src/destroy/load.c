@@ -197,12 +197,11 @@ void handle_load (FnState *st, IRInstr *in, uint32_t k)
 		load_no_cell(st, in, &c, k);
 }
 
-static int class_copy_reuse (FnState *st, int32_t root, int32_t srcroot, uint32_t k, int32_t id)
+static int class_copy_reuse (FnState *st, int32_t root, uint32_t k, int32_t id)
 {
 	int32_t cid = k < st->count ? st->root_site[k] : -1;
 
-	if (cid < 0 || st->d->idents[cid].alias_of != id
-			|| st->d->idents[cid].alias_gen != st->root_gen[srcroot])
+	if (cid < 0 || st->d->idents[cid].alias_of != id)
 		return 0;
 	st->root_ids[root] = cid;
 	st->root_init[root] = cid;
@@ -251,7 +250,18 @@ static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k
 	if (st->fn->reg_types[root] != st->fn->reg_types[srcroot]) return 0;
 	if (st->root_init[srcroot] < 0) return 0;
 	if (id < 0) id = st->root_init[srcroot];
-	if (class_copy_reuse(st, root, srcroot, k, id)) return 1;
+	if (class_copy_reuse(st, root, k, id)) return 1;
+	for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++) {
+		Ident *c = st->d->idents + j;
+
+		if (c->fn == st->fidx && c->alias_of == id && c->kind == IDENT_STACK
+				&& !c->dropped && !c->exit_scheduled
+				&& c->root < st->nn && st->root_init[c->root] == (int32_t)j) {
+			id = (int32_t)j;
+			break;
+		}
+	}
+	
 	int32_t cur = st->root_ids[root];
 
 	if (cur >= 0 && st->d->idents[cur].alias_of < 0 && st->root_init[root] == cur
@@ -413,6 +423,33 @@ void dyn_taint (FnState *st, int32_t root)
 		st->dyn_state[base] = 2;
 }
 
+static int32_t traced_param_slot (FnState *st, uint32_t reg)
+{
+	uint32_t cur = reg;
+
+	for (int hop = 0; hop < 8 && cur < st->nn; hop++) {
+		Repr *r = st->regs + cur;
+
+		if (cur != st->fn->sret && param_slot_of(st, cur) >= 0)
+			return param_slot_of(st, cur);
+		if (r->alias >= 0 && (uint32_t)r->alias != cur) { cur = (uint32_t)r->alias; continue; }
+		if (r->origin >= 0 && (uint32_t)r->origin != cur) { cur = (uint32_t)r->origin; continue; }
+		if (r->load_root >= 0 && (uint32_t)r->load_root != cur) { cur = (uint32_t)r->load_root; continue; }
+		break;
+	}
+	return -1;
+}
+
+static int param_owns_pointee (FnState *st, uint32_t slot)
+{
+	if (st->fn->param_cell && slot < st->fn->param_count
+			&& st->fn->param_cell[slot] == 2)
+		return 1;
+	if (st->summary && st->d->idents[st->root_init[st->param_regs[slot]]].pointee_owned)
+		return 1;
+	return 0;
+}
+
 static int handle_store_space (FnState *st, CellRef *c)
 {
 	int32_t root = (int32_t)c->root;
@@ -422,6 +459,12 @@ static int handle_store_space (FnState *st, CellRef *c)
 	uint8_t space = c->space;
 
 	if (space == 2 && root >= 0) {
+		int32_t sroot = c->reg < st->nn ? st->regs[c->reg].load_root : -1;
+		int32_t oldat = find_cell(st, (uint32_t)root, off, 2);
+
+		if (oldat >= 0 && sroot >= 0 && (uint32_t)sroot < st->nn
+				&& st->root_init[sroot] == (int32_t)st->cells[oldat].ident)
+			st->root_init[sroot] = -1;
 		kill_cell(st, (uint32_t)root, off, k, 2);
 		put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = off, .id = id, .k = k, .space = 2 });
 		touch_ident(st, id, k);
@@ -429,11 +472,14 @@ static int handle_store_space (FnState *st, CellRef *c)
 	}
 	if (space == 1 && root >= 0 && dyn_mark(st, root, id, k)) return 1;
 	if (space == 1 && root >= 0) {
+		int32_t slot = traced_param_slot(st, (uint32_t)root);
+
 		kill_cell(st, (uint32_t)root, off, k, 1);
 		put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = off, .id = id, .k = k, .space = 1 });
-		if (param_slot_of(st, (uint32_t)root) >= 0)
-			st->d->idents[id].returned = 1;
-		if (st->summary) track_param_pointee(st, param_slot_of(st, (uint32_t)root), id);
+		if (slot >= 0) st->d->idents[id].returned = 1;
+		if (st->summary) track_param_pointee(st, slot, id);
+		if (slot >= 0 && !param_owns_pointee(st, (uint32_t)slot))
+			st->d->idents[id].escaped = 1;
 		touch_ident(st, id, k);
 		return 1;
 	}
@@ -507,6 +553,34 @@ int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 	return st->regs[d->src1].alias;
 }
 
+static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
+		int32_t srcroot)
+{
+	TypeId ft = field_type_at(st, (uint32_t)root, off);
+	int32_t tid = st->root_init[srcroot];
+	int32_t at;
+	uint32_t sym;
+
+	if (ft == TYPE_ERROR || type_kind(ft) != TK_CLASS) return 0;
+	if (type_canon(ft) != type_canon(st->fn->reg_types[srcroot])) return 0;
+	at = find_cell(st, (uint32_t)root, off, 0);
+	sym = st->d->idents[tid].destroy_sym;
+	if (at >= 0 && (int32_t)st->cells[at].ident != tid) {
+		kill_cell(st, (uint32_t)root, off, k, 0);
+		field_forget(st, (uint32_t)root, off);
+	}
+	st->d->idents[tid].escaped = 1;
+	make_field_ident(st, &(CellRef){ .root = (uint32_t)root, .off = off, .k = k }, sym);
+	at = find_cell(st, (uint32_t)root, off, 0);
+	if (at >= 0) {
+		Ident *fid = st->d->idents + st->cells[at].ident;
+
+		fid->alias_of = tid;
+		fid->alias_gen = st->root_gen[srcroot];
+	}
+	return 1;
+}
+
 void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off)
 {
 	int32_t srcroot;
@@ -519,26 +593,9 @@ void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int6
 		srcroot = load_source_root(st, in->src2, k, &soff);
 		if (soff != 0) srcroot = -1;
 	}
-	if (srcroot >= 0 && srcroot != root && st->root_init[srcroot] >= 0) {
-		TypeId ft = field_type_at(st, (uint32_t)root, off);
-		int32_t tid = st->root_init[srcroot];
-
-		if (ft != TYPE_ERROR && type_kind(ft) == TK_CLASS
-				&& type_canon(ft) == type_canon(st->fn->reg_types[srcroot])) {
-			int32_t at = find_cell(st, (uint32_t)root, off, 0);
-			uint32_t sym = st->d->idents[tid].destroy_sym;
-
-			make_field_ident(st, &(CellRef){ .root = (uint32_t)root, .off = off, .k = k }, sym);
-			at = find_cell(st, (uint32_t)root, off, 0);
-			if (at >= 0) {
-				Ident *fid = st->d->idents + st->cells[at].ident;
-
-				fid->alias_of = tid;
-				fid->alias_gen = st->root_gen[srcroot];
-			}
-			return;
-		}
-	}
+	if (srcroot >= 0 && srcroot != root && st->root_init[srcroot] >= 0
+			&& copy_class_field(st, root, off, k, srcroot))
+		return;
 	if (class_copy_child(st, root, in->src2, k, -1)) return;
 	srcroot = st->regs[in->src2].load_root;
 	if (srcroot < 0 || srcroot == root) return;

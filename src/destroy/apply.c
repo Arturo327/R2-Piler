@@ -560,17 +560,43 @@ static int reg_used_after (FnState *st, uint32_t r, uint32_t k)
 	return 0;
 }
 
-static int global_prev_held (FnState *st, int32_t prev, uint32_t k)
+static int ident_in_family (Destroyer *d, int32_t j, int32_t prev)
 {
-	for (uint32_t r = 0; r < st->nn; r++) {
-		Repr *rp = st->regs + r;
-
-		if (rp->dead || !(rp->prov == prev || rp->derived == prev)) continue;
-		if (reg_live_out(st, st->block_of[k], r)) return 1;
-		if (reg_used_after(st, r, k)) return 1;
+	for (int hop = 0; hop < 64 && j >= 0; hop++) {
+		if (j == prev) return 1;
+		j = d->idents[j].alias_of;
 	}
+	return 0;
+}
+
+static int reg_held_after (FnState *st, uint32_t r, uint32_t k)
+{
+	return reg_live_out(st, st->block_of[k], r) || reg_used_after(st, r, k);
+}
+
+static int global_reg_held (FnState *st, uint32_t r, int32_t prev, int32_t gid,
+		uint32_t k)
+{
+	Repr *rp = st->regs + r;
+	int32_t j = rp->prov >= 0 ? rp->prov : rp->derived;
+
+	if (rp->dead) return 0;
+	if (j >= 0 && ident_in_family(st->d, j, prev))
+		return reg_held_after(st, r, k);
+	if (rp->gref == gid) return reg_held_after(st, r, k);
+	if (st->root_init[r] == prev || st->root_ids[r] == prev)
+		return reg_held_after(st, r, k);
+	return 0;
+}
+
+static int global_prev_held (FnState *st, int32_t prev, int32_t gid, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++)
+		if (global_reg_held(st, r, prev, gid, k)) return 1;
 	for (uint32_t i = 0; i < st->ncell; i++)
-		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == prev) return 1;
+		if (!st->cells[i].dead
+				&& ident_in_family(st->d, (int32_t)st->cells[i].ident, prev))
+			return 1;
 	return 0;
 }
 
@@ -595,8 +621,7 @@ static void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t
 	ins->defer = NO_DEFER;
 }
 
-static int global_overwrite_kill (FnState *st, IRGlobal *gl, int32_t vid,
-		int32_t prev, uint32_t k)
+static int global_overwrite_kill (FnState *st, IRGlobal *gl, int32_t vid, int32_t prev, int32_t gid, uint32_t k)
 {
 	TypeId gt = type_repr(gl->type);
 	int ptr_like = type_kind(gt) == TK_PTR || type_kind(gt) == TK_SLICE;
@@ -606,7 +631,7 @@ static int global_overwrite_kill (FnState *st, IRGlobal *gl, int32_t vid,
 	if (!st->d->idents[vid].owned && !st->d->idents[vid].inited) return 0;
 	if (prev >= 0) {
 		if (!st->d->idents[prev].owned && !st->d->idents[prev].inited) return 0;
-		return !global_prev_held(st, prev, k);
+		return !global_prev_held(st, prev, gid, k);
 	}
 	return block_in_cycle(st, st->block_of[k]) || !fn_runs_once(st->ir, st->fidx);
 }
@@ -650,7 +675,7 @@ void handle_store_global (FnState *st, IRInstr *in, uint32_t k)
 	int owned = (v && v->gref >= 0) || (vid >= 0
 			&& (st->d->idents[vid].owned || st->d->idents[vid].inited));
 	int32_t prev = st->d->global_value ? st->d->global_value[in->target] : -1;
-	int kill_prev = global_overwrite_kill(st, gl, vid, prev, k);
+	int kill_prev = global_overwrite_kill(st, gl, vid, prev, gid, k);
 
 	if (kill_prev) {
 		global_kill_row(st, gid, in->target, k);

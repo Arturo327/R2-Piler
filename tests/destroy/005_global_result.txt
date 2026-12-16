@@ -5,8 +5,8 @@ ident 0: fn 0, heap escaped, birth +2, death +7, line 1:1, release free
 ident 1: fn 0, global free+destroy 'g', birth +7, death +7, line 1:1, release free
 ident 2: fn 0, heap escaped, birth +10, death +15, line 1:1, release free
 ident 3: fn 0, global free+destroy 'private_p', birth +15, death +15, line 1:1, release free
-insert 0: fn 35, global free+destroy id 3 before +0
-insert 1: fn 35, global free+destroy id 1 before +0
+insert 0: fn 35, global free+destroy id 3 before +4
+insert 1: fn 35, global free+destroy id 1 before +4
 owns-heap: g
 owns-heap: private_p
 destroy fn: __r2_destroy_5tests7destroy14005_global_src

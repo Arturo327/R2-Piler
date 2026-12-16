@@ -74,6 +74,124 @@ static void ret_mark_may_null (FnState *st, IRInstr *in)
 		st->sum.ret_may_null[0] = 1;
 }
 
+static int borrowed_chain (FnState *st, int32_t id)
+{
+	for (int hop = 0; hop < 64 && id >= 0; hop++) {
+		Ident *p = st->d->idents + id;
+
+		if (p->borrowed) return 1;
+		if ((int32_t)p->root != (int32_t)st->fn->sret
+				&& param_slot_of(st, p->root) >= 0)
+			return 1;
+		id = p->alias_of;
+	}
+	return 0;
+}
+
+static int reg_borrowed (FnState *st, uint32_t reg, uint32_t k)
+{
+	int64_t off = 0;
+	int32_t root = release_root_of(st, reg, k, &off);
+	Repr *r = st->regs + reg;
+
+	if (root >= 0 && root != (int32_t)st->fn->sret
+			&& param_slot_of(st, (uint32_t)root) >= 0)
+		return 1;
+	if (root >= 0 && (uint32_t)root < st->nn
+			&& st->regs[root].origin >= 0
+			&& (uint32_t)st->regs[root].origin != st->fn->sret
+			&& param_slot_of(st, (uint32_t)st->regs[root].origin) >= 0)
+		return 1;
+	if (r->load_root >= 0) {
+		int32_t lr = r->load_root;
+		int32_t at = find_cell(st, (uint32_t)lr, r->load_off, 0);
+
+		if (lr >= 0 && (uint32_t)lr < st->nn && st->root_init[lr] >= 0
+				&& st->d->idents[st->root_init[lr]].borrowed)
+			return 1;
+		if (at >= 0 && (st->cells[at].borrowed
+				|| st->d->idents[st->cells[at].ident].borrowed))
+			return 1;
+	}
+	return borrowed_chain(st, r->prov);
+}
+
+static int sret_slot_borrowed (FnState *st, int64_t off)
+{
+	for (uint32_t c = 0; c < st->ncell; c++) {
+		Cell *cell = st->cells + c;
+
+		if (cell->space != 0 || cell->off != off) continue;
+		if ((int32_t)cell->root != (int32_t)st->fn->sret
+				&& (int32_t)cell->root != ALIAS_SRET) continue;
+		if (cell->borrowed || st->d->idents[cell->ident].borrowed) return 1;
+		return borrowed_chain(st, (int32_t)cell->ident);
+	}
+	return 0;
+}
+
+static void sret_track_slots (FnState *st)
+{
+	uint32_t ret = fn_ret_node(st->ir, st->fn);
+	uint32_t n = fn_ret_count(st->ir, st->fn);
+
+	if (st->root_init[st->fn->sret] >= 0)
+		ret_track(st, 0, st->root_init[st->fn->sret], 0);
+	for (uint32_t i = 0; i < n; i++) {
+		int64_t off = ret_off(st->ir, ret, i);
+
+		for (uint32_t c = 0; c < st->ncell; c++) {
+			Cell *cell = st->cells + c;
+
+			if (cell->space != 0 || cell->off != off) continue;
+			if ((int32_t)cell->root != (int32_t)st->fn->sret
+					&& (int32_t)cell->root != ALIAS_SRET) continue;
+			ret_track(st, i, (int32_t)cell->ident, 0);
+			if (st->sum.ret_borrowed && sret_slot_borrowed(st, off))
+				st->sum.ret_borrowed[i] = 1;
+		}
+	}
+}
+
+static void ret_escape_source (FnState *st, uint32_t reg)
+{
+	if (reg >= st->nn) return;
+	if (ret_transfers(st, reg)) {
+		escape_repr(st, st->regs + reg, st->root_init);
+		escape_value_cells(st, reg);
+	}
+	escape_return_load(st, reg);
+	mark_returned(st, reg);
+}
+
+static int32_t sret_cell_root (FnState *st, const Cell *c)
+{
+	for (uint32_t j = 0; j < st->ncell; j++)
+		if (st->cells[j].root == c->root && st->cells[j].space == 0)
+			return (int32_t)st->cells[j].ident;
+	return -1;
+}
+
+static void ret_escape_returned_cells (FnState *st)
+{
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+		int32_t rp = -1;
+
+		if (st->fn->sret != NO_REG && st->fn->sret < st->nn
+				&& ((int32_t)c->root == (int32_t)st->fn->sret
+					|| (int32_t)c->root == ALIAS_SRET))
+			st->d->idents[c->ident].returned = 1;
+		if (c->space == 0 || c->root >= st->nn) continue;
+		rp = st->regs[c->root].prov;
+		if (rp < 0) rp = sret_cell_root(st, c);
+		if (rp >= 0 && (int32_t)c->ident != rp && st->d->idents[rp].returned) {
+			st->d->idents[c->ident].escaped = 1;
+			st->d->idents[c->ident].returned = 1;
+		}
+	}
+}
+
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
 	touch_reg(st, in->src1, k);
@@ -90,28 +208,21 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 			ret_track(st, 0, id, did >= 0 && id == did);
 			if (pid >= 0) ret_track_pointee(st, 0, pid);
 			ret_mark_may_null(st, in);
+			if (st->sum.ret_borrowed && st->sum.ret_n > 0
+					&& reg_borrowed(st, in->src1, k))
+				st->sum.ret_borrowed[0] = 1;
 		}
+		if (st->fn->sret != NO_REG && st->fn->sret < st->nn)
+			sret_track_slots(st);
 		return;
 	}
 	if (did >= 0) {
 		st->d->idents[did].escaped = 1;
 		st->d->idents[did].returned = 1;
 	}
-	if (in->src1 < st->nn && ret_transfers(st, in->src1))
-		escape_repr(st, st->regs + in->src1, st->root_init);
-	if (in->src2 < st->nn && ret_transfers(st, in->src2))
-		escape_repr(st, st->regs + in->src2, st->root_init);
-	escape_return_load(st, in->src1);
-	escape_return_load(st, in->src2);
-	if (ret_transfers(st, in->src1)) escape_value_cells(st, in->src1);
-	if (ret_transfers(st, in->src2)) escape_value_cells(st, in->src2);
-	mark_returned(st, in->src1);
-	mark_returned(st, in->src2);
-	if (st->fn->sret != NO_REG && st->fn->sret < st->nn)
-		for (uint32_t i = 0; i < st->ncell; i++)
-			if ((int32_t)st->cells[i].root == (int32_t)st->fn->sret
-					|| (int32_t)st->cells[i].root == ALIAS_SRET)
-				st->d->idents[st->cells[i].ident].returned = 1;
+	ret_escape_source(st, in->src1);
+	ret_escape_source(st, in->src2);
+	ret_escape_returned_cells(st);
 }
 
 void handle_param (FnState *st, IRInstr *in, uint32_t k)
@@ -223,6 +334,14 @@ void ret_cell (FnState *st, RetSpec *r)
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 }
 
+static int ret_pointee_base (TypeId t, TypeId *out)
+{
+	t = type_repr(t);
+	if (type_kind(t) != TK_PTR) return 0;
+	*out = types[t].base;
+	return *out != TYPE_VOID;
+}
+
 static void ret_pointee_cell (FnState *st, RetSpec *r)
 {
 	uint32_t root = r->root;
@@ -244,7 +363,42 @@ static void ret_pointee_cell (FnState *st, RetSpec *r)
 	p->pointee_owned = 1;
 	p->release_sym = release;
 	p->cell_type = type;
+	{
+		TypeId pointee = TYPE_VOID;
+
+		if (ret_pointee_base(type, &pointee) && type_kind(type_repr(pointee)) == TK_PTR
+				&& type_kind(type_repr(types[pointee].base)) == TK_CLASS) {
+			uint32_t sym = class_destroy_sym(st->d, type_repr(types[pointee].base));
+
+			if (sym != NO_SYMBOL) {
+				p->destroy_sym = sym;
+				p->inited = 1;
+			}
+		}
+	}
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
+}
+
+static void ret_cell_pointee_owner (FnState *st, IRFn *fn, uint32_t i,
+		uint32_t dst)
+{
+	Ident *p = st->d->idents + st->regs[dst].prov;
+	TypeId pointee = TYPE_VOID;
+	TypeId rt = fn_ret_type_at(st->ir, fn, i);
+	uint32_t sym;
+
+	p->owned = 0;
+	p->pointee_owned = 1;
+	p->release_sym = fn->ret_cell_release[i];
+	p->cell_type = rt;
+	if (!ret_pointee_base(rt, &pointee)) return;
+	if (type_kind(type_repr(pointee)) != TK_PTR) return;
+	if (type_kind(type_repr(types[pointee].base)) != TK_CLASS) return;
+	sym = class_destroy_sym(st->d, type_repr(types[pointee].base));
+	if (sym != NO_SYMBOL) {
+		p->destroy_sym = sym;
+		p->inited = 1;
+	}
 }
 
 static void apply_ret_cell_branch (FnState *st, RetCtx *cx)
@@ -257,16 +411,10 @@ static void apply_ret_cell_branch (FnState *st, RetCtx *cx)
 	uint32_t k = cx->k;
 
 	if (fn_ret_count(st->ir, fn) == 1 && !fn_uses_sret(st->ir, ret)) {
-		if (in->dst < st->nn) {
-			make_heap_ident(st, in->dst, k);
-			if (st->regs[in->dst].prov >= 0) {
-				Ident *p = st->d->idents + st->regs[in->dst].prov;
-
-				p->owned = 0;
-				p->pointee_owned = 1;
-				p->release_sym = fn->ret_cell_release[i];
-			}
-		}
+		if (in->dst >= st->nn) return;
+		make_heap_ident(st, in->dst, k);
+		if (st->regs[in->dst].prov >= 0)
+			ret_cell_pointee_owner(st, fn, i, in->dst);
 		return;
 	}
 	if (sret_reg < st->nn) {
@@ -279,6 +427,79 @@ static void apply_ret_cell_branch (FnState *st, RetCtx *cx)
 					.type = fn_ret_type_at(st->ir, fn, i) };
 
 			ret_pointee_cell(st, &rs);
+		}
+	}
+}
+
+typedef struct RetField {
+	TypeId t;
+	uint16_t f;
+	uint32_t root;
+	int64_t base;
+} RetField;
+
+static int ret_field_is_class (TypeId ft, TypeId *cls, int *is_ptr)
+{
+	TypeId base = type_repr(ft);
+
+	*is_ptr = 0;
+	if (type_kind(base) == TK_PTR
+			&& type_kind(type_repr(types[base].base)) == TK_CLASS) {
+		*is_ptr = 1;
+		*cls = type_repr(types[base].base);
+		return 1;
+	}
+	if (type_kind(base) == TK_CLASS) {
+		*cls = base;
+		return 1;
+	}
+	return 0;
+}
+
+static void ret_struct_field (FnState *st, RetCtx *cx, RetField *rf)
+{
+	TypeId cls = TYPE_VOID;
+	TypeId ft = type_repr(types[rf->t].fields[rf->f].type);
+	int is_ptr = 0;
+	uint32_t sym;
+	int32_t id;
+	Ident *p;
+
+	if (!ret_field_is_class(ft, &cls, &is_ptr)) return;
+	sym = class_destroy_sym(st->d, cls);
+	if (sym == NO_SYMBOL) return;
+	id = new_ident(st, IDENT_HEAP, cx->k, rf->root);
+	if (id < 0) return;
+	p = st->d->idents + id;
+	p->owned = (uint8_t)is_ptr;
+	p->inited = 1;
+	p->destroy_sym = sym;
+	p->release_sym = is_ptr ? cx->release : NULL;
+	p->cell_type = types[rf->t].fields[rf->f].type;
+	put_cell(st, &(CellRef){ .root = rf->root,
+			.off = rf->base + (int64_t)types[rf->t].fields[rf->f].offset,
+			.id = id, .k = cx->k, .space = 0 });
+}
+
+static void ret_struct_fields (FnState *st, RetCtx *cx, uint32_t root, int64_t base)
+{
+	TypeId t = type_repr(cx->type);
+	int made = 0;
+
+	if (type_kind(t) != TK_STRUCT) return;
+	for (uint16_t f = 0; f < types[t].field_count; f++) {
+		RetField rf = { .t = t, .f = f, .root = root, .base = base };
+		int before = st->ncell;
+
+		ret_struct_field(st, cx, &rf);
+		if (st->ncell > (uint32_t)before) made = 1;
+	}
+	if (made && cx->i < st->ret_stride) {
+		int32_t whole = st->cell_ids[cx->k * st->ret_stride + cx->i];
+
+		if (whole >= 0) {
+			st->d->idents[whole].owned = 0;
+			st->d->idents[whole].release_sym = NULL;
 		}
 	}
 }
@@ -316,7 +537,12 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 	if (r->alias < 0 || r->alias_off != 0) return;
 	root = (uint32_t)r->alias;
 	if (eff == IR_RET_DROP) {
-		if (type_kind(st->fn->reg_types[root]) == TK_CLASS)
+		int64_t off = ret_off(st->ir, cx->ret, cx->i);
+
+		if (off != 0 || fn_ret_count(st->ir, cx->fn) > 1)
+			make_field_ident(st, &(CellRef){ .root = root, .off = off,
+					.k = cx->k, .space = 0 }, cx->sym);
+		else if (type_kind(st->fn->reg_types[root]) == TK_CLASS)
 			root_stack_ident(st, root, cx->sym, cx->k);
 		return;
 	}
@@ -327,6 +553,27 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 				.may_null = cx->fn->ret_may_null ? cx->fn->ret_may_null[cx->i] : 0 };
 
 		ret_cell(st, &rs);
+		ret_struct_fields(st, cx, root, rs.off);
+	}
+}
+
+static void ret_packed_destroy (FnState *st, TypeId t, uint32_t dst)
+{
+	TypeId cls = TYPE_VOID;
+	int is_ptr = 0;
+
+	if (dst >= st->nn || st->regs[dst].prov < 0) return;
+	t = type_repr(t);
+	if (type_kind(t) != TK_STRUCT || types[t].field_count < 1) return;
+	if (types[t].fields[0].offset != 0) return;
+	if (!ret_field_is_class(type_repr(types[t].fields[0].type), &cls, &is_ptr)
+			|| !is_ptr)
+		return;
+	uint32_t dsym = class_destroy_sym(st->d, cls);
+
+	if (dsym != NO_SYMBOL) {
+		st->d->idents[st->regs[dst].prov].destroy_sym = dsym;
+		st->d->idents[st->regs[dst].prov].inited = 1;
 	}
 }
 
@@ -355,6 +602,7 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 					.may_null = fn->ret_may_null ? fn->ret_may_null[i] : 0 };
 
 			ret_heap(st, &rs);
+			ret_packed_destroy(st, t, in->dst);
 		}
 		return;
 	}
