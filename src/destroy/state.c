@@ -837,6 +837,7 @@ void add_row (FnState *st, RowSpec *r)
 	ins->space = r->space;
 	ins->edge = 0;
 	ins->skip_destroy = 0;
+	ins->sticky = r->sticky;
 	ins->defer = NO_DEFER;
 	row_hash_add_row(st, r->id, r->point);
 }
@@ -1012,6 +1013,7 @@ void add_insert (FnState *st, RowSpec *dth)
 	RowSpec rs = { .id = dth->id, .reg = dth->reg, .cell = dth->cell,
 			.off = dth->off, .point = point, .before = before };
 	rs.space = dth->space;
+	rs.sticky = dth->sticky;
 	int blocked = 0;
 
 	add_defer_rows(st, &rs, &blocked);

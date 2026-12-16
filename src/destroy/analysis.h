@@ -71,6 +71,7 @@ typedef struct RowSpec {
 	uint8_t edge;
 	uint8_t force;
 	uint8_t owns;
+	uint8_t sticky;
 	int dropped;
 } RowSpec;
 

@@ -83,6 +83,7 @@ typedef struct Insertion {
 	uint8_t space;
 	uint8_t edge;
 	uint8_t skip_destroy;
+	uint8_t sticky;
 	uint32_t defer;
 } Insertion;
 

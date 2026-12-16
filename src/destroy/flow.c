@@ -846,6 +846,7 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 static int purge_keep_defer (FnState *st, Insertion *in, int32_t id)
 {
 	if (in->defer == NO_DEFER) return 0;
+	if (in->sticky) return 1;
 	return st->d->idents[id].released || st->d->idents[id].escaped;
 }
 

@@ -238,6 +238,14 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 
 	param_own_finish(st, fn, slot, &c);
 }
+static void fire_drop_defers (FnState *st, int32_t id, uint32_t reg, uint32_t k, int owns)
+{
+	RowSpec dth = { .id = id, .reg = reg, .off = 0, .use_k = k, .point = k,
+			.cell = 0, .before = 1, .owns = (uint8_t)owns, .sticky = 1 };
+
+	add_insert(st, &dth);
+}
+
 static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 {
 	record_release(st, reg, k);
@@ -254,8 +262,12 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 			destroy_mark_dead(st, r->gref);
 			return;
 		}
-		if (r->alias >= 0 && st->root_init[r->alias] >= 0)
-			st->d->idents[st->root_init[r->alias]].dropped = 1;
+		if (r->alias >= 0 && st->root_init[r->alias] >= 0) {
+			int32_t rid = st->root_init[r->alias];
+
+			fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
+			st->d->idents[rid].dropped = 1;
+		}
 		return;
 	}
 	Ident *p = st->d->idents + id;
@@ -266,13 +278,9 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 		p->by = callee->name;
 		p->by_len = callee->len;
 	}
-	RowSpec dth = {
-		.id = id, .reg = reg, .off = 0, .use_k = k, .point = k,
-		.cell = 0, .before = 0, .owns = r->prov >= 0
-	};
-
 	destroy_mark_dead(st, id);
-	if (!has_holder(st, id)) add_insert(st, &dth);
+	if (!has_holder(st, id))
+		fire_drop_defers(st, id, reg, k, r->prov >= 0);
 }
 
 static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)

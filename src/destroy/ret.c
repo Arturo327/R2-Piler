@@ -48,20 +48,30 @@ static int ret_transfers (FnState *st, uint32_t reg)
 			|| type_is_aggregate(t);
 }
 
+static int ret_load_is_whole (FnState *st, IRDefer *df, uint32_t reg)
+{
+	TypeId rt = type_repr(fn_ret_type_at(st->ir, st->fn, 0));
+	TypeId vt = type_repr(df->var_type);
+
+	if (rt != vt && !(rt == TYPE_u64 && types[vt].size <= 8
+			&& (type_kind(vt) == TK_CLASS || type_kind(vt) == TK_STRUCT)))
+		return 0;
+	Repr *r = st->regs + reg;
+	return r->load_root == (int32_t)df->var_reg && r->load_off == 0;
+}
+
 static int32_t ret_whole_snap (FnState *st, IRInstr *in)
 {
 	int32_t did = in->src1 < st->nn ? defer_return_snap(st, in->src1) : -1;
 
 	if (did >= 0) return did;
-	if (in->src1 >= st->nn || in->src2 >= st->nn) return -1;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df = st->ir->defers + st->defer_list[s];
-		Repr *r1 = st->regs + in->src1;
-		Repr *r2 = st->regs + in->src2;
 
 		if (!df->smart || df->cell_target || st->snap_ident[s] < 0) continue;
-		if ((r1->load_root == (int32_t)df->var_reg && r1->load_off == 0)
-				|| (r2->load_root == (int32_t)df->var_reg && r2->load_off == 0))
+		if (in->src1 < st->nn && ret_load_is_whole(st, df, in->src1))
+			return (int32_t)st->snap_ident[s];
+		if (in->src2 < st->nn && ret_load_is_whole(st, df, in->src2))
 			return (int32_t)st->snap_ident[s];
 	}
 	return -1;
