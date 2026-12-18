@@ -35,6 +35,7 @@ void repr_clear (Repr *r)
 	r->from_call = 0;
 	r->cast_loss = 0;
 	r->dyn_off = 0;
+	r->addr_global = 0;
 }
 
 int repr_eq (const Repr *a, const Repr *b)
@@ -48,7 +49,7 @@ int repr_eq (const Repr *a, const Repr *b)
 	if (a->may_dead != b->may_dead || a->from_call != b->from_call) return 0;
 	if (a->cast_loss != b->cast_loss) return 0;
 	if (a->dyn_off != b->dyn_off) return 0;
-	if (a->gref != b->gref) return 0;
+	if (a->gref != b->gref || a->addr_global != b->addr_global) return 0;
 	if (a->origin != b->origin || a->fn_of != b->fn_of) return 0;
 	return !a->is_const || a->const_val == b->const_val;
 }
@@ -443,12 +444,26 @@ const char *ident_name (FnState *st, int32_t id, uint16_t *len)
 	return NULL;
 }
 
+int reg_agg_addr (FnState *st, uint32_t root)
+{
+	if (root >= st->nn || !st->regs[root].addr_global) return 0;
+	int32_t gref = st->regs[root].gref;
+
+	if (gref < 0 || (uint32_t)gref >= st->d->ident_count) return 0;
+	uint32_t gi = st->d->idents[gref].root;
+
+	if (gi >= st->ir->global_count) return 0;
+	TypeKind k = type_kind(type_repr(st->ir->globals[gi].type));
+	return k == TK_STRUCT || k == TK_ARRAY || k == TK_SLICE || k == TK_CLASS;
+}
+
 int is_cell_root (FnState *st, uint32_t root)
 {
 	TypeId t = st->fn->reg_types[root];
 
 	if (type_kind(t) == TK_SLICE) return 1;
-	return type_kind(t) == TK_ARRAY && types[t].base == TYPE_u64;
+	if (type_kind(t) == TK_ARRAY && types[t].base == TYPE_u64) return 1;
+	return reg_agg_addr(st, root);
 }
 
 int cell_space (FnState *st, uint32_t root, int local)
@@ -482,8 +497,7 @@ int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space)
 	return -1;
 }
 
-uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg,
-		uint32_t from)
+uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg, uint32_t from)
 {
 	uint32_t lo = starts[reg];
 	uint32_t hi = starts[reg + 1];
@@ -564,8 +578,7 @@ static uint32_t death_slice_end (DeathSlice *ds)
 	return ds->fallback;
 }
 
-static uint32_t load_use_after (FnState *st, uint32_t d, uint32_t reg,
-		uint32_t point)
+static uint32_t load_use_after (FnState *st, uint32_t d, uint32_t reg, uint32_t point)
 {
 	if (reg >= st->nn || !st->load_pos || !st->use_start)
 		return death_find_use(st, point, reg);
@@ -731,8 +744,7 @@ static void row_hash_add_row (FnState *st, int32_t id, uint32_t point)
 	}
 }
 
-static void row_hash_add_full (FnState *st, uint32_t defer, int32_t id,
-		uint32_t point, uint8_t before)
+static void row_hash_add_full (FnState *st, uint32_t defer, int32_t id, uint32_t point, uint8_t before)
 {
 	RowKey key = { .fn = st->fidx, .ident = (uint32_t)id, .point = point,
 			.defer = defer, .mode = ROW_KEY_FULL, .before = before };
@@ -1269,6 +1281,25 @@ static int32_t release_param_slot (FnState *st, uint32_t root, int64_t off)
 	if (slot < 0 && st->root_init[root] >= 0)
 		slot = chain_param_slot(st, st->root_init[root]);
 	return slot;
+}
+
+void record_rel_site (FnState *st, int32_t id, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	if (!st->record || id < 0 || (uint32_t)id >= d->ident_count) return;
+	Ident *p = d->idents + id;
+
+	if (p->global || p->fn != st->fidx) return;
+	if (k >= st->count || !st->block_of) return;
+	uint32_t block = st->block_of[k];
+	for (uint32_t i = 0; i < d->rel_site_count; i++)
+		if (d->rel_sites[i].id == id && d->rel_sites[i].block == block)
+			return;
+	if (d->rel_site_count >= d->rel_site_cap) return;
+	d->rel_sites[d->rel_site_count].id = id;
+	d->rel_sites[d->rel_site_count].block = block;
+	d->rel_site_count++;
 }
 
 void record_release (FnState *st, uint32_t reg, uint32_t k)

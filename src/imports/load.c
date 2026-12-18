@@ -1272,6 +1272,18 @@ static uint32_t open_module (ImportLoader *l, const ImportRequest *req, char **s
 	return idx;
 }
 
+static void record_module_order (Sema *s, uint32_t idx)
+{
+	if (s->module_order_count >= s->module_order_cap) {
+		uint32_t old_cap = s->module_order_cap;
+
+		s->module_order_cap = old_cap ? old_cap << 1 : 8;
+		s->module_order = arena_realloc(s->arena, s->module_order,
+				old_cap * sizeof(uint32_t), s->module_order_cap * sizeof(uint32_t));
+	}
+	s->module_order[s->module_order_count++] = idx;
+}
+
 static uint32_t load_module (ImportLoader *l, const ImportRequest *req)
 {
 	Sema *s = &l->c->sema;
@@ -1289,6 +1301,7 @@ static uint32_t load_module (ImportLoader *l, const ImportRequest *req)
 		return NO_MODULE;
 	}
 	load_deps(l, &h, req->use);
+	record_module_order(s, idx);
 	l->header = NULL;
 	s->modules[idx].loading = 0;
 	if (req->alias)

@@ -107,6 +107,9 @@ typedef struct Sema {
 	uint8_t has_alloc_pair;
 	uint32_t module_count;
 	uint32_t module_cap;
+	uint32_t *module_order;
+	uint32_t module_order_count;
+	uint32_t module_order_cap;
 	NameIndex module_index;
 	ImportAlias *aliases;
 	uint32_t alias_count;

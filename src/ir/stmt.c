@@ -1127,6 +1127,8 @@ static void gen_destroy_all (IR *ir, uint32_t destroy_idx)
 
 	reset_fn_state(ir, fidx, NO_NODE);
 	make_call(ir, destroy_idx, 0, TYPE_VOID);
+	for (uint32_t i = 0; i < ir->destroy_dep_count; i++)
+		make_call(ir, ir->symtab->symbols[ir->destroy_deps[i]].ir_id, 0, TYPE_VOID);
 	fn_end(ir, fidx);
 	ir->destroy_all_fn = fidx;
 }
@@ -1159,8 +1161,6 @@ uint32_t gen_destroy_fn (IR *ir)
 	for (uint32_t i = count; i > 0; i--)
 		gen_stmt(ir, ir->ast->nodes + (uint32_t)ir->ast->nodes[nodes[i - 1]].u64);
 	ir->destroy_globs_point = ir->instr_count - ir->fns[fidx].start;
-	for (uint32_t i = 0; i < ir->destroy_dep_count; i++)
-		make_call(ir, ir->symtab->symbols[ir->destroy_deps[i]].ir_id, 0, TYPE_VOID);
 	make_label(ir, skip);
 	fn_end(ir, fidx);
 	if (count && ir->fns[fidx].count <= 1) {

@@ -1,0 +1,10 @@
+tests/destroy/026_contract_vararg_src.r2:11:17: WARNING: unused parameter 'rest'
+     11 | fn leakconsume (rest : ...consume ptr Caja) : void { }
+        |                 ^~~~
+tests/destroy/026_contract_vararg_src.r2:11:17: WARNING: parameter 'rest' of 'leakconsume' is declared 'consume' but the body does not release it
+     11 | fn leakconsume (rest : ...consume ptr Caja) : void { }
+        |                 ^
+tests/destroy/026_contract_vararg_src.r2:21:15: WARNING: parameter 'rest' of 'badborrow' is declared 'borrow' but the body releases it
+     21 | fn badborrow (rest : ...borrow ptr Caja) : void {
+        |               ^
+0 errors, 3 warnings

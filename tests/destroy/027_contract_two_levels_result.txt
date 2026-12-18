@@ -1,0 +1,7 @@
+effects both: 0=none ret=none
+effects both2: 0=none ret=none
+effects main: ret=none
+ident 0: fn 3, heap free, birth +2, death +3, line 8:1, name 'a', release free
+ident 1: fn 3, heap free, birth +9, death +10, line 11:1, name 'b', release free
+insert 0: fn 3, heap free id 0 at +6
+insert 1: fn 3, heap free id 1 at +13

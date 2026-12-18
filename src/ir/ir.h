@@ -35,7 +35,8 @@ enum {
 enum {
 	IR_PARAM_ANNOTATED = 1,
 	IR_PARAM_CELL = 2,
-	IR_PARAM_WARNED = 4
+	IR_PARAM_WARNED = 4,
+	IR_PARAM_WARNED2 = 8
 };
 
 typedef enum {

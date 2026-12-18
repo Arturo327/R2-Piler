@@ -163,10 +163,20 @@ static void sret_track_slots (FnState *st)
 	}
 }
 
+static int ret_is_global_load (FnState *st, uint32_t reg)
+{
+	Repr *r = st->regs + reg;
+	TypeId t = type_repr(st->fn->reg_types[reg]);
+
+	if (r->gref < 0 || r->prov >= 0 || r->derived >= 0 || r->alias >= 0)
+		return 0;
+	return type_kind(t) == TK_PTR || type_kind(t) == TK_SLICE;
+}
+
 static void ret_escape_source (FnState *st, uint32_t reg)
 {
 	if (reg >= st->nn) return;
-	if (ret_transfers(st, reg)) {
+	if (ret_transfers(st, reg) && !ret_is_global_load(st, reg)) {
 		escape_repr(st, st->regs + reg, st->root_init);
 		escape_value_cells(st, reg);
 	}
@@ -389,13 +399,11 @@ static void ret_pointee_cell (FnState *st, RetSpec *r)
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 }
 
-static void ret_cell_pointee_owner (FnState *st, IRFn *fn, uint32_t i,
-		uint32_t dst)
+static void ret_cell_pointee_owner (FnState *st, IRFn *fn, uint32_t i, uint32_t dst)
 {
 	Ident *p = st->d->idents + st->regs[dst].prov;
 	TypeId pointee = TYPE_VOID;
 	TypeId rt = fn_ret_type_at(st->ir, fn, i);
-	uint32_t sym;
 
 	p->owned = 0;
 	p->pointee_owned = 1;
@@ -404,7 +412,7 @@ static void ret_cell_pointee_owner (FnState *st, IRFn *fn, uint32_t i,
 	if (!ret_pointee_base(rt, &pointee)) return;
 	if (type_kind(type_repr(pointee)) != TK_PTR) return;
 	if (type_kind(type_repr(types[pointee].base)) != TK_CLASS) return;
-	sym = class_destroy_sym(st->d, type_repr(types[pointee].base));
+	uint32_t sym = class_destroy_sym(st->d, type_repr(types[pointee].base));
 	if (sym != NO_SYMBOL) {
 		p->destroy_sym = sym;
 		p->inited = 1;

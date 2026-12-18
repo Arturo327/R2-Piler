@@ -38,6 +38,7 @@ typedef struct Repr {
 	uint8_t from_call;
 	uint8_t cast_loss;
 	uint8_t dyn_off;
+	uint8_t addr_global;
 } Repr;
 
 typedef struct Cell {
@@ -88,6 +89,7 @@ typedef struct CellRef {
 	uint32_t k;
 	uint8_t space;
 	uint8_t cell;
+	uint8_t was_escaped;
 	int local;
 } CellRef;
 
@@ -305,8 +307,7 @@ typedef struct IdentVol {
 
 void *alloc_bytes (IR *ir, uint64_t n);
 int32_t *alloc_minus1 (IR *ir, uint32_t n);
-uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg,
-		uint32_t from);
+uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg, uint32_t from);;
 void build_load_pos (FnState *st);
 void repr_clear (Repr *r);
 int repr_eq (const Repr *a, const Repr *b);
@@ -330,6 +331,7 @@ const char *local_name (FnState *st, uint32_t reg, uint16_t *len);
 void setup_reg_names (FnState *st);
 const char *ident_name (FnState *st, int32_t id, uint16_t *len);
 int is_cell_root (FnState *st, uint32_t root);
+int reg_agg_addr (FnState *st, uint32_t root);
 int cell_space (FnState *st, uint32_t root, int local);
 uint32_t class_sym_of (Destroyer *d, TypeId t);
 int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space);
@@ -348,6 +350,7 @@ void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id);
 int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
 void record_release (FnState *st, uint32_t reg, uint32_t k);
+void record_rel_site (FnState *st, int32_t id, uint32_t k);
 int destroy_releases_field (FnState *st, TypeId root_type, int64_t off);
 int32_t pointee_root (FnState *st, uint32_t reg, int64_t *off);
 int32_t cell_at_value (FnState *st, uint32_t reg);

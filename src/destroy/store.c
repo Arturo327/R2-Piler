@@ -316,8 +316,7 @@ static int store_dyn_class_copy (FnState *st, IRInstr *in, CellRef *c)
 	return 1;
 }
 
-static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
-		uint32_t k)
+static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off, uint32_t k)
 {
 	if (!(in->src2 < st->nn && st->regs[in->src2].class_ret >= 0 && root >= 0))
 		return 0;
@@ -461,6 +460,7 @@ static int32_t store_value_id (FnState *st, IRInstr *in)
 static int store_through_loaded (FnState *st, IRInstr *in, int32_t root, int64_t off)
 {
 	if (root < 0 || !(in->src1 < st->nn) || (uint32_t)root >= st->nn) return 0;
+	if (st->regs[root].addr_global) return 0;
 	if (type_kind(st->fn->reg_types[root]) != TK_PTR) return 0;
 	return st->regs[in->src1].load_root == root
 			&& st->regs[in->src1].load_off == off;
@@ -563,23 +563,131 @@ static void mark_param_derived (FnState *st, IRInstr *in, CellRef *c)
 	if (c->root < st->nn) st->regs[c->root].origin = in->src2;
 }
 
+static int reg_is_slice_addr (FnState *st, uint32_t reg)
+{
+	TypeId t;
+	int32_t gref;
+	uint32_t gi;
+
+	if (reg >= st->nn) return 0;
+	if (st->regs[reg].addr_global && st->regs[reg].gref >= 0) {
+		gref = st->regs[reg].gref;
+		if ((uint32_t)gref >= st->d->ident_count) return 0;
+		gi = st->d->idents[gref].root;
+		if (gi >= st->ir->global_count) return 0;
+		return type_kind(type_repr(st->ir->globals[gi].type)) == TK_SLICE;
+	}
+	t = type_repr(st->fn->reg_types[reg]);
+	if (type_kind(t) == TK_SLICE) return 1;
+	if (type_kind(t) != TK_PTR) return 0;
+	return type_kind(type_repr(types[t].base)) == TK_SLICE;
+}
+
+static int32_t store_global_id (FnState *st, uint32_t reg, uint32_t k)
+{
+	uint32_t cur = reg;
+
+	for (int hop = 0; hop < 8; hop++) {
+		if (cur >= st->nn) break;
+		Repr *r = st->regs + cur;
+
+		if (r->gref >= 0) {
+			int32_t di = last_def_before(st, cur, k);
+
+			if (di >= 0 && st->ir->instrs[st->start + di].op == IR_ADDR_GLOBAL) return r->gref;
+			return -1;
+		}
+		if (r->origin >= 0 && (uint32_t)r->origin != cur) {
+			cur = (uint32_t)r->origin;
+			continue;
+		}
+		if (r->alias >= 0 && (uint32_t)r->alias < st->nn
+				&& (uint32_t)r->alias != cur) {
+			cur = (uint32_t)r->alias;
+			continue;
+		}
+		if (r->load_root >= 0 && (uint32_t)r->load_root != cur
+				&& reg_is_slice_addr(st, (uint32_t)r->load_root)) {
+			cur = (uint32_t)r->load_root;
+			continue;
+		}
+		break;
+	}
+	return -1;
+}
+
+static void record_global_elem (FnState *st, int32_t gid, CellRef *c)
+{
+	uint32_t gi = st->d->idents[gid].root;
+	TypeKind gk = type_kind(type_repr(st->ir->globals[gi].type));
+	Destroyer *d = st->d;
+
+	if (c->space == 0 && gk == TK_SLICE) return;
+	if (c->space == 0 && gk != TK_STRUCT && gk != TK_ARRAY) return;
+	for (uint32_t i = 0; i < d->global_elem_count; i++)
+		if (d->global_elems[i].global == gi && d->global_elems[i].off == c->off)
+			return;
+	if (d->global_elem_count >= d->global_elem_cap) return;
+	d->global_elems[d->global_elem_count].global = gi;
+	d->global_elems[d->global_elem_count].off = c->off;
+	d->global_elem_count++;
+}
+
+static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t gid)
+{
+	if (gid < 0) return 0;
+	Ident *gp = st->d->idents + gid;
+	Ident *p = st->d->idents + c->id;
+	int direct = in->src2 < st->nn;
+
+	if (direct && st->regs[in->src2].load_root >= 0) {
+		int32_t lr = st->regs[in->src2].load_root;
+
+		direct = (uint32_t)lr >= st->nn || st->root_init[lr] < 0;
+	}
+	int dyn = in->src1 < st->nn && st->regs[in->src1].dyn_off;
+	if (direct && !dyn && !c->was_escaped && !p->released && !p->dropped
+			&& !p->borrowed
+			&& ((p->kind == IDENT_HEAP && p->owned)
+				|| (p->kind == IDENT_STACK && p->inited))) {
+		p->escaped = 0;
+		p->returned = 1;
+		p->in_container = 1;
+		gp->owned |= p->owned;
+		gp->inited |= p->inited;
+		if (p->destroy_sym != NO_SYMBOL) gp->destroy_sym = p->destroy_sym;
+		if (p->release_sym) gp->release_sym = p->release_sym;
+		record_global_elem(st, gid, c);
+	} else {
+		p->escaped = 1;
+		gp->escaped = 1;
+	}
+	touch_ident(st, c->id, c->k);
+	touch_ident(st, gid, c->k);
+	return 1;
+}
+
 static void store_transfer_mark (FnState *st, IRInstr *in, CellRef *c)
 {
 	int32_t root = (int32_t)c->root;
 	int64_t off = c->off;
 	uint8_t space = c->space;
 	int32_t id = c->id;
-	int32_t slot;
 
-	if (root < 0 || in->op == IR_STR_LOCAL) return;
-	mark_param_derived(st, in, c);
-	if (id < 0) return;
+	if (root >= 0 && in->op != IR_STR_LOCAL) mark_param_derived(st, in, c);
+	if (id < 0 || in->op == IR_STR_LOCAL) return;
+	int32_t gid = store_global_id(st, in->src1, c->k);
+	if (gid >= 0) {
+		store_global_transfer(st, in, c, gid);
+		return;
+	}
+	if (root < 0) return;
 	if (store_hits_global(st, (uint32_t)root, c->reg)) {
 		st->d->idents[id].escaped = 1;
 		touch_ident(st, id, c->k);
 		return;
 	}
-	slot = param_slot_of(st, (uint32_t)root);
+	int32_t slot = param_slot_of(st, (uint32_t)root);
 	if (slot < 0) return;
 	st->d->idents[id].returned = 1;
 	int32_t at = find_cell(st, (uint32_t)root, off, space);
@@ -614,8 +722,7 @@ static int store_whole_root (FnState *st, IRInstr *in, CellRef *c)
 			== type_canon(st->fn->reg_types[root]);
 }
 
-static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root,
-		int64_t off, uint8_t space)
+static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root, int64_t off, uint8_t space)
 {
 	int32_t cid = -1;
 	uint8_t cspace = space;
@@ -631,8 +738,7 @@ static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root,
 	store_transfer_mark(st, in, &cref);
 }
 
-static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref,
-		int32_t root, int64_t off);
+static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t root, int64_t off);;
 
 void handle_store (FnState *st, IRInstr *in, uint32_t k)
 {
@@ -670,8 +776,7 @@ void handle_store (FnState *st, IRInstr *in, uint32_t k)
 	}
 }
 
-static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref,
-		int32_t root, int64_t off)
+static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t root, int64_t off)
 {
 	uint32_t k = cref->k;
 	int32_t id = store_value_id(st, in);
@@ -685,6 +790,7 @@ static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref,
 	if (id >= 0) {
 		cref->id = id;
 		cref->reg = in->src2;
+		cref->was_escaped = st->d->idents[id].escaped;
 		handle_store_ident(st, cref);
 		if (st->d->idents[id].escaped && !st->d->idents[id].escape_why
 				&& store_cast_loss(st, in, root))

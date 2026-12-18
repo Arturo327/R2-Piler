@@ -659,8 +659,7 @@ static int edge_place_rows (FnState *st, RowSpec *rs)
 	return added;
 }
 
-static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b,
-		int32_t id, EdgePoint *pt)
+static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b, int32_t id, EdgePoint *pt)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
@@ -681,8 +680,7 @@ static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b,
 	return -1;
 }
 
-static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b,
-		int32_t id, EdgePoint *pt)
+static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b, int32_t id, EdgePoint *pt)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
@@ -711,8 +709,7 @@ static int edge_pred_reg_dead (BlockState *ps, uint32_t nn, int32_t id)
 	return 0;
 }
 
-static int edge_inserts_root_pred (FnState *st, BlockState *ps, uint32_t b,
-		int32_t id, EdgePoint *pt)
+static int edge_inserts_root_pred (FnState *st, BlockState *ps, uint32_t b, int32_t id, EdgePoint *pt)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 

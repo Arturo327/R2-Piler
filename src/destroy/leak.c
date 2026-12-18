@@ -18,10 +18,18 @@ static int insert_cmp (const void *a, const void *b)
 void alloc_ident_table (Destroyer *d)
 {
 	if (d->idents) return;
-	d->ident_cap = d->ir->instr_count + 2 * d->ir->reg_count + 16;
+	uint32_t total_regs = 0;
+
+	for (uint32_t f = 0; f < d->ir->fn_count; f++)
+		total_regs += d->ir->fns[f].reg_count;
+	d->ident_cap = d->ir->instr_count + 2 * total_regs + 16;
 	d->idents = arena_alloc(d->ir->arena, sizeof(Ident) * d->ident_cap);
-	d->insert_cap = (d->ir->instr_count + d->ir->reg_count) * 2 + 16;
+	d->insert_cap = (d->ir->instr_count + total_regs) * 2 + 16;
 	d->inserts = arena_alloc(d->ir->arena, sizeof(Insertion) * d->insert_cap);
+	d->global_elem_cap = d->ir->instr_count + 16;
+	d->global_elems = arena_alloc(d->ir->arena, sizeof(GlobalElem) * d->global_elem_cap);
+	d->rel_site_cap = d->ir->instr_count + 16;
+	d->rel_sites = arena_alloc(d->ir->arena, sizeof(RelSite) * d->rel_site_cap);
 	d->cap_warned = arena_alloc(d->ir->arena, d->ir->fn_count ? d->ir->fn_count : 1);
 	memset(d->cap_warned, 0, d->ir->fn_count ? d->ir->fn_count : 1);
 	d->cap_warned_n = d->ir->fn_count;
@@ -140,23 +148,6 @@ static void finalize_private_global (IRGlobal *gl, Ident *p)
 	p->module_end = 1;
 }
 
-static int global_agg_with_heap (IR *ir, IRGlobal *gl, Ident *p)
-{
-	TypeId t = type_repr(gl->type);
-	TypeKind k = type_kind(t);
-
-	(void)ir;
-	if (!(p->owned || p->inited || p->destroy_sym != NO_SYMBOL)) return 0;
-	if (k == TK_STRUCT || k == TK_ARRAY) return 1;
-	if (k == TK_SLICE) {
-		TypeId leaf = type_flat_element(t);
-
-		k = type_kind(type_repr(leaf));
-		return k == TK_CLASS || k == TK_STRUCT || k == TK_ARRAY;
-	}
-	return 0;
-}
-
 static void finalize_globals (Destroyer *d)
 {
 	for (uint32_t g = 0; g < d->global_count; g++) {
@@ -167,7 +158,6 @@ static void finalize_globals (Destroyer *d)
 		Ident *p = d->idents + id;
 
 		if (gl->is_extern || p->escaped || p->released || p->dropped) continue;
-		if (global_agg_with_heap(d->ir, gl, p)) continue;
 		if (global_is_static(d, g)) {
 			if (!ident_owned(p) && !ident_destroy(p)) continue;
 			gl->owns_heap = p->owned;
@@ -192,7 +182,7 @@ void drop_empty_destroy (Destroyer *d)
 {
 	IR *ir = d->ir;
 
-	if (ir->destroy_fn == NO_REG
+	if (ir->destroy_fn == NO_REG || ir->destroy_dep_count
 			|| ir->fns[ir->destroy_fn].count > DESTROY_GUARD_INSTRS) return;
 	for (uint32_t i = 0; i < d->insert_count; i++)
 		if (d->inserts[i].fn == ir->destroy_fn) return;
@@ -300,6 +290,7 @@ static uint16_t leak_ident_line (Destroyer *d, Ident *p)
 
 		if (line) return line;
 	}
+	if (p->birth_line) return p->birth_line;
 	if (fn->decl != NO_NODE && fn->decl < d->ir->ast->count)
 		return d->ir->ast->nodes[fn->decl].line;
 	return 1;
@@ -314,6 +305,7 @@ static uint16_t leak_ident_col (Destroyer *d, Ident *p)
 
 		if (col) return col;
 	}
+	if (p->birth_col) return p->birth_col;
 	if (fn->decl != NO_NODE && fn->decl < d->ir->ast->count) {
 		uint16_t col = d->ir->ast->nodes[fn->decl].col;
 
@@ -511,6 +503,107 @@ static void leak_escape_warn (Destroyer *d, Ident *p, IRFn *fn, uint16_t line, u
 			(int)fn->len, fn->name);
 }
 
+static int ident_has_rel_site (Destroyer *d, int32_t id)
+{
+	for (uint32_t i = 0; i < d->rel_site_count; i++)
+		if (d->rel_sites[i].id == id) return 1;
+	return 0;
+}
+
+static int rel_site_block (Destroyer *d, int32_t id, uint32_t block)
+{
+	for (uint32_t i = 0; i < d->rel_site_count; i++)
+		if (d->rel_sites[i].id == id && d->rel_sites[i].block == block)
+			return 1;
+	return 0;
+}
+
+static int rel_block_is_exit (IR *ir, CfgBlock *blk)
+{
+	IRInstr *last;
+
+	if (!blk->count) return 1;
+	last = ir->instrs + blk->start + blk->count - 1;
+	return last->op == IR_RET || last->op == IR_RETHI || !blk->succ_count;
+}
+
+static void cond_build_cfg (Destroyer *d, IRFn *fn, Cfg *cfg)
+{
+	IR *ir = d->ir;
+
+	cfg_label_span(ir, fn, &cfg->lbase, &cfg->lcount);
+	uint32_t labels = cfg->lcount ? cfg->lcount : 1;
+	cfg->blocks = arena_alloc(ir->arena, sizeof(CfgBlock) * (fn->count ? fn->count : 1));
+	cfg->lmap = arena_alloc(ir->arena, sizeof(uint32_t) * labels);
+	cfg->lrefs = arena_alloc(ir->arena, sizeof(uint32_t) * labels);
+	cfg->work = arena_alloc(ir->arena, sizeof(uint32_t) * (fn->count ? fn->count : 1));
+	memset(cfg->lmap, 0xFF, sizeof(uint32_t) * labels);
+	cfg_fill_blocks(ir->arena, ir, fn, cfg->blocks, &cfg->block_count);
+	cfg_build_lmap(ir, cfg);
+	cfg_build_edges(ir, cfg);
+	cfg_mark_reachable(cfg);
+}
+
+typedef struct CondBfs {
+	Destroyer *d;
+	int32_t id;
+	Cfg *cfg;
+	uint8_t *seen;
+	uint32_t *queue;
+	uint32_t qt;
+} CondBfs;
+
+static void cond_bfs_succs (CondBfs *cx, CfgBlock *blk)
+{
+	for (uint32_t s = 0; s < blk->succ_count; s++) {
+		uint32_t nb = blk->succ[s];
+
+		if (cx->seen[nb] || rel_site_block(cx->d, cx->id, nb)
+				|| !cx->cfg->blocks[nb].reachable)
+			continue;
+		cx->seen[nb] = 1;
+		cx->queue[cx->qt++] = nb;
+	}
+}
+
+static int cond_release_path (Destroyer *d, Ident *p, int32_t id)
+{
+	IR *ir = d->ir;
+	IRFn *fn = ir->fns + p->fn;
+	Cfg cfg;
+
+	if (!ident_has_rel_site(d, id)) return 0;
+	cond_build_cfg(d, fn, &cfg);
+	uint8_t *seen = alloc_bytes(ir, cfg.block_count ? cfg.block_count : 1);
+	uint32_t *queue = arena_alloc(ir->arena, sizeof(uint32_t) * (cfg.block_count ? cfg.block_count : 1));
+	uint32_t entry = CFG_NO_BLOCK;
+
+	for (uint32_t b = 0; b < cfg.block_count; b++)
+		if (cfg.blocks[b].start == fn->start) entry = b;
+	if (entry == CFG_NO_BLOCK || rel_site_block(d, id, entry)) return 0;
+	uint32_t qh = 0;
+	uint32_t qt = 0;
+
+	seen[entry] = 1;
+	queue[qt++] = entry;
+	CondBfs cx = { .d = d, .id = id, .cfg = &cfg, .seen = seen, .queue = queue, .qt = qt };
+	int found = 0;
+
+	while (qh < cx.qt && !found) {
+		uint32_t b = queue[qh++];
+		CfgBlock *blk = cfg.blocks + b;
+
+		if (rel_block_is_exit(ir, blk)) {
+			found = 1;
+			break;
+		}
+		cx.qt = qt;
+		cond_bfs_succs(&cx, blk);
+		qt = cx.qt;
+	}
+	return found;
+}
+
 typedef struct LeakWarnSpec {
 	Destroyer *d;
 	uint32_t id;
@@ -536,7 +629,9 @@ static void leak_ident_warn (LeakWarnSpec *sp)
 				&& !leak_ident_emitted(d, (int32_t)id)
 				&& !(p->name && p->name[0] == '_'))
 		leak_escape_warn(d, p, fn, line, col);
-	else if (d->defer_mode == DESTROY_TRACKED && p->may_released && !p->returned && !p->defer_only
+	else if (d->leak_report && d->defer_mode == DESTROY_TRACKED
+			&& (p->may_released || cond_release_path(d, p, (int32_t)id))
+			&& !p->returned && !p->defer_only
 			&& (p->owned || p->inited)
 			&& !(leak_ident_row(d, (int32_t)id) && ident_owned(p))
 			&& !(p->name && p->name[0] == '_')
@@ -559,6 +654,33 @@ static void leak_ident_warn (LeakWarnSpec *sp)
 				(int)fn->len, fn->name);
 }
 
+static void leak_global_warn (Destroyer *d, IR *ir, Ident *p, int32_t id)
+{
+	if (!d->leak_report || !p->owned || p->released || p->dropped) return;
+	if (leak_ident_row(d, id) || p->root >= ir->global_count) return;
+	IRGlobal *g = ir->globals + p->root;
+
+	if (g->is_pub && !g->is_const) return;
+	uint16_t line = leak_ident_line(d, p);
+	uint16_t col = leak_ident_col(d, p);
+	const char *nm = g->name;
+	uint32_t nlen = g->len;
+	if (nlen > 3 && nm[0] == 's' && nm[1] == 'v' && nm[2] == '_') {
+		uint32_t u = 3;
+
+		while (u < nlen && nm[u] >= '0' && nm[u] <= '9') u++;
+		if (u < nlen && nm[u] == '_') {
+			nm += u + 1;
+			nlen -= u + 1;
+		}
+	}
+	error_report(d->sema->err, ERR_WARNING,
+			(ErrorLoc){ line, col, (uint16_t)nlen },
+			"leak-report: global '%.*s' holds an owned"
+			" value that is never released",
+			(int)nlen, nm);
+}
+
 static void leak_report_pass (Destroyer *d)
 {
 	IR *ir = d->ir;
@@ -570,23 +692,13 @@ static void leak_report_pass (Destroyer *d)
 	for (uint32_t id = 0; id < d->ident_count; id++) {
 		Ident *p = d->idents + id;
 
-		if (p->global) {
-			if (d->leak_report && p->owned && !p->released && !p->dropped
-					&& !leak_ident_row(d, (int32_t)id)
-					&& p->root < ir->global_count) {
-				IRGlobal *g = ir->globals + p->root;
-				uint16_t line = leak_ident_line(d, p);
-				uint16_t col = leak_ident_col(d, p);
 
-				error_report(d->sema->err, ERR_WARNING,
-						(ErrorLoc){ line, col, g->len },
-						"leak-report: global '%.*s' holds an owned"
-						" value that is never released",
-						(int)g->len, g->name);
-			}
+		if (p->global) {
+			leak_global_warn(d, ir, p, (int32_t)id);
 			continue;
 		}
-		if ((p->released || p->dropped)
+		if ((p->released || p->dropped) && !p->may_released
+				&& !ident_has_rel_site(d, (int32_t)id)
 				&& p->escape_why != ESC_WHY_SLICE) continue;
 		IRFn *fn = ir->fns + p->fn;
 		uint16_t line = leak_ident_line(d, p);

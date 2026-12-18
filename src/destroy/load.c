@@ -25,8 +25,7 @@ static int32_t addr_base (FnState *st, uint32_t reg, int64_t *off)
 	return -1;
 }
 
-static void handle_add_sub_tail (FnState *st, IRInstr *in, Repr *d,
-		int32_t prov, int32_t alias)
+static void handle_add_sub_tail (FnState *st, IRInstr *in, Repr *d, int32_t prov, int32_t alias)
 {
 	if (in->src1 < st->nn && in->src2 < st->nn && st->regs[in->src1].is_const
 			&& st->regs[in->src2].is_const) {
@@ -165,7 +164,8 @@ static int load_no_cell (FnState *st, IRInstr *in, CellRef *c, uint32_t k)
 		if ((type_kind(t) == TK_PTR || type_is_aggregate(t))
 				&& !destroy_releases_field(st, st->fn->reg_types[root], off))
 			st->d->idents[st->root_init[root]].escaped = 1;
-	} else if (in->dst < st->nn && type_is_aggregate(st->fn->reg_types[root])) {
+	} else if (in->dst < st->nn && (type_is_aggregate(st->fn->reg_types[root])
+			|| reg_agg_addr(st, root))) {
 		st->regs[in->dst].load_root = root;
 		st->regs[in->dst].load_off = off;
 	}
@@ -212,8 +212,7 @@ static int class_copy_reuse (FnState *st, int32_t root, uint32_t k, int32_t id)
 	return 1;
 }
 
-static void class_copy_install (FnState *st, int32_t srcroot, int32_t src_id,
-		CellRef *cell)
+static void class_copy_install (FnState *st, int32_t srcroot, int32_t src_id, CellRef *cell)
 {
 	uint32_t root = cell->root;
 
@@ -553,8 +552,7 @@ int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 	return st->regs[d->src1].alias;
 }
 
-static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
-		int32_t srcroot)
+static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k, int32_t srcroot)
 {
 	TypeId ft = field_type_at(st, (uint32_t)root, off);
 	int32_t tid = st->root_init[srcroot];

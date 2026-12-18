@@ -1,0 +1,19 @@
+tests/destroy/025_contract_slice_ref_src.r2:17:16: WARNING: unused parameter 's'
+     17 | fn badconsume (s : consume PC[]) : void { }
+        |                ^
+tests/destroy/025_contract_slice_ref_src.r2:21:17: WARNING: unused parameter 'p'
+     21 | fn leakconsume (p : &consume ptr i64) : void { }
+        |                 ^
+tests/destroy/025_contract_slice_ref_src.r2:13:15: WARNING: parameter 's' of 'badborrow' is declared 'borrow' but the body releases it
+     13 | fn badborrow (s : borrow PC[]) : void { delete s[0]; }
+        |               ^
+tests/destroy/025_contract_slice_ref_src.r2:17:16: WARNING: parameter 's' of 'badconsume' is declared 'consume' but the body does not release it
+     17 | fn badconsume (s : consume PC[]) : void { }
+        |                ^
+tests/destroy/025_contract_slice_ref_src.r2:19:15: WARNING: parameter 'p' of 'relborrow' is declared '&borrow' but the body releases the pointee
+     19 | fn relborrow (p : &borrow ptr i64) : void { free(p as ptr void); }
+        |               ^
+tests/destroy/025_contract_slice_ref_src.r2:21:17: WARNING: parameter 'p' of 'leakconsume' is declared '&consume' but the body does not release the pointee
+     21 | fn leakconsume (p : &consume ptr i64) : void { }
+        |                 ^
+0 errors, 6 warnings

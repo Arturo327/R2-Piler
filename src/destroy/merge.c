@@ -123,8 +123,7 @@ static void cell_index_fill (uint32_t *tab, const Cell *arr, uint32_t n)
 	}
 }
 
-static int cell_index_has (const Cell *arr, const uint32_t *tab, uint32_t cap,
-		const Cell *c)
+static int cell_index_has (const Cell *arr, const uint32_t *tab, uint32_t cap, const Cell *c)
 {
 	uint32_t at = cell_hash(c) & (cap - 1);
 
@@ -215,8 +214,7 @@ static void merge_pred_dead (FnState *st, uint32_t p, uint32_t r)
 	}
 }
 
-static int merge_null_pref (FnState *st, Repr *a, Repr *x, BlockState *ps,
-		int32_t pid, int32_t xid)
+static int merge_null_pref (FnState *st, Repr *a, Repr *x, BlockState *ps, int32_t pid, int32_t xid)
 {
 	if (pid >= 0 && xid < 0 && repr_is_null(x, ps->out, st->nn)) {
 		st->d->idents[pid].may_null = 1;

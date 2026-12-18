@@ -71,8 +71,7 @@ static void make_destroy_guarded (Destroyer *d, IRBuf *b, uint32_t sym, uint32_t
 	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
-static uint32_t make_cell_load2 (Destroyer *d, IRBuf *b, Insertion *ins,
-		uint32_t val, TypeId ptr_t)
+static uint32_t make_cell_load2 (Destroyer *d, IRBuf *b, Insertion *ins, uint32_t val, TypeId ptr_t)
 {
 	IR *ir = d->ir;
 	uint32_t addr = new_reg(ir, TYPE_i64);
@@ -678,6 +677,13 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
 		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
 	}
+	if (id->pre_release && !ins->skip_destroy) {
+		RelCall prc = { .d = d, .b = b, .ptr = ptr };
+
+		prc.sym = id->pre_release;
+		prc.ins = ins;
+		make_release(&prc);
+	}
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
@@ -731,39 +737,297 @@ static void make_global_ins (GlobalInsSpec *sp)
 	buf_push(sp->ir, sp->b, &i, IR_ORIGIN_NONE, NO_REG);
 }
 
+typedef struct GlobalSweep {
+	Destroyer *d;
+	IRBuf *b;
+	Insertion *ins;
+	Ident *id;
+	int class_only;
+} GlobalSweep;
+
+static const char *gsweep_release_sym (GlobalSweep *gs)
+{
+	if (gs->id->release_sym) return gs->id->release_sym;
+	if (gs->d->ir->dealloc_fn != NO_REG)
+		return gs->d->ir->fns[gs->d->ir->dealloc_fn].sym;
+	return "free";
+}
+
+static uint32_t gsweep_destroy_sym (GlobalSweep *gs, TypeId t)
+{
+	TypeId base = type_repr(t);
+
+	if (type_kind(base) == TK_PTR) base = type_repr(types[base].base);
+	if (type_kind(base) != TK_CLASS) return NO_SYMBOL;
+	return class_destroy_sym(gs->d, base);
+}
+
+static uint32_t gsweep_addr_off (GlobalSweep *gs, uint32_t addr, int64_t off)
+{
+	if (!off) return addr;
+	uint32_t c = sweep_const(gs->d, gs->b, off);
+	uint32_t sum = new_reg(gs->d->ir, TYPE_i64);
+	SweepBinSpec sp = { .d = gs->d, .b = gs->b, .op = IR_ADD,
+			.dst = sum, .a = addr, .c = c };
+	sweep_bin(&sp);
+	return sum;
+}
+
+static void gsweep_release_ptr (GlobalSweep *gs, uint32_t val)
+{
+	RelCall rc = { .d = gs->d, .b = gs->b, .ptr = val };
+
+	rc.sym = gsweep_release_sym(gs);
+	rc.ins = gs->ins;
+	make_release(&rc);
+}
+
+static void gsweep_ptr (GlobalSweep *gs, uint32_t addr, TypeId t)
+{
+	uint32_t val = new_reg(gs->d->ir, t);
+	IRInstr ld_instr = blank(IR_LD_PTR);
+
+	ld_instr.dst = val;
+	ld_instr.src1 = addr;
+	ld_instr.data_type = t;
+	buf_push(gs->d->ir, gs->b, &ld_instr, IR_ORIGIN_NONE, NO_REG);
+	uint32_t sym = gsweep_destroy_sym(gs, t);
+	if (sym != NO_SYMBOL) make_destroy_guarded(gs->d, gs->b, sym, val);
+	gsweep_release_ptr(gs, val);
+}
+
+static void make_global_sweep (GlobalSweep *gs, uint32_t addr, TypeId t);
+
+static uint32_t gsweep_elem_addr (GlobalSweep *gs, uint32_t base, uint32_t idx, uint32_t eszr)
+{
+	uint32_t off = new_reg(gs->d->ir, TYPE_i64);
+	SweepBinSpec sp = { .d = gs->d, .b = gs->b, .op = IR_MUL,
+			.dst = off, .a = idx, .c = eszr };
+
+	sweep_bin(&sp);
+	uint32_t eaddr = new_reg(gs->d->ir, TYPE_i64);
+	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_ADD,
+			.dst = eaddr, .a = base, .c = off };
+	sweep_bin(&sp);
+	return eaddr;
+}
+
+static void gsweep_array (GlobalSweep *gs, uint32_t base, TypeId t)
+{
+	IR *ir = gs->d->ir;
+	TypeId leaf = type_flat_element(t);
+	uint64_t esz = types[leaf].size;
+	uint64_t count = sweep_class_count(t);
+
+	if (!esz || !count) return;
+	uint32_t idx = new_reg(ir, TYPE_i64);
+	uint32_t zero = sweep_const(gs->d, gs->b, 0);
+	SweepBinSpec sp = { .d = gs->d, .b = gs->b, .op = IR_MOVE,
+			.dst = idx, .a = zero, .c = NO_REG };
+
+	sweep_bin(&sp);
+	uint32_t cnt = sweep_const(gs->d, gs->b, (int64_t)count);
+	uint32_t eszr = sweep_const(gs->d, gs->b, (int64_t)esz);
+	uint32_t one = sweep_const(gs->d, gs->b, 1);
+	uint32_t ltop = ir->label_count++;
+	uint32_t lend = ir->label_count++;
+	sweep_label(gs->d, gs->b, ltop);
+	uint32_t cond = new_reg(ir, TYPE_i64);
+
+	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_LT,
+			.dst = cond, .a = idx, .c = cnt };
+	sweep_bin(&sp);
+	sweep_jump(gs->d, gs->b, IR_JZ, cond, lend);
+	make_global_sweep(gs, gsweep_elem_addr(gs, base, idx, eszr), leaf);
+	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_ADD,
+			.dst = idx, .a = idx, .c = one };
+	sweep_bin(&sp);
+	sweep_jump(gs->d, gs->b, IR_JMP, NO_REG, ltop);
+	sweep_label(gs->d, gs->b, lend);
+}
+
+static uint32_t gsweep_load_word (GlobalSweep *gs, uint32_t addr, int64_t off, TypeId t)
+{
+	uint32_t val = new_reg(gs->d->ir, t);
+	IRInstr ld_instr = blank(IR_LD_PTR);
+
+	ld_instr.dst = val;
+	ld_instr.src1 = gsweep_addr_off(gs, addr, off);
+	ld_instr.data_type = t;
+	buf_push(gs->d->ir, gs->b, &ld_instr, IR_ORIGIN_NONE, NO_REG);
+	return val;
+}
+
+static void gsweep_slice (GlobalSweep *gs, uint32_t desc, TypeId t)
+{
+	(void)t;
+	uint32_t data = gsweep_load_word(gs, desc, 0, TYPE_i64);
+	uint32_t ldone = gs->d->ir->label_count++;
+
+	sweep_jump(gs->d, gs->b, IR_JZ, data, ldone);
+	gsweep_release_ptr(gs, data);
+	sweep_label(gs->d, gs->b, ldone);
+}
+
+static TypeId gsweep_type_at (TypeId t, int64_t off)
+{
+	TypeId rt = type_repr(t);
+
+	if (type_kind(rt) == TK_STRUCT) {
+		for (uint16_t f = 0; f < types[rt].field_count; f++) {
+			TypeId ft = types[rt].fields[f].type;
+			int64_t fo = (int64_t)types[rt].fields[f].offset;
+
+			if (off >= fo && off < fo + (int64_t)types[ft].size)
+				return gsweep_type_at(ft, off - fo);
+		}
+		return TYPE_ERROR;
+	}
+	if (type_kind(rt) == TK_ARRAY) {
+		TypeId base = types[rt].base;
+		int64_t esz = (int64_t)types[base].size;
+
+		if (!esz) return TYPE_ERROR;
+		return gsweep_type_at(base, off % esz);
+	}
+	return rt;
+}
+
+static int gsweep_has_records (GlobalSweep *gs, uint32_t gi)
+{
+	Destroyer *d = gs->d;
+
+	for (uint32_t i = 0; i < d->global_elem_count; i++)
+		if (d->global_elems[i].global == gi) return 1;
+	return 0;
+}
+
+static void gsweep_records (GlobalSweep *gs, uint32_t addr, TypeId t)
+{
+	Destroyer *d = gs->d;
+	TypeId rt = type_repr(t);
+	uint32_t gi = gs->ins->reg;
+
+	if (type_kind(rt) == TK_SLICE) {
+		TypeId leaf = type_flat_element(rt);
+		uint32_t data = gsweep_load_word(gs, addr, 0, TYPE_i64);
+		uint32_t ldone = d->ir->label_count++;
+
+		sweep_jump(d, gs->b, IR_JZ, data, ldone);
+		for (uint32_t i = 0; i < d->global_elem_count; i++)
+			if (d->global_elems[i].global == gi)
+				make_global_sweep(gs, gsweep_addr_off(gs, data, d->global_elems[i].off), leaf);
+		gsweep_release_ptr(gs, data);
+		sweep_label(d, gs->b, ldone);
+		return;
+	}
+	for (uint32_t i = 0; i < d->global_elem_count; i++) {
+		if (d->global_elems[i].global != gi) continue;
+		TypeId leaf = gsweep_type_at(rt, d->global_elems[i].off);
+
+		if (leaf == TYPE_ERROR) continue;
+		make_global_sweep(gs, gsweep_addr_off(gs, addr, d->global_elems[i].off), leaf);
+	}
+}
+
+static void make_global_sweep (GlobalSweep *gs, uint32_t addr, TypeId t)
+{
+	TypeId rt = type_repr(t);
+
+	if (gs->class_only && type_kind(rt) == TK_PTR)
+		return;
+	switch (type_kind(rt)) {
+	case TK_CLASS:
+		make_destroy(gs->d, gs->b, gsweep_destroy_sym(gs, rt), addr);
+		break;
+	case TK_PTR:
+		gsweep_ptr(gs, addr, rt);
+		break;
+	case TK_STRUCT:
+		for (uint16_t f = 0; f < types[rt].field_count; f++) {
+			uint32_t faddr = gsweep_addr_off(gs, addr, (int64_t)types[rt].fields[f].offset);
+
+			make_global_sweep(gs, faddr, types[rt].fields[f].type);
+		}
+		break;
+	case TK_ARRAY:
+		gsweep_array(gs, addr, rt);
+		break;
+	case TK_SLICE:
+		gsweep_slice(gs, addr, rt);
+		break;
+	default:
+		break;
+	}
+}
+
+static void make_global_agg_ident (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, TypeId t)
+{
+	IR *ir = d->ir;
+	uint32_t addr = new_reg(ir, TYPE_i64);
+	GlobalInsSpec sp = { .ir = ir, .b = b, .op = IR_ADDR_GLOBAL,
+			.dst = addr, .g = ins->reg, .type = t };
+	GlobalSweep gs = { .d = d, .b = b, .ins = ins, .id = id };
+
+	make_global_ins(&sp);
+	if (gsweep_has_records(&gs, ins->reg))
+		gsweep_records(&gs, addr, t);
+	else {
+		gs.class_only = 1;
+		make_global_sweep(&gs, addr, t);
+	}
+}
+
+static void make_global_scalar_ident (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, TypeId t)
+{
+	IR *ir = d->ir;
+	int use_snap = ins->edge && (ins->snap_owned || ins->snap_inited);
+	uint32_t dsym = use_snap ? ins->snap_destroy : id->destroy_sym;
+	const char *rsym = use_snap ? ins->snap_release : id->release_sym;
+
+	if (type_kind(t) == TK_CLASS) {
+		uint32_t addr = new_reg(ir, TYPE_i64);
+		GlobalInsSpec sp = { .ir = ir, .b = b, .op = IR_ADDR_GLOBAL,
+				.dst = addr, .g = ins->reg, .type = t };
+
+		make_global_ins(&sp);
+		make_destroy(d, b, dsym, addr);
+		return;
+	}
+	uint32_t val = new_reg(ir, t);
+	GlobalInsSpec sp = { .ir = ir, .b = b, .op = IR_LD_GLOBAL,
+			.dst = val, .g = ins->reg, .type = t };
+	make_global_ins(&sp);
+	if (use_snap ? (ins->snap_inited && dsym != NO_SYMBOL)
+			: (ident_destroy(id)
+				|| (ins->edge && id->inited && dsym != NO_SYMBOL))) {
+		if (id->may_null || ins->edge || ins->fn == ir->destroy_fn)
+			make_destroy_guarded(d, b, dsym, val);
+		else make_destroy(d, b, dsym, val);
+	}
+	if (use_snap ? !ins->snap_owned
+			: (!ident_owned(id) && !(ins->edge && id->owned)))
+		return;
+	RelCall rc = { .d = d, .b = b, .ptr = val };
+
+	rc.sym = rsym;
+	rc.ins = ins;
+	make_release(&rc);
+}
+
 static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	Ident *id = d->idents + ins->ident;
 	IR *ir = d->ir;
 	IRGlobal *g = ir->globals + ins->reg;
 	TypeId t = g->type;
+	TypeKind tk = type_kind(type_repr(t));
 
-	if (type_kind(t) == TK_CLASS) {
-		uint32_t addr = new_reg(ir, TYPE_i64);
-
-		GlobalInsSpec sp = { .ir = ir, .b = b, .op = IR_ADDR_GLOBAL,
-				.dst = addr, .g = ins->reg, .type = t };
-
-		make_global_ins(&sp);
-		make_destroy(d, b, id->destroy_sym, addr);
+	if (tk == TK_STRUCT || tk == TK_ARRAY || tk == TK_SLICE) {
+		make_global_agg_ident(d, b, ins, id, t);
 		return;
 	}
-	uint32_t val = new_reg(ir, t);
-
-	GlobalInsSpec sp = { .ir = ir, .b = b, .op = IR_LD_GLOBAL,
-			.dst = val, .g = ins->reg, .type = t };
-
-	make_global_ins(&sp);
-	if (ident_destroy(id) || (ins->edge && id->inited && id->destroy_sym != NO_SYMBOL)) {
-		if (id->may_null || ins->edge) make_destroy_guarded(d, b, id->destroy_sym, val);
-		else make_destroy(d, b, id->destroy_sym, val);
-	}
-	if (!ident_owned(id) && !(ins->edge && id->owned)) return;
-	RelCall rc = { .d = d, .b = b, .ptr = val };
-
-	rc.sym = id->release_sym;
-	rc.ins = ins;
-	make_release(&rc);
+	make_global_scalar_ident(d, b, ins, id, t);
 }
 
 static uint32_t make_defer_value (Destroyer *d, IRBuf *b, Insertion *ins, IRDefer *df)
@@ -840,8 +1104,7 @@ static int defer_body_only_addr (IR *ir, IRDefer *df)
 	return 1;
 }
 
-static uint32_t make_defer_holder (Destroyer *d, IRBuf *b, Insertion *ins,
-		IRDefer *df, int *is_addr)
+static uint32_t make_defer_holder (Destroyer *d, IRBuf *b, Insertion *ins, IRDefer *df, int *is_addr)
 {
 	*is_addr = 0;
 	if (df->cell_target || !ins->cell) return ins->reg;
@@ -892,6 +1155,7 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 			make_global_ident(d, cx->b, d->inserts + *cx->pos);
 			*cx->touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
+				|| p->pre_release
 				|| d->inserts[*cx->pos].edge
 				|| d->inserts[*cx->pos].skip_destroy) {
 			make_ident(d, cx->b, d->inserts + *cx->pos);

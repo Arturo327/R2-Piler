@@ -161,8 +161,7 @@ static void ensure_ret_cells_inf (FnState *st, IRFn *fn, uint32_t n)
 	memset(fn->ret_cell_release, 0, sizeof(char *) * (n ? n : 1));
 }
 
-static int infer_param_cell_write (IRFn *fn, uint32_t slot,
-		Ident *p, TypeId pointee)
+static int infer_param_cell_write (IRFn *fn, uint32_t slot, Ident *p, TypeId pointee)
 {
 	uint8_t kind = 0;
 	const char *rel = NULL;
@@ -239,8 +238,7 @@ static const char *defer_ret_release (FnState *st, int32_t id)
 	return NULL;
 }
 
-static uint8_t ret_join_effect (FnState *st, uint32_t slot, int pointee,
-		const char **release)
+static uint8_t ret_join_effect (FnState *st, uint32_t slot, int pointee, const char **release)
 {
 	int64_t *list = pointee ? st->sum.ret_plist : st->sum.ret_list;
 	uint32_t n = pointee ? st->sum.ret_plist_n : st->sum.ret_list_n;
@@ -269,8 +267,7 @@ static uint8_t ret_join_effect (FnState *st, uint32_t slot, int pointee,
 	return eff;
 }
 
-static int ret_cell_infer (FnState *st, uint32_t i, TypeId t, int32_t pid,
-		int *changed)
+static int ret_cell_infer (FnState *st, uint32_t i, TypeId t, int32_t pid, int *changed)
 {
 	IRFn *fn = st->fn;
 	const char *rel = NULL;
@@ -300,8 +297,7 @@ static int ret_cell_infer (FnState *st, uint32_t i, TypeId t, int32_t pid,
 	return 1;
 }
 
-static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred,
-		const char **release)
+static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred, const char **release)
 {
 	const char *drel = defer_ret_release(st, st->sum.ret_ids[i]);
 
@@ -409,39 +405,98 @@ static void warn_contract (FnState *st, ASTNode *pn, uint32_t slot, uint8_t infe
 				(int)pn->len, pn->str, (int)fn->len, fn->name);
 }
 
-static void check_contract_param (FnState *st, ASTNode *pn, uint32_t slot,
-		int is_vararg)
+static int param_is_slice_like (ASTNode *pn, int is_vararg)
+{
+	if (is_vararg) return 1;
+	return type_kind(type_repr(pn->data_type)) == TK_SLICE;
+}
+
+static int param_pointee_eff (FnState *st, uint32_t slot, uint8_t *eff)
 {
 	IRFn *fn = st->fn;
 
-	if (is_vararg) return;
-	if (!(pn->flags & NODE_FLAG_SELF) && slot < fn->param_count && fn->param_annot
-			&& (fn->param_annot[slot] & IR_PARAM_ANNOTATED)
+	if (!fn->param_pointee_inferred || slot >= fn->effect_count) return 0;
+	if (fn->param_pointee_inferred[slot] == 0xFF) return 0;
+	*eff = fn->param_pointee_inferred[slot];
+	return 1;
+}
+
+static void warn_contract_cell (FnState *st, ASTNode *pn, uint32_t slot, int cell_kind, uint8_t eff)
+{
+	IRFn *fn = st->fn;
+	int is_ref = (pn->flags & NODE_FLAG_REF_LOWERED) != 0;
+
+	fn->param_annot[slot] |= IR_PARAM_WARNED2;
+	if (pn->len && pn->str && pn->str[0] == '_') return;
+	if (cell_kind == 3)
+		error_report(st->d->sema->err, ERR_WARNING,
+				(ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared '%s'"
+				" but the body %s the pointee",
+				(int)pn->len, pn->str, (int)fn->len, fn->name,
+				is_ref ? "&borrow" : "ptr borrow",
+				eff == IR_EFFECT_ESCAPE ? "escapes"
+				: (eff == IR_EFFECT_RELEASED ? "releases" : "drops"));
+	else
+		error_report(st->d->sema->err, ERR_WARNING,
+				(ErrorLoc){ pn->line, pn->col, 1 },
+				"parameter '%.*s' of '%.*s' is declared '%s'"
+				" but the body does not release the pointee",
+				(int)pn->len, pn->str, (int)fn->len, fn->name,
+				is_ref ? "&consume" : "ptr consume");
+}
+
+static void check_contract_cell (FnState *st, ASTNode *pn, uint32_t slot)
+{
+	IRFn *fn = st->fn;
+	uint8_t annot = fn->param_annot[slot];
+	int is_ref = (pn->flags & NODE_FLAG_REF_LOWERED) != 0;
+	int ref_borrow = is_ref && (annot & IR_PARAM_ANNOTATED)
+			&& !(annot & IR_PARAM_CELL);
+	int cell_kind = fn->param_cell ? fn->param_cell[slot] : 0;
+
+	if (ref_borrow) cell_kind = 3;
+	if (!((annot & IR_PARAM_CELL) || ref_borrow)) return;
+	if (annot & IR_PARAM_WARNED2) return;
+	if (cell_kind != 1 && cell_kind != 3) return;
+	uint8_t eff;
+
+	if (!param_pointee_eff(st, slot, &eff)) {
+		if (cell_kind != 1) return;
+		eff = IR_EFFECT_NONE;
+	}
+	if (cell_kind == 3 && eff == IR_EFFECT_NONE) return;
+	if (cell_kind == 1 && eff != IR_EFFECT_NONE) return;
+	warn_contract_cell(st, pn, slot, cell_kind, eff);
+}
+
+static void check_contract_param (FnState *st, ASTNode *pn, uint32_t slot, int is_vararg)
+{
+	IRFn *fn = st->fn;
+
+	if ((pn->flags & NODE_FLAG_SELF) || slot >= fn->param_count
+			|| !fn->param_annot)
+		return;
+	if (param_is_slice_like(pn, is_vararg)) {
+		uint8_t eff = IR_EFFECT_NONE;
+
+		if ((fn->param_annot[slot] & IR_PARAM_ANNOTATED)
+				&& !(fn->param_annot[slot] & IR_PARAM_WARNED)) {
+			param_pointee_eff(st, slot, &eff);
+			fn->param_annot[slot] |= IR_PARAM_WARNED;
+			warn_contract(st, pn, slot, eff);
+		}
+		check_contract_cell(st, pn, slot);
+		return;
+	}
+	if ((fn->param_annot[slot] & IR_PARAM_ANNOTATED)
 			&& !(fn->param_annot[slot] & IR_PARAM_WARNED)) {
 		fn->param_annot[slot] |= IR_PARAM_WARNED;
 		if (fn->param_inferred && slot < fn->effect_count
 				&& fn->param_inferred[slot] != 0xFF)
 			warn_contract(st, pn, slot, fn->param_inferred[slot]);
 	}
-	if (!(pn->flags & NODE_FLAG_SELF) && slot < fn->param_count
-			&& fn->param_cell && fn->param_cell[slot] == 3 && fn->param_annot
-			&& (fn->param_annot[slot] & IR_PARAM_CELL)
-			&& !(fn->param_annot[slot] & IR_PARAM_WARNED)
-			&& fn->param_pointee_inferred && slot < fn->effect_count
-			&& fn->param_pointee_inferred[slot] != 0xFF) {
-		uint8_t eff = fn->param_pointee_inferred[slot];
-
-		fn->param_annot[slot] |= IR_PARAM_WARNED;
-		if (!(pn->len && pn->str && pn->str[0] == '_')
-				&& eff != IR_EFFECT_NONE)
-			error_report(st->d->sema->err, ERR_WARNING,
-					(ErrorLoc){ pn->line, pn->col, 1 },
-					"parameter '%.*s' of '%.*s' is declared 'ptr borrow'"
-					" but the body %s the pointee",
-					(int)pn->len, pn->str, (int)fn->len, fn->name,
-					eff == IR_EFFECT_ESCAPE ? "escapes"
-					: (eff == IR_EFFECT_RELEASED ? "releases" : "drops"));
-	}
+	check_contract_cell(st, pn, slot);
 }
 
 static const char *contract_defer_expl (FnState *st, IRDefer *df, int *is_param)
@@ -681,6 +736,27 @@ static int write_pointee_inferred (FnState *st)
 	return changed;
 }
 
+static int32_t vararg_param_slot (FnState *st)
+{
+	IRFn *fn = st->fn;
+
+	if (fn->decl == NO_NODE || fn->decl >= st->ir->ast->count) return -1;
+	ASTNode *args = st->ir->ast->nodes + st->ir->ast->nodes[fn->decl].child;
+
+	if (!(args->flags & NODE_FLAG_VARARG_TYPED)) return -1;
+	uint32_t slot = 0;
+
+	for (uint32_t p = args->child; p != NO_NODE;
+			p = st->ir->ast->nodes[p].next_bro) {
+		ASTNode *pn = st->ir->ast->nodes + p;
+		uint32_t eight = struct_eightbytes(pn->data_type);
+
+		if (st->ir->ast->nodes[p].next_bro == NO_NODE) return (int32_t)slot;
+		slot += eight ? eight : 1u + (uint32_t)type_dyn_rank(pn->data_type);
+	}
+	return -1;
+}
+
 static void write_vararg_effect (FnState *st)
 {
 	IRFn *fn = st->fn;
@@ -694,6 +770,15 @@ static void write_vararg_effect (FnState *st)
 			fn->has_vararg_effect = 1;
 		}
 	}
+	if (fn->is_extern || !fn->has_vararg_effect || !fn->param_annot) return;
+	int32_t slot = vararg_param_slot(st);
+
+	if (slot < 0 || (uint32_t)slot >= fn->param_count) return;
+	if (!(fn->param_annot[slot] & (IR_PARAM_ANNOTATED | IR_PARAM_CELL))) return;
+	uint8_t eff;
+
+	if (!param_pointee_eff(st, (uint32_t)slot, &eff)) return;
+	fn->vararg_effect = eff;
 }
 
 static int write_summary (FnState *st)
@@ -762,8 +847,7 @@ static void defer_body_last (FnState *st, IRDefer *df, uint32_t slot, uint32_t b
 	block_exit(st, b);
 }
 
-static void analyze_defer_body_blocks (FnState *st, IRDefer *df, uint32_t slot,
-		uint32_t b0, uint32_t b1)
+static void analyze_defer_body_blocks (FnState *st, IRDefer *df, uint32_t slot, uint32_t b0, uint32_t b1)
 {
 	int again = 1;
 

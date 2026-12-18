@@ -1,0 +1,19 @@
+effects Caja::init: 0=reinit 1=escape ret=none
+effects Caja::destroy: 0=dropped ret=none
+effects badborrow: 0=none 1=none ret=none
+effects okconsume: 0=released 1=none ret=none
+effects badconsume: 0=released 1=none ret=none
+effects relborrow: 0=none ret=none
+effects leakconsume: 0=none ret=none
+effects okconsume2: 0=none ret=none
+effects main: ret=none
+ident 0: fn 0, global 'hits', birth +1, death +145, line 1:1
+ident 1: fn 9, heap released, birth +5, death +41, line 26:1, name 'a', release free
+ident 2: fn 9, heap released, birth +27, death +41, line 27:1, release free
+ident 3: fn 9, heap released, birth +47, death +83, line 29:1, name 'b', release free
+ident 4: fn 9, heap released, birth +69, death +83, line 30:1, release free
+ident 5: fn 9, heap released, birth +89, death +125, line 32:1, name 'c', release free
+ident 6: fn 9, heap released, birth +111, death +125, line 33:1, release free
+ident 7: fn 9, heap released, birth +128, death +129, line 35:1, name 'x', release free, by 'relborrow'
+ident 8: fn 9, heap released, birth +134, death +135, line 37:1, name 'y', release free, by 'leakconsume'
+ident 9: fn 9, heap released, birth +140, death +141, line 39:1, name 'z', release free, by 'okconsume2'

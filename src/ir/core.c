@@ -161,18 +161,27 @@ static void init_dep_list (IR *ir, Sema *sema, Arena *arena)
 	}
 }
 
+static void destroy_dep_push (IR *ir, Sema *sema, uint32_t mi)
+{
+	ImportModule *m = sema->modules + mi;
+	uint32_t sym;
+
+	if (!m->has_destroy || m->destroy_node == NO_NODE) return;
+	sym = sema->ast->nodes[m->destroy_node].sym;
+	if (sym == NO_SYMBOL) return;
+	for (uint32_t i = 0; i < ir->destroy_dep_count; i++)
+		if (ir->destroy_deps[i] == sym) return;
+	ir->destroy_deps[ir->destroy_dep_count++] = sym;
+}
+
 static void destroy_dep_list (IR *ir, Sema *sema, Arena *arena)
 {
 	ir->destroy_dep_count = 0;
 	ir->destroy_deps = arena_alloc(arena, sizeof(uint32_t) * ((size_t)sema->module_count + 1u));
-	for (uint32_t i = sema->module_count; i > 0; i--) {
-		ImportModule *m = sema->modules + i - 1;
-
-		if (!m->direct || !m->has_destroy || m->destroy_node == NO_NODE) continue;
-		uint32_t sym = sema->ast->nodes[m->destroy_node].sym;
-
-		if (sym != NO_SYMBOL) ir->destroy_deps[ir->destroy_dep_count++] = sym;
-	}
+	for (uint32_t i = sema->module_order_count; i > 0; i--)
+		destroy_dep_push(ir, sema, sema->module_order[i - 1]);
+	for (uint32_t i = sema->module_count; i > 0; i--)
+		destroy_dep_push(ir, sema, i - 1);
 }
 
 static void init_buffers (IR *ir, Arena *arena)

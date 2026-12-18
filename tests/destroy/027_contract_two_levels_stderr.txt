@@ -1,0 +1,7 @@
+tests/destroy/027_contract_two_levels_src.r2:3:10: WARNING: parameter 'p' of 'both' is declared 'ptr borrow' but the body releases the pointee
+      3 | fn both (p : borrow ptr borrow ptr i64) : void { free(@p as ptr void); }
+        |          ^
+tests/destroy/027_contract_two_levels_src.r2:5:11: WARNING: parameter 'p' of 'both2' is declared 'borrow' but the body releases it
+      5 | fn both2 (p : borrow ptr borrow ptr i64) : void { free(p as ptr void); }
+        |           ^
+0 errors, 2 warnings
