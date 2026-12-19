@@ -1,0 +1,39 @@
+NODE_ROOT [0:0]
+  NODE_FN_DEC [1:4] name="f"
+    NODE_ARGS_DEC [1:5]
+      NODE_VAR_DEC [1:6] name="c" type=i64
+    NODE_RET_DEC [1:15] type=void
+    NODE_BLOCK [1:22]
+      NODE_DO_WHILE [2:2]
+        NODE_LT [4:13]
+          NODE_ID [4:11] str="c"
+          NODE_LIT_i64 [4:15] i64=3
+        NODE_BLOCK [2:5]
+          NODE_INC [3:4]
+            NODE_ID [3:3] str="c"
+      NODE_DO_WHILE [5:2]
+        NODE_LT [5:19]
+          NODE_ID [5:17] str="c"
+          NODE_LIT_i64 [5:21] i64=5
+        NODE_INC [5:6]
+          NODE_ID [5:5] str="c"
+        NODE_ELSE [5:24]
+          NODE_BLOCK [5:29]
+            NODE_ASSIGN [6:5]
+              NODE_ID [6:3] str="c"
+              NODE_LIT_i64 [6:7] i64=0
+      NODE_DO_WHILE [8:2]
+        NODE_LT [8:19]
+          NODE_ID [8:17] str="c"
+          NODE_LIT_i64 [8:21] i64=7
+        NODE_INC [8:6]
+          NODE_ID [8:5] str="c"
+        NODE_ELSE [8:24]
+          NODE_DEC [8:30]
+            NODE_ID [8:29] str="c"
+      NODE_DO_WHILE [9:2]
+        NODE_ID [9:31] str="c"
+        NODE_DO_WHILE [9:5]
+          NODE_ID [9:20] str="c"
+          NODE_INC [9:9]
+            NODE_ID [9:8] str="c"

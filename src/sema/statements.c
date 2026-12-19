@@ -377,6 +377,29 @@ static void check_while (Sema *s, uint32_t idx)
 	sema_flags_pop(s, (size_t)mark);
 }
 
+static void check_do_while (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	uint32_t cond = n->child;
+	uint32_t body = s->ast->nodes[cond].next_bro;
+	uint32_t els = s->ast->nodes[body].next_bro;
+
+	uint32_t mark = s->table.act_count;
+	uint8_t *snap = sema_flags_push(s, (size_t)mark);
+
+	symtab_save_flags(&s->table, snap, mark);
+	sema_clear_pending(s);
+	s->loop_depth++;
+	check_body(s, body);
+	s->loop_depth--;
+	sema_clear_pending(s);
+	check_cond(s, cond, 0);
+	symtab_intersect_flags(&s->table, snap, mark);
+	sema_load_flags(s, snap, mark);
+	check_loop_else(s, els, body, snap, mark);
+	sema_flags_pop(s, (size_t)mark);
+}
+
 static void check_for (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
@@ -725,7 +748,8 @@ static uint32_t loop_body_index (Sema *s, uint32_t idx)
 {
 	uint32_t body = s->ast->nodes[idx].child;
 
-	if (s->ast->nodes[idx].type == NODE_WHILE)
+	if (s->ast->nodes[idx].type == NODE_WHILE
+			|| s->ast->nodes[idx].type == NODE_DO_WHILE)
 		return s->ast->nodes[body].next_bro;
 	for (int k = 0; k < 3; k++)
 		body = s->ast->nodes[body].next_bro;
@@ -738,7 +762,8 @@ static int jump_exits_loop (Sema *s, uint32_t idx, uint32_t depth)
 
 	if (n->type == NODE_BREAK)
 		return n->u64 >= depth;
-	if (n->type == NODE_WHILE || n->type == NODE_FOR) {
+	if (n->type == NODE_WHILE || n->type == NODE_DO_WHILE
+			|| n->type == NODE_FOR) {
 		uint32_t body = loop_body_index(s, idx);
 		if (jump_exits_loop(s, body, depth + 1)) return 1;
 		uint32_t els = s->ast->nodes[body].next_bro;
@@ -773,6 +798,13 @@ static int stmt_returns (Sema *s, uint32_t idx)
 		return !jump_exits_loop(s, loop_body_index(s, idx), 1)
 				&& (const_cond_value(s, n->child) == 1
 				|| loop_else_returns(s, idx));
+	case NODE_DO_WHILE: {
+		uint32_t body = loop_body_index(s, idx);
+		return !jump_exits_loop(s, body, 1)
+				&& (stmt_returns(s, body)
+				|| const_cond_value(s, n->child) == 1
+				|| loop_else_returns(s, idx));
+	}
 	case NODE_FOR:
 		cond = s->ast->nodes[n->child].next_bro;
 		return !jump_exits_loop(s, loop_body_index(s, idx), 1)
@@ -1078,6 +1110,7 @@ static void check_statement (Sema *s, uint32_t idx)
 	case NODE_BREAK: case NODE_CONTINUE: check_loop_jump(s, idx); return;
 	case NODE_MULTI_ASSIGN: check_multi_assign(s, idx); return;
 	case NODE_WHILE: check_while(s, idx); return;
+	case NODE_DO_WHILE: check_do_while(s, idx); return;
 	case NODE_FOR: check_for(s, idx); return;
 	case NODE_IF: check_if(s, idx); return;
 	case NODE_SWITCH: check_switch(s, idx); return;

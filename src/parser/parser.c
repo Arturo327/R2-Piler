@@ -125,7 +125,7 @@ static void syncro_advance (Parser *p)
 			return;
 
 		case TOK_FN: case TOK_VAR: case TOK_ARR: case TOK_IF:
-		case TOK_WHILE: case TOK_FOR: case TOK_RET: case TOK_DELETE:
+		case TOK_WHILE: case TOK_DO: case TOK_FOR: case TOK_RET: case TOK_DELETE:
 		case TOK_DROP: case TOK_RESET: case TOK_DEFER:
 		case TOK_BREAK: case TOK_CONTINUE: case TOK_EXPORT: case TOK_CONST:
 		case TOK_SWITCH:

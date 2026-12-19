@@ -1,0 +1,11 @@
+fn body_returns [1:4] depth=0 type=i64
+fn else_returns [7:4] depth=0 type=i64
+fn infinite [15:4] depth=0 type=i64
+fn natural [20:4] depth=0 type=i64
+fn main [31:8] depth=0 type=i64
+param c [1:17] depth=1 type=i64
+param c [7:17] depth=1 type=i64
+param c [20:12] depth=1 type=i64
+var x [21:6] depth=1 type=i64
+var i [22:6] depth=1 type=i64
+var c [32:6] depth=1 type=i64

@@ -1,0 +1,4 @@
+fn body_only [1:4] depth=0 type=i64
+fn main [9:8] depth=0 type=i64
+param c [1:14] depth=1 type=i64
+var x [2:6] depth=1 type=i64

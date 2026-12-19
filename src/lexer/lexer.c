@@ -537,6 +537,7 @@ typedef struct KeywordKey {
 // WARNING: order must be: first length, then alphabetically.
 static const Keyword keywords[] = {
 	KW("as", TOK_AS),
+	KW("do", TOK_DO),
 	KW("fn", TOK_FN),
 	KW("i8", TOK_i8),
 	KW("if", TOK_IF),
@@ -739,7 +740,7 @@ static const char *const token_names[TOK_COUNT] = {
 	TN(TOK_LIT_i64), TN(TOK_LIT_u64), TN(TOK_LIT_CHAR), TN(TOK_LIT_STR), TN(TOK_LIT_FLOAT),
 	TN(TOK_i8), TN(TOK_u8), TN(TOK_i16), TN(TOK_u16), TN(TOK_i32), TN(TOK_u32),
 	TN(TOK_i64), TN(TOK_u64), TN(TOK_f32), TN(TOK_f64), TN(TOK_CHAR), TN(TOK_VOID), TN(TOK_IF),
-	TN(TOK_ELSE), TN(TOK_ELIF), TN(TOK_WHILE), TN(TOK_FOR), TN(TOK_RET), TN(TOK_AS),
+	TN(TOK_ELSE), TN(TOK_ELIF), TN(TOK_WHILE), TN(TOK_DO), TN(TOK_FOR), TN(TOK_RET), TN(TOK_AS),
 	TN(TOK_BREAK), TN(TOK_CONTINUE), TN(TOK_SWITCH),
 	TN(TOK_ADD), TN(TOK_SUB), TN(TOK_STAR), TN(TOK_SLASH), TN(TOK_PERCENT),
 	TN(TOK_AND_A), TN(TOK_OR_A), TN(TOK_XOR), TN(TOK_RS), TN(TOK_LS),

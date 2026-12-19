@@ -1,0 +1,46 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn loop(1 params, 18 regs) : i64
+    r0 = param.i64 #0
+    r1 = const.i64 0
+  L0:
+    r2 = move.i64 r1
+    r3 = const.i64 1
+    r4 = add.i64 r2, r3
+    r1 = move.i64 r4
+    r5 = move.i64 r1
+    r6 = const.i64 2
+    r7 = eq.i64 r5, r6
+    jz r7 -> L2
+    jmp -> L1
+  L2:
+    r8 = move.i64 r1
+    r9 = const.i64 5
+    r10 = eq.i64 r8, r9
+    jz r10 -> L3
+    jmp -> L4
+  L3:
+  L1:
+    r11 = move.i64 r1
+    r12 = move.i64 r0
+    r13 = lt.i64 r11, r12
+    jnz r13 -> L5
+    r14 = move.i64 r1
+    r15 = const.i64 10
+    r16 = add.i64 r14, r15
+    r1 = move.i64 r16
+  L4:
+    r17 = move.i64 r1
+    ret.i64 r17
+    ret
+  L5:
+    jmp -> L0
+
+fn main(0 params, 2 regs) : i64
+    r0 = const.i64 3
+    arg r0 #0
+    r1 = call.i64 loop
+    ret.i64 r1
+    ret
+

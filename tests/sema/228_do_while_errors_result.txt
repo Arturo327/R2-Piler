@@ -1,0 +1,10 @@
+fn missing [1:4] depth=0 type=i64
+fn bad_else [7:4] depth=0 type=void
+fn bad_level [14:4] depth=0 type=void
+fn body_scope [20:4] depth=0 type=void
+fn main [26:8] depth=0 type=i64
+param c [1:12] depth=1 type=i64
+param c [14:14] depth=1 type=i64
+param c [20:15] depth=1 type=i64
+var x [22:7] depth=2 type=i64
+var c [27:6] depth=1 type=i64

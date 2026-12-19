@@ -1,0 +1,16 @@
+tests/sema/228_do_while_errors_src.r2:1:4: ERROR: function may reach the end without returning
+      1 | fn missing(c : i64) : i64 {
+        |    ^~~~~~~
+tests/sema/228_do_while_errors_src.r2:10:3: ERROR: 'break' is only valid inside a loop
+     10 |                 break;
+        |                 ^
+tests/sema/228_do_while_errors_src.r2:16:3: ERROR: 'break 2' exceeds the 1 enclosing loop
+     16 |                 break 2;
+        |                 ^
+tests/sema/228_do_while_errors_src.r2:22:7: WARNING: unused variable 'x'
+     22 |                 var x : i64 = c;
+        |                     ^
+tests/sema/228_do_while_errors_src.r2:23:11: ERROR: 'x' is not declared
+     23 |         } while (x > 0);
+        |                  ^
+4 errors, 1 warning

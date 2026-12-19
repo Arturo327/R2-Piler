@@ -1,0 +1,4 @@
+tests/sema/227_do_while_flow_src.r2:6:9: WARNING: 'x' is used without being assigned
+      6 |         return x;
+        |                ^
+0 errors, 1 warning

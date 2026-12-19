@@ -442,6 +442,27 @@ static void gen_while (IR *ir, ASTNode *n)
 	if (brk != NO_LABEL) make_label(ir, brk);
 }
 
+static void gen_do_while (IR *ir, ASTNode *n)
+{
+	ASTNode *nodes = ir->ast->nodes;
+	uint32_t body = nodes[n->child].next_bro;
+	uint32_t els = nodes[body].next_bro;
+	uint32_t l_body = ir->label_count++;
+	uint32_t l_cond = ir->label_count++;
+	uint32_t slot = push_loop(ir, NO_LABEL, l_cond);
+
+	make_label(ir, l_body);
+	gen_loop_body(ir, nodes + body);
+	make_label(ir, l_cond);
+	gen_jump_if(ir, nodes + n->child, l_body, 1);
+
+	uint32_t brk = ir->loops[slot].break_label;
+
+	ir->loop_count--;
+	if (els != NO_NODE) gen_stmt(ir, nodes + nodes[els].child);
+	if (brk != NO_LABEL) make_label(ir, brk);
+}
+
 static void gen_for (IR *ir, ASTNode *n)
 {
 	ASTNode *nodes = ir->ast->nodes;
@@ -747,6 +768,7 @@ static void gen_stmt_inner (IR *ir, ASTNode *n)
 	case NODE_BLOCK: gen_block(ir, n); return;
 	case NODE_RET: gen_return(ir, n); return;
 	case NODE_WHILE: gen_while(ir, n); return;
+	case NODE_DO_WHILE: gen_do_while(ir, n); return;
 	case NODE_FOR: gen_for(ir, n); return;
 	case NODE_BREAK: case NODE_CONTINUE: gen_loop_jump(ir, n); return;
 	case NODE_IF: gen_if(ir, n); return;

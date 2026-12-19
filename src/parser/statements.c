@@ -274,6 +274,26 @@ static uint32_t parse_while (Parser *p)
 	return node;
 }
 
+static uint32_t parse_do_while (Parser *p)
+{
+	uint16_t line = p->curr.line;
+	uint16_t col = p->curr.col;
+	consume(p, TOK_DO, "expected 'do'");
+
+	uint32_t node = new_node(p, NODE_DO_WHILE, line, col);
+	uint32_t body = parse_body(p);
+
+	consume(p, TOK_WHILE, "expected 'while' after the 'do' body");
+	uint32_t cond = parse_cond(p, "expected condition after do-while statement");
+	uint32_t last = NO_NODE;
+
+	append_child(p, node, &last, cond);
+	append_child(p, node, &last, body);
+	if (p->curr.type == TOK_ELSE) parse_loop_else(p, node);
+	else consume(p, TOK_SEMCOL, "expected ';' after do-while statement");
+	return node;
+}
+
 static uint32_t parse_clause_body (Parser *p)
 {
 	uint32_t stmt = parse_statement(p);
@@ -451,7 +471,7 @@ static int token_starts_statement (TokenType type)
 	case TOK_ID: case TOK_LIT_i64: case TOK_LIT_u64: case TOK_LIT_CHAR:
 	case TOK_LIT_STR: case TOK_NULL: case TOK_NEW: case TOK_DELETE:
 	case TOK_DROP: case TOK_RESET: case TOK_DEFER: case TOK_IF:
-	case TOK_WHILE: case TOK_FOR: case TOK_SWITCH: case TOK_RET:
+	case TOK_WHILE: case TOK_DO: case TOK_FOR: case TOK_SWITCH: case TOK_RET:
 	case TOK_BREAK: case TOK_CONTINUE: case TOK_VAR: case TOK_ARR:
 	case TOK_STATIC: case TOK_SIZEOF: case TOK_ALIGNOF: case TOK_OFFSETOF:
 	case TOK_LKEY:
@@ -620,6 +640,7 @@ uint32_t parse_statement_inner (Parser *p, int root)
 	case TOK_CONTINUE: return parse_loop_jump(p, NODE_CONTINUE, "expected ';' after 'continue'");
 	case TOK_IF: return parse_if(p);
 	case TOK_WHILE: return parse_while(p);
+	case TOK_DO: return parse_do_while(p);
 	case TOK_FOR: return parse_for(p);
 	case TOK_SWITCH: return parse_switch(p);
 	case TOK_DELETE: return parse_delete(p);
