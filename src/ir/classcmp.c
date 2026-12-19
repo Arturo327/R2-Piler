@@ -79,5 +79,5 @@ uint32_t gen_class_equal (IR *ir, uint32_t a, uint32_t b, TypeId type)
 	if (kind == TK_SLICE)
 		return gen_equal_slice(ir, a, b, t);
 	return make_op(ir, IR_EQ, make_ld_ptr(ir, a, t),
-			make_ld_ptr(ir, b, t), TYPE_i64);
+			make_ld_ptr(ir, b, t), t);
 }
