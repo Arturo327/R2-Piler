@@ -279,6 +279,9 @@ void ir_init (IR *ir, Arena *arena, Sema *sema, int use_select, const char *mod)
 	ir->sret = NO_REG;
 	ir->nrvo = NO_SYMBOL;
 	ir->ret_node = NO_NODE;
+	ir->type_vt = arena_alloc(arena, sizeof(uint32_t) * (type_count + 1u));
+	ir->type_vt_cap = type_count + 1u;
+	memset(ir->type_vt, 0xFF, sizeof(uint32_t) * ir->type_vt_cap);
 	ir->temps = NULL;
 	ir->temp_count = 0;
 	ir->temp_cap = 0;
@@ -694,6 +697,121 @@ void declare_globals (IR *ir)
 		Symbol *s = ir->symtab->symbols + ir->ast->nodes[node].sym;
 		s->ir_id = declare_static(ir, node, i, &dups);
 	}
+}
+
+static char *class_link_name (IR *ir, ASTNode *decl)
+{
+	if (decl->flags & (NODE_FLAG_EXPORT | NODE_FLAG_IMPORTED))
+		return mangle_plain(ir->arena, decl->str, decl->len);
+	MangleName m = {
+		.kind = "s", .mod = ir->mod,
+		.a = decl->str, .alen = decl->len
+	};
+	return mangle_symbol(ir->arena, &m);
+}
+
+static char *vtable_symbol (IR *ir, TypeId cls)
+{
+	uint32_t decl = types[cls].decl;
+	ASTNode *dn = ir->ast->nodes + decl;
+	char *link = class_link_name(ir, dn);
+	size_t n = strlen(link) + 9u;
+	char *sym = arena_alloc(ir->arena, n);
+
+	snprintf(sym, n, "__r2_vt_%s", link);
+	return sym;
+}
+
+static uint32_t find_slot_method (IR *ir, TypeId cls, uint16_t slot)
+{
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = types[cls].decl;
+
+		if (decl >= ir->ast->count) return NO_REG;
+		for (uint32_t m = ir->ast->nodes[decl].child; m != NO_NODE;
+				m = ir->ast->nodes[m].next_bro) {
+			ASTNode *fn = ir->ast->nodes + m;
+
+			if (fn->type != NODE_FN_DEC || fn->vslot != slot) continue;
+			if (fn->sym == NO_SYMBOL) continue;
+			return ir->symtab->symbols[fn->sym].ir_id;
+		}
+		cls = type_canon(type_unconst_of(types[cls].parent));
+		if (cls >= type_count || type_kind(cls) != TK_CLASS) break;
+	}
+	return NO_REG;
+}
+
+uint32_t ir_vtable_global (IR *ir, TypeId cls)
+{
+	cls = type_canon(type_unconst_of(cls));
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return NO_REG;
+	if (!types[cls].has_vtable || !types[cls].vtable_count) return NO_REG;
+	if (cls < ir->type_vt_cap && ir->type_vt[cls] != NO_REG)
+		return ir->type_vt[cls];
+	uint32_t decl = types[cls].decl;
+
+	if (decl >= ir->ast->count) return NO_REG;
+	ASTNode *dn = ir->ast->nodes + decl;
+	char *sym = vtable_symbol(ir, cls);
+	IRGlobal global = {0};
+
+	global.name = sym;
+	global.sym = sym;
+	global.len = (uint16_t)strlen(sym);
+	if (dn->flags & NODE_FLAG_IMPORTED) {
+		global.is_extern = 1;
+		global.type = type_ptr_to(TYPE_VOID);
+	} else {
+		uint16_t count = types[cls].vtable_count;
+		uint32_t *table = arena_alloc(ir->arena, sizeof(uint32_t) * count);
+
+		for (uint16_t k = 0; k < count; k++)
+			table[k] = find_slot_method(ir, cls, (uint16_t)(k + 1u));
+		global.type = type_array_of(TYPE_u64, count);
+		global.has_init = 1;
+		global.init_kind = IR_INIT_TABLE;
+		global.is_pub = 1;
+		global.table = table;
+		global.table_count = count;
+	}
+	uint32_t idx = push_global(ir, &global);
+
+	if (cls < ir->type_vt_cap) ir->type_vt[cls] = idx;
+	return idx;
+}
+
+void ir_declare_vtables (IR *ir)
+{
+	uint32_t idx = ir->ast->nodes[0].child;
+
+	while (idx != NO_NODE) {
+		ASTNode *n = ir->ast->nodes + idx;
+
+		if (n->type == NODE_CLASS_DEC && n->sym != NO_SYMBOL
+				&& !(n->flags & NODE_FLAG_IMPORTED)) {
+			TypeId cls = ir->symtab->symbols[n->sym].type;
+
+			if (cls != TYPE_ERROR && types[cls].has_vtable)
+				ir_vtable_global(ir, cls);
+		}
+		idx = n->next_bro;
+	}
+}
+
+void ir_store_vptr (IR *ir, uint32_t addr, TypeId cls)
+{
+	cls = type_canon(type_unconst_of(cls));
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return;
+	if (!types[cls].has_vtable) return;
+	uint32_t vtg = ir_vtable_global(ir, cls);
+
+	if (vtg == NO_REG) return;
+	TypeId ptr_t = type_ptr_to(TYPE_VOID);
+	uint32_t dst = new_reg(ir, ptr_t);
+
+	make_addr_global(ir, dst, vtg, ptr_t);
+	make_str_ptr(ir, addr, dst, ptr_t);
 }
 
 void make_arg_dec (IR *ir, uint32_t dst, uint32_t idx, TypeId type)

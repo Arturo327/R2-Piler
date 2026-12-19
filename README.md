@@ -27,9 +27,9 @@ for the full specification.
   `f32`/`f64` (with literals such as `1.5`), explicit casts with `as`, and
   implicit widening only when no value can be lost.
 - Full statement set: `var` declarations, blocks, `if`/`elif`/`else`, `while`,
-  `for`, `switch` and `return`, plus top-level functions with parameters by
-  value, recursion and forward references. `static var`/`static arr` locals
-  keep one instance with static storage duration and a constant initializer.
+  `do`-`while`, `for`, `switch` and `return`, plus top-level functions with
+  parameters by value, recursion and forward references. `static var`/`static arr`
+  locals keep one instance with static storage duration and a constant initializer.
 - Pointers: `ptr T` and `ptr void`, `@` dereference, `$` address-of, `NULL`,
   `sizeof`, C-like pointer arithmetic and comparison, explicit pointer casts,
   and string literals (usable wherever `ptr i8` is expected).
@@ -61,8 +61,10 @@ for the full specification.
   on class values, while `ptr C` keeps native pointer behaviour; class values
   also work as conditions and with a non-class left operand. A `void` method
   returns `self` implicitly so calls can be chained, and `==`/`!=` compare
-  fields when no operator is defined. `pub class` is visible to other R2
-  modules and `export class` is usable from C/C++.
+  fields when no operator is defined. Single inheritance (`class D(B)`) reuses
+  fields, methods, operators, `init` and `destroy`; `virtual` methods dispatch
+  dynamically and `super` calls or accesses the base. `pub class`
+  is visible to other R2 modules and `export class` is usable from C/C++.
 - Heap allocation: `new T[N]` / `new T[D1][D2]...` (slices) and `new T`
   (a `ptr T`), with optional custom allocators `new(allocator_expr) T[N]`;
   `delete x;` and `delete(expr) x;` free them. The default forms use

@@ -732,6 +732,10 @@ TypeId check_fn_call (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
 
+	if (!(n->flags & NODE_FLAG_INDIRECT) && n->str && n->len == 5
+			&& memcmp(n->str, "super", 5) == 0
+			&& s->curr_class != TYPE_ERROR)
+		return check_super_call(s, idx);
 	if (n->flags & NODE_FLAG_INDIRECT) {
 		int handled = 0;
 		TypeId method = check_method_call(s, idx, &handled);

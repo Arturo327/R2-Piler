@@ -397,6 +397,20 @@ static uint32_t gen_cast (IR *ir, ASTNode *n)
 		return gen_any_unbox(ir, gen_expr(ir, operand), n->data_type);
 
 	uint32_t src = gen_expr(ir, operand);
+	if (from == n->data_type) return src;
+	if (type_kind(from) == TK_PTR && type_kind(n->data_type) == TK_PTR) {
+		TypeId fb = type_canon(type_unconst_of(types[type_repr(from)].base));
+		TypeId tb = type_canon(type_unconst_of(types[type_repr(n->data_type)].base));
+		uint32_t off;
+
+		if (type_class_offset(fb, tb, &off) && off) {
+			uint32_t sum = make_op(ir, IR_ADD, src,
+					make_const(ir, off, TYPE_i64), TYPE_i64);
+
+			ir->reg_types[sum] = n->data_type;
+			return sum;
+		}
+	}
 	if (operand->data_type == TYPE_STR && type_kind(n->data_type) == TK_SLICE)
 		return src;
 	if (type_kind(operand->data_type) == TK_ARRAY

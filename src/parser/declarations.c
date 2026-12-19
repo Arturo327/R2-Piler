@@ -590,6 +590,13 @@ uint32_t parse_priv_method (Parser *p)
 	Token kw = p->curr;
 
 	advance(p);
+	int virt = 0;
+
+	if (contextual_kw(p->curr, "virtual")
+			&& parser_peek(p, 0).type == TOK_FN) {
+		virt = 1;
+		advance(p);
+	}
 	if (p->curr.type == TOK_ID && member_named(p->curr, "op", 2)) {
 		uint32_t member = parse_op_member(p);
 		uint8_t type = p->ast.nodes[member].type;
@@ -613,6 +620,7 @@ uint32_t parse_priv_method (Parser *p)
 	uint32_t fn = parse_fn_decl(p);
 
 	p->ast.nodes[fn].flags |= NODE_FLAG_PRIV;
+	if (virt) p->ast.nodes[fn].virt = 1;
 	return fn;
 }
 
@@ -620,8 +628,18 @@ static uint32_t parse_class_member (Parser *p)
 {
 	if (contextual_kw(p->curr, "priv")
 			&& (parser_peek(p, 0).type == TOK_FN
-				|| contextual_kw(parser_peek(p, 0), "op")))
+				|| contextual_kw(parser_peek(p, 0), "op")
+				|| (contextual_kw(parser_peek(p, 0), "virtual")
+					&& parser_peek(p, 1).type == TOK_FN)))
 		return parse_priv_method(p);
+	if (contextual_kw(p->curr, "virtual")
+			&& parser_peek(p, 0).type == TOK_FN) {
+		advance(p);
+		uint32_t fn = parse_fn_decl(p);
+
+		p->ast.nodes[fn].virt = 1;
+		return fn;
+	}
 	if (p->curr.type == TOK_FN) return parse_fn_decl(p);
 	if (p->curr.type == TOK_ID
 			&& (member_named(p->curr, "init", 4)
@@ -662,6 +680,15 @@ uint32_t parse_class (Parser *p)
 	if (consume(p, TOK_ID, "expected class name")) {
 		p->ast.nodes[node].str = p->prev.str;
 		p->ast.nodes[node].len = p->prev.len;
+	}
+	if (p->curr.type == TOK_LPAREN) {
+		advance(p);
+		uint16_t type_node;
+		TypeId base = parse_type(p, 0, node, &type_node);
+
+		p->ast.nodes[node].data_type = base;
+		p->ast.nodes[node].type_node = type_node;
+		consume(p, TOK_RPAREN, "expected ')' after the base class");
 	}
 	consume(p, TOK_LKEY, "expected '{' after the class name");
 

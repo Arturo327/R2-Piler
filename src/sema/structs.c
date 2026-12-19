@@ -30,6 +30,8 @@ typedef struct {
 	BitUnit *unit;
 	uint16_t *k;
 	uint32_t node;
+	uint64_t seed_off;
+	uint32_t seed_align;
 	int uni;
 	int packed;
 } StructLayout;
@@ -212,6 +214,37 @@ static void add_field (StructLayout *l, uint32_t idx, TypeId type, uint64_t off,
 	f->alt = l->alt;
 	f->bits = member_is_bitfield(s, idx) ? (uint8_t)m->sym : 0;
 	f->bit_off = (uint8_t)bit_off;
+	f->inherited = 0;
+	f->hidden = 0;
+	l->count++;
+}
+
+static void add_inherited_field (StructLayout *l, const StructField *src, uint64_t off)
+{
+	StructField *f = l->out + l->count;
+
+	*f = *src;
+	f->offset += (uint32_t)off;
+	f->inherited = 1;
+	l->count++;
+}
+
+static void add_vptr_field (StructLayout *l, TypeId owner)
+{
+	StructField *f = l->out + l->count;
+
+	f->name = "__r2_vptr";
+	f->len = 9;
+	f->offset = 0;
+	f->decl = types[owner].decl;
+	f->type = type_ptr_to(TYPE_VOID);
+	f->grp = 0;
+	f->alt = 0;
+	f->bits = 0;
+	f->bit_off = 0;
+	f->used = 1;
+	f->inherited = 0;
+	f->hidden = 1;
 	l->count++;
 }
 
@@ -290,8 +323,8 @@ static void place (StructLayout *l, uint32_t node)
 	uint16_t my_grp = l->grp;
 	uint16_t my_alt = l->alt;
 	uint16_t k = 0;
-	uint64_t off = 0;
-	uint32_t al = 1;
+	uint64_t off = l->seed_off;
+	uint32_t al = l->seed_align ? l->seed_align : 1;
 	BitUnit unit = { 0, 0, 0, (uint32_t)packed };
 	uint64_t *save_off = l->off;
 	uint32_t *save_al = l->al;
@@ -354,6 +387,35 @@ static void check_class_field_names (Sema *s, TypeId id)
 	}
 }
 
+static uint32_t layout_user_fields (const StructLayout *l)
+{
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < l->count; i++)
+		if (!l->out[i].hidden) n++;
+	return n;
+}
+
+static void layout_seed_parent (Sema *s, TypeId id, TypeId parent, StructLayout *l)
+{
+	Type *t = types + id;
+	Type *pt = types + parent;
+	uint64_t off = 0;
+	uint32_t align = 1;
+
+	if (t->has_vtable && !pt->has_vtable) {
+		add_vptr_field(l, id);
+		off = 8;
+		align = 8;
+	}
+	for (uint16_t i = 0; i < pt->field_count; i++)
+		add_inherited_field(l, pt->fields + i, off);
+	if (off + pt->size > l->seed_off) l->seed_off = off + pt->size;
+	if (pt->align > l->seed_align) l->seed_align = pt->align;
+	if (align > l->seed_align) l->seed_align = align;
+	(void)s;
+}
+
 static int layout_struct (Sema *s, TypeId id)
 {
 	Type *t = types + id;
@@ -364,22 +426,36 @@ static int layout_struct (Sema *s, TypeId id)
 
 	if (t->layout == 2) return 1;
 	if (t->layout != 0) return 0;
-
-	StructField *out = arena_alloc(s->arena, sizeof(StructField) * (count_fields(s, t->decl) + 1u));
-	if (t->kind == TK_CLASS) check_class_field_names(s, id);
 	t->layout = 1;
+	TypeId parent = t->kind == TK_CLASS ? type_canon(type_unconst_of(t->parent)) : 0;
+
+	if (parent && (parent >= type_count || type_kind(parent) != TK_CLASS))
+		parent = 0;
+	if (parent && !layout_struct(s, parent)) {
+		t->layout = 3;
+		return 0;
+	}
+	uint32_t cap = count_fields(s, t->decl) + (parent ? types[parent].field_count : 0) + 2u;
+	StructField *out = arena_alloc(s->arena, sizeof(StructField) * cap);
+	if (t->kind == TK_CLASS) check_class_field_names(s, id);
 	StructLayout l = {
 		.s = s, .out = out,
 		.grp = grp, .alt = alt,
 		.groups = groups,
 		.record = 1
 	};
+	if (parent) layout_seed_parent(s, id, parent, &l);
+	else if (t->has_vtable) {
+		add_vptr_field(&l, id);
+		l.seed_off = 8;
+		l.seed_align = 8;
+	}
 	place(&l, t->decl);
 	uint32_t count = l.count;
 	uint64_t size = l.size;
 	uint32_t align = l.align;
 
-	if (!count && s->err->err_count == errs)
+	if (!layout_user_fields(&l) && s->err->err_count == errs)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + t->decl),
 				"%s '%s' must have at least one field",
 				t->kind == TK_CLASS ? "class" : "struct", t->name);
@@ -394,6 +470,77 @@ static int layout_struct (Sema *s, TypeId id)
 	bind_struct_type(id, out, (uint16_t)count, (uint32_t)size, align);
 	t->layout = 2;
 	return 1;
+}
+
+static int class_declares_virtual (Sema *s, uint32_t decl)
+{
+	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+			m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type == NODE_FN_DEC && fn->virt) return 1;
+	}
+	return 0;
+}
+
+static void prepare_class_one (Sema *s, uint32_t idx, uint8_t *state)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (n->type != NODE_CLASS_DEC || n->sym == NO_SYMBOL) return;
+	TypeId id = s->table.symbols[n->sym].type;
+
+	if (id == TYPE_ERROR || id >= type_count) return;
+	if (state[id] == 2) return;
+	if (state[id] == 1) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"circular inheritance involving class '%s'", types[id].name);
+		types[id].parent = 0;
+		state[id] = 2;
+		return;
+	}
+	state[id] = 1;
+	TypeId parent = 0;
+
+	if (n->type_node != NO_TYPE_NODE) {
+		TypeId got = resolve_type_node(s, n);
+
+		got = got == TYPE_ERROR ? TYPE_ERROR
+				: type_canon(type_unconst_of(got));
+		if (got != TYPE_ERROR && got == id)
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"class '%s' cannot inherit from itself", types[id].name);
+		else if (got != TYPE_ERROR && type_kind(got) != TK_CLASS)
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"class '%s' can only inherit from a class, not %s",
+					types[id].name, type_display_name(got));
+		else if (got != TYPE_ERROR) parent = got;
+	}
+	n = s->ast->nodes + idx;
+	n->data_type = id;
+	types[id].parent = parent;
+	if (parent) types[parent].used = 1;
+	if (parent) {
+		uint32_t pdecl = types[parent].decl;
+
+		if (pdecl < s->ast->count) prepare_class_one(s, pdecl, state);
+		parent = types[id].parent;
+	}
+	types[id].has_vtable = (parent && types[parent].has_vtable)
+			|| class_declares_virtual(s, idx);
+	state[id] = 2;
+}
+
+void sema_prepare_classes (Sema *s)
+{
+	uint8_t *state = arena_alloc(s->arena, type_count + 1u);
+
+	memset(state, 0, type_count + 1u);
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		if (s->ast->nodes[idx].type != NODE_CLASS_DEC) continue;
+		prepare_class_one(s, idx, state);
+	}
 }
 
 void sema_layout_structs (Sema *s)

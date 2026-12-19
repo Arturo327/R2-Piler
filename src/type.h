@@ -71,6 +71,8 @@ typedef struct StructField {
 	uint8_t bits;
 	uint8_t bit_off;
 	uint8_t used;
+	uint8_t inherited;
+	uint8_t hidden;
 } StructField;
 
 typedef struct TypeDesc {
@@ -98,6 +100,9 @@ typedef struct TypeDesc {
 	uint8_t broken;
 	uint8_t is_union;
 	uint8_t is_packed;
+	uint8_t has_vtable;
+	TypeId parent;
+	uint16_t vtable_count;
 
 	TypeId *params;
 	TypeId *rets;
@@ -150,5 +155,6 @@ int type_is_float (TypeId id);
 TypeId type_canon (TypeId id);
 TypeId type_repr (TypeId id);
 TypeId type_ptr_repr (TypeId id);
+int type_class_offset (TypeId derived, TypeId base, uint32_t *off);
 
 #endif

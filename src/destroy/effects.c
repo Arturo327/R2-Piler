@@ -9,18 +9,10 @@
 
 static uint32_t class_destroy_scan (Destroyer *d, TypeId cls)
 {
-	AST *ast = d->ir->ast;
-	uint32_t decl = types[cls].decl;
+	uint32_t node = class_destroy_node(d->sema, cls);
 
-	if (decl >= ast->count) return NO_SYMBOL;
-	for (uint32_t m = ast->nodes[decl].child; m != NO_NODE; m = ast->nodes[m].next_bro) {
-		ASTNode *fn = ast->nodes + m;
-
-		if (fn->type == NODE_FN_DEC && (fn->flags & NODE_FLAG_DESTROY)
-				&& fn->sym != NO_SYMBOL)
-			return fn->sym;
-	}
-	return NO_SYMBOL;
+	if (node == NO_NODE) return NO_SYMBOL;
+	return d->sema->ast->nodes[node].sym;
 }
 
 uint32_t class_destroy_sym (Destroyer *d, TypeId cls)

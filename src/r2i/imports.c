@@ -138,6 +138,12 @@ static void collect_decl (R2i *r, ASTNode *n, uint8_t *seen)
 		AST *ast = r->ir->ast;
 
 		collect_fields(r, n, seen);
+		if (n->sym != NO_SYMBOL) {
+			TypeId id = r->ir->symtab->symbols[n->sym].type;
+
+			if (id != TYPE_ERROR && types[id].parent)
+				mark_type(r, types[id].parent, seen);
+		}
 		for (uint32_t c = n->child; c != NO_NODE; c = ast->nodes[c].next_bro)
 			if (ast->nodes[c].type == NODE_FN_DEC
 					&& !(ast->nodes[c].flags & NODE_FLAG_PRIV))

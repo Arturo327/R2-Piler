@@ -163,13 +163,30 @@ static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint1
 	}
 }
 
+static int cand_shadows (Sema *s, const CandList *l, uint32_t decl)
+{
+	for (uint32_t i = 0; i < l->count; i++)
+		if (class_method_sig_equal(s, l->items[i].decl, decl)) return 1;
+	return 0;
+}
+
 static void collect_class_cands (Sema *s, TypeId cls, const char *name, uint16_t len, CandList *l)
 {
-	uint32_t node = class_method_node_at(s, cls, name, len, NO_NODE);
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
 
-	while (node != NO_NODE) {
-		cand_push(l, s, s->ast->nodes[node].sym);
-		node = class_method_node_at(s, cls, name, len, node);
+		if (decl == NO_NODE) return;
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+
+			if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_METHOD)) continue;
+			if (fn->op != OP_NONE || fn->sym == NO_SYMBOL) continue;
+			if (fn->len != len || memcmp(fn->str, name, len)) continue;
+			if (cand_shadows(s, l, m)) continue;
+			cand_push(l, s, fn->sym);
+		}
+		cls = class_parent_of(cls);
 	}
 }
 
@@ -815,31 +832,56 @@ int sema_pre_arg_type (Sema *s, uint32_t node, TypeId *out)
 
 static void collect_class_ops (Sema *s, TypeId cls, uint8_t op, CandList *l)
 {
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
+
+		if (decl == NO_NODE) return;
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+
+			if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+			if (fn->sym == NO_SYMBOL) continue;
+			if (cand_shadows(s, l, m)) continue;
+			cand_push(l, s, fn->sym);
+		}
+		cls = class_parent_of(cls);
+	}
+}
+
+static int class_has_own_init (Sema *s, TypeId cls)
+{
 	uint32_t decl = class_decl_node(s, cls);
 
-	if (decl == NO_NODE) return;
+	if (decl == NO_NODE) return 0;
 	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
 			m = s->ast->nodes[m].next_bro) {
 		ASTNode *fn = s->ast->nodes + m;
 
-		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
-		if (fn->sym == NO_SYMBOL) continue;
-		cand_push(l, s, fn->sym);
+		if (fn->type == NODE_FN_DEC && (fn->flags & NODE_FLAG_INIT)
+				&& fn->sym != NO_SYMBOL) return 1;
 	}
+	return 0;
 }
 
 static void collect_class_inits (Sema *s, TypeId cls, CandList *l)
 {
-	uint32_t decl = class_decl_node(s, cls);
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
 
-	if (decl == NO_NODE) return;
-	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
-			m = s->ast->nodes[m].next_bro) {
-		ASTNode *fn = s->ast->nodes + m;
+		if (decl == NO_NODE) return;
+		int own = class_has_own_init(s, cls);
 
-		if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_INIT)) continue;
-		if (fn->sym == NO_SYMBOL) continue;
-		cand_push(l, s, fn->sym);
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+
+			if (fn->type != NODE_FN_DEC || !(fn->flags & NODE_FLAG_INIT)) continue;
+			if (fn->sym == NO_SYMBOL) continue;
+			cand_push(l, s, fn->sym);
+		}
+		if (own) return;
+		cls = class_parent_of(cls);
 	}
 }
 

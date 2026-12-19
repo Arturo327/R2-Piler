@@ -52,6 +52,21 @@ static int decay_to_ptr_ok (TypeId elem, TypeId to)
 	return sema_const_compat(elem, base);
 }
 
+static int class_ptr_upcast (TypeId from, TypeId to)
+{
+	if (type_kind(from) != TK_PTR || type_kind(to) != TK_PTR) return 0;
+	TypeId fb = type_unconst_of(types[from].base);
+	TypeId tb = type_unconst_of(types[to].base);
+	TypeId fc = type_canon(fb);
+	TypeId tc = type_canon(tb);
+
+	if (type_kind(fc) != TK_CLASS || type_kind(tc) != TK_CLASS) return 0;
+	if (type_is_const(types[from].base) && !type_is_const(types[to].base))
+		return 0;
+	uint32_t off;
+	return type_class_offset(fc, tc, &off);
+}
+
 static int ptr_cast_ok (TypeId from, TypeId to)
 {
 	TypeId fb = types[from].base;
@@ -100,7 +115,7 @@ int sema_implicit_cast_ok (TypeId from, TypeId to)
 	if (from_kind == TK_STRUCT || from_kind == TK_CLASS
 			|| to_kind == TK_STRUCT || to_kind == TK_CLASS) return 0;
 	if (from_kind == TK_PTR && to_kind == TK_PTR)
-		return ptr_cast_ok(from, to);
+		return class_ptr_upcast(from, to) || ptr_cast_ok(from, to);
 	if (from_kind == TK_PTR || to_kind == TK_PTR) return 0;
 	if (type_is_nominal(from) || type_is_nominal(to)) return 0;
 

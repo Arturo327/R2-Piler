@@ -205,6 +205,9 @@ TypeId add_type (const char *name, uint16_t len, TypeKind kind, TypeId base)
 	t->layout = 0;
 	t->is_union = 0;
 	t->is_packed = 0;
+	t->has_vtable = 0;
+	t->parent = 0;
+	t->vtable_count = 0;
 	t->params = NULL;
 	t->rets = NULL;
 	t->param_count = 0;
@@ -528,6 +531,9 @@ void types_refresh_const (void)
 		types[id].layout = types[p].layout;
 		types[id].is_union = types[p].is_union;
 		types[id].is_packed = types[p].is_packed;
+		types[id].has_vtable = types[p].has_vtable;
+		types[id].parent = types[p].parent;
+		types[id].vtable_count = types[p].vtable_count;
 		types[id].variants = types[p].variants;
 		types[id].variant_count = types[p].variant_count;
 		member_tabs[id] = member_tabs[p];
@@ -866,4 +872,26 @@ TypeId type_ptr_repr (TypeId id)
 
 	if (types_frozen && id < TYPE_MAX) ptr_cache[id] = result;
 	return result;
+}
+
+int type_class_offset (TypeId derived, TypeId base, uint32_t *off)
+{
+	TypeId cur = type_canon(type_unconst_of(derived));
+	TypeId want = type_canon(type_unconst_of(base));
+	uint32_t total = 0;
+
+	for (int i = 0; i < TYPE_MAX; i++) {
+		if (cur == want) {
+			*off = total;
+			return 1;
+		}
+		if (type_kind(cur) != TK_CLASS || cur >= type_count) return 0;
+		TypeId parent = type_canon(type_unconst_of(types[cur].parent));
+
+		if (parent == cur || parent >= type_count
+				|| type_kind(parent) != TK_CLASS) return 0;
+		if (types[cur].has_vtable && !types[parent].has_vtable) total += 8;
+		cur = parent;
+	}
+	return 0;
 }

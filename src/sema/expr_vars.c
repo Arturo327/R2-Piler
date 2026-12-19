@@ -1,6 +1,8 @@
 #include "sema/common.h"
 #include "sema/expr_internal.h"
 
+#include <string.h>
+
 TypeId check_literal (Sema *s, uint32_t idx)
 {
 	ASTNode *n = &s->ast->nodes[idx];
@@ -85,6 +87,10 @@ static TypeId check_fn_value (Sema *s, uint32_t idx, uint32_t sym)
 TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs, TypeId want)
 {
 	ASTNode *n = s->ast->nodes + idx;
+
+	if (n->type == NODE_ID && n->len == 5 && memcmp(n->str, "super", 5) == 0
+			&& s->curr_class != TYPE_ERROR)
+		return check_super_expr(s, idx);
 	uint32_t sym_idx = sema_lookup(s, n->str, n->len);
 
 	if (sym_idx == NO_SYMBOL) {

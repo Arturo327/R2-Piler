@@ -127,11 +127,11 @@ está la referencia completa.
 
 #### Sentencias, funciones y módulos
 
-- Sentencias: `if`/`elif`/`else`, `while`/`for` con `else` opcional (salida natural), `for`
-  (C-style y por índice sobre arrays/slices), `break`/`continue` (también con nivel: `break N`,
-  `continue N`), `switch` con `case`/`default`, `static var`/`static arr` dentro de funciones,
-  la multi-asignación `a, b = f();` y el ternario `?:` como expresión. Ver el punto 5 y el punto
-  6.
+- Sentencias: `if`/`elif`/`else`, `while`/`do`-`while`/`for` con `else` opcional (salida
+  natural), `for` (C-style y por índice sobre arrays/slices), `break`/`continue` (también con
+  nivel: `break N`, `continue N`), `switch` con `case`/`default`, `static var`/`static arr`
+  dentro de funciones, la multi-asignación `a, b = f();` y el ternario `?:` como expresión. Ver
+  el punto 5 y el punto 6.
 - Funciones solo a nivel top-level, con parámetros por valor o por referencia (`&T`), un
   parámetro variádico final opcional (`fn f (fmt : ptr i8, rest : ...i64)`, que dentro de la
   función es un slice `i64[]`, más `...any` para valores heterogéneos), *spread* de un slice en
@@ -178,7 +178,7 @@ Keywords (una palabra clave nunca puede usarse como identificador):
 ```
 fn  if    for    arr   i8   u8   i16  u16  i32  u32
 i64  u64   f32  f64  var   char  elif  else  void
-while  return  as  enum  extern  export
+while  do  return  as  enum  extern  export
 break  continue  switch  static
 ptr  NULL  sizeof  struct  union  packed
 alignof  offsetof  import  any
@@ -1292,8 +1292,8 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
 ### 3.7 Clases y métodos
 
 Una **clase** es un struct con funciones miembro, un **inicializador** y un **destructor**
-opcionales, y operadores sobrecargables (`op`). Una clase se construye con `Clase(args)` (o se
-deja sin inicializar), nunca con un literal `{...}`.
+opcionales, operadores sobrecargables (`op`) y herencia simple opcional. Una clase se construye
+con `Clase(args)` (o se deja sin inicializar), nunca con un literal `{...}`.
 
 ```r2
 class Caja {
@@ -1330,9 +1330,11 @@ class Vec {
 }
 ```
 
-- **Declaración**: `class Nombre { ... }` solo a nivel top-level.
+- **Declaración**: `class Nombre { ... }` o `class Nombre(Base) { ... }` solo a nivel
+  top-level.
   - El nombre es obligatorio y compite con structs, uniones, enums, tipos, variables y
     funciones.
+  - La base opcional debe ser una clase y no puede formar ciclos (ver «Herencia de clases»).
   - Una clase es un tipo `TK_CLASS` con el mismo layout y la misma ABI que un struct: admite
     campos con tipo, bitfields, structs anidados, `sizeof`, `alignof`, copia por valor,
     punteros, arrays y un `init` opcional.
@@ -1448,7 +1450,7 @@ class Vec {
     no hay fallback a `+=`; si faltan, error (`class 'X' has no operator '++'`).
   - Estos operadores mutan a través de `self` y no se componen con el valor de la expresión.
 - **Valor de verdad (condiciones)**: un valor de clase puede usarse como condición en
-  `if`/`elif`/`while`/`for`/`?:` y como operando de `&&`/`||`.
+  `if`/`elif`/`while`/`do`-`while`/`for`/`?:` y como operando de `&&`/`||`.
   - El compilador prefiere `c != 0` (si hay una sobrecarga de `op !=` con un operando entero),
     después `!(c == 0)` (con una de `op ==`) y por último `!(!c)` (con `op !`); los operadores
     de comparación deben devolver `i64`, que se interpreta como «distinto de cero».
@@ -1566,6 +1568,117 @@ class Vec {
     despacho inverso y `priv op`) y el destructor dentro de `delete` también.
   - Los métodos no-`priv`, incluido `init`/`destroy`, no disparan el warning de no usados; los
     `priv` sí cuando la clase se usa.
+
+#### Herencia de clases
+
+> **Idea clave:** una clase puede heredar de una sola clase base los campos, métodos,
+> operadores, `init` y `destroy`; `virtual` y `super` permiten reemplazar y llamar a la base.
+
+```r2
+class Animal {
+	name : i64;
+
+	init (self, name : i64) { self.name = name; }
+
+	virtual fn speak (self) : i64 { return self.name; }
+
+	fn base_name (self) : i64 { return self.name; }
+}
+
+class Dog(Animal) {
+	breed : i64;
+
+	init (self, name : i64, breed : i64) {
+		super(name);
+		self.breed = breed;
+	}
+
+	fn speak (self) : i64 { return super.speak() + self.breed; }
+}
+
+pub fn main () : i64 {
+	var d : Dog = Dog(3, 4);
+	var a : ptr Animal = $d;
+	return a.speak() + d.speak() + d.base_name();
+}
+```
+
+El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` devuelve 7 y
+`d.base_name()`, heredado con `self` apuntando a la parte `Animal`, devuelve 3.
+
+- **Base y layout**: `class D(B)` solo admite una base (`B` debe ser una clase).
+  - `class 'X' cannot inherit from itself`, `class 'X' can only inherit from a class, not T`
+    y `circular inheritance involving class 'X'` son los errores de base inválida.
+  - Los campos de la base se colocan primero y se copian al layout de la derivada; `sizeof`,
+    `alignof`, copia por valor y comparación por campos los incluyen.
+  - Un campo con el mismo nombre que uno de la base es error (`duplicate field 'x'`).
+  - Si la cadena de herencia tiene algún método `virtual`, la clase lleva un puntero oculto de
+    vtable de 8 bytes en el offset 0; una clase sin virtuales conserva el layout de struct.
+  - Si la base no tiene vtable y la derivada introduce uno, la parte de la base queda en el
+    offset 8; el compilador ajusta los punteros al convertir `ptr D` en `ptr B` y al usar
+    `super`.
+- **Miembros heredados**: la derivada hereda campos, métodos, operadores (`op`, `op =`,
+  `op []`, ...), `init` y `destroy`.
+  - Un método de la derivada con la misma firma que uno virtual de la base lo sobrescribe
+    aunque no repita `virtual`; con otros parámetros convive como sobrecarga (el punto 8.3).
+  - Si el método de la base no era virtual, una misma firma en la derivada la oculta para la
+    derivada y sigue siendo accesible con `super.m(...)` o `Base::m(...)`.
+  - Los campos y métodos de la base se acceden desde fuera igual que los propios (`d.campo`,
+    `d.metodo(...)`); `priv` sigue limitando el acceso a la clase que lo declara.
+- **Despacho virtual**: `virtual fn m(self, ...)` abre una ranura de la vtable.
+  - Una llamada `x.m(...)` a un método virtual carga la vtable del objeto y llama a la
+    implementación de su tipo dinámico; `Base::m(...)` y `super.m(...)` son llamadas directas.
+  - Solo son virtuales los métodos normales con `self`; un operador, `init`, `destroy` o un
+    método asociado no admiten `virtual` (`a virtual method must be a normal method with
+    'self' as its first parameter`).
+  - `priv` no se admite en métodos virtuales ni en los que los sobrescriben (`a virtual method
+    cannot be private`, `a method overriding a virtual method cannot be private`).
+  - Los métodos virtuales no admiten parámetros variádicos tipados ni valores por defecto
+    (`a virtual method cannot have typed variadic parameters`, `a virtual method cannot have
+    default arguments`).
+  - La firma de una sobrescritura debe coincidir en parámetros y tipo de retorno (`virtual
+    method 'm' has a different return type from the base method it overrides`).
+  - No hay RTTI ni herencia múltiple; el `vptr` oculto no se puede usar por nombre.
+- **Inicialización**: la base se construye antes que los campos propios.
+  - Dentro de `init`, `super(args)` llama al `init` de la base sobre la parte base de `self`
+    y sobrecarga igual que `Clase(args)` (solo puede aparecer en un `init`; en otro sitio es
+    `'super(...)' is only valid inside an initializer`).
+  - Si la derivada declara `init` y no escribe `super(...)`, se llama automáticamente al
+    `init` de la base si se puede invocar sin argumentos (contando valores por defecto); si
+    exige argumentos es error (`the initializer of class 'D' must call 'super(...)' because
+    the initializer of 'B' requires arguments`).
+  - Si la base no tiene `init`, no se llama nada; si la derivada no declara `init`, hereda los
+    `init` de la base (seleccionados por sobrecarga).
+  - Si `super(...)` se usa sobre una base sin `init` es error (`base class 'B' has no
+    initializer`).
+  - La construcción en un destino fresco (`var`, global, `static`, `new`, `reset`, retorno)
+    inicializa el `vptr` de la clase derivada y pasa la dirección correcta al `init`
+    heredado.
+- **Destrucción**: derivada y base se destruyen en orden inverso a la construcción.
+  - El `destroy` de la derivada ejecuta su cuerpo y después llama al `destroy` de la base;
+    con varios niveles la cadena se recorre de abajo arriba.
+  - Si la derivada no declara `destroy`, hereda el de la base (con el ajuste de puntero que
+    corresponda).
+  - Un `destroy` que no toma `self` no puede destruir una base cuyo `destroy` sí lo toma
+    (`destructor of class 'D' needs 'self' to destroy base class 'B'`).
+  - `drop`, `delete`, `reset` y la destrucción automática usan la cadena completa, también en
+    clases importadas.
+- **`super`**: solo existe dentro de métodos, `init` y `destroy` con `self` de una clase
+  derivada.
+  - `super` como expresión tiene tipo `ptr Base` y apunta a la parte base de `self`
+    (`'super' is only available in a derived class`, `'super' is only available in a method
+    with 'self'`).
+  - `super.campo` accede a un campo de la base; `super.metodo(...)` llama estáticamente a la
+    implementación de la base sin despacho virtual.
+  - En funciones asociadas (sin `self`) no existe `super`.
+- **Conversión de punteros**: `ptr D` se convierte implícitamente en `ptr B` cuando `B` es
+  base de `D` (en asignaciones, argumentos, retornos, comparaciones y casts explícitos),
+  ajustando el offset si la parte base no está en 0.
+  - Un valor de clase derivada no se convierte implícitamente en valor de la clase base; solo
+    los punteros son polimórficos.
+- **Exportación e imports**: `pub class`/`export class` conservan base, `virtual` y los
+  métodos necesarios en el `.r2i`; el header C/C++ aplana los campos y métodos heredados y
+  expone el campo oculto del `vptr` para conservar el layout.
 
 ### 3.8 La vida de un valor propio: destrucción automática y `defer`
 
@@ -2046,22 +2159,34 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   - `init`: declaración `var` (con su `;`), expresión, o vacía.
   - `cond`: expresión o vacía (vacía = verdadero: `for(;;)` es un bucle infinito válido).
   - `updt`: una o varias expresiones separadas por comas (ej. `i++, j--`), o vacía.
-- **`break;` / `continue;` / `break N;` / `continue N;`** — solo dentro de un `while` o un
-  `for`; fuera de un bucle es error (`'break' is only valid inside a loop`, `'continue' is only
-  valid inside a loop`).
+- `do body while (cond) [ else body ]` — el cuerpo se ejecuta **al menos una vez** y `cond` se
+  evalúa **después** de cada iteración.
+  - Sin `else`, el `;` tras `)` es obligatorio: `do body while (cond);`.
+  - Con `else`, no se escribe `;` entre `)` y `else`: `do body while (cond) else body`.
+  - `continue` salta a evaluar `cond` (no al inicio del cuerpo); `break` sale del bucle.
+  - El `else` funciona como en `while`/`for` (ver abajo) y un `break` lo salta.
+  - El cuerpo sin bloque abre un scope propio y `cond` está fuera de ese scope: no ve las
+    variables declaradas dentro del cuerpo.
+  - En el análisis de retorno (el punto 8) garantiza retorno si ningún `break` sale del bucle y,
+    además, el cuerpo garantiza, `cond` es constante verdadera o el `else` garantiza.
+- **`break;` / `continue;` / `break N;` / `continue N;`** — solo dentro de un `while`, un
+  `do`-`while` o un `for`; fuera de un bucle es error (`'break' is only valid inside a loop`,
+  `'continue' is only valid inside a loop`).
   - `N` es siempre un **literal entero** (por defecto `1`) y cuenta los bucles desde el más
     interno: `break 2` sale de dos bucles y `continue 2` abandona el bucle interno y continúa el
-    siguiente (en un `for`, por su update).
+    siguiente (en un `for`, por su update; en un `do`-`while`, por su condición).
   - `N = 0` es error (`'break 0' is invalid; the loop level must be at least 1`) y un nivel
     mayor que el anidamiento también (`'break 2' exceeds the 1 enclosing loop`).
-  - En un `for`, `continue` ejecuta el **update** antes de volver a la condición.
+  - En un `for`, `continue` ejecuta el **update** antes de volver a la condición; en un
+    `do`-`while`, salta a la condición.
   - El `for` por índice se desazucara a bucles anidados, así que cada nivel sintético cuenta
     como un bucle real: `break` dentro de `for (i, j : m)` rompe solo el bucle de `j` y hay que
     usar `break 2` para salir de la matriz.
-  - Un `break` que sale de un bucle invalida la garantía de retorno de `while (1)`/`for (;;)`
-    (el punto 8), y el código que sigue a un salto en el mismo bloque avisa (`code will never be
-    executed`).
-- **`else` en bucles**: `while (cond) body else body` y `for (...) body else body`.
+  - Un `break` que sale de un bucle invalida la garantía de retorno de `while (1)`,
+    `do ... while (1)` o `for (;;)` (el punto 8), y el código que sigue a un salto en el mismo
+    bloque avisa (`code will never be executed`).
+- **`else` en bucles**: `while (cond) body else body`, `do body while (cond) else body` y
+  `for (...) body else body`.
   - Se ejecuta **solo** cuando el bucle termina de forma natural, es decir, cuando su condición
     se vuelve falsa.
   - Un `break` —también `break N` que salga de este bucle— y un `continue N` (N > 1) que lo
@@ -2241,7 +2366,8 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
 
 ## 7. Scopes y variables
 
-- Cada bloque `{}` abre un scope. Los cuerpos de `if`/`while`/`for` sin bloque abren un scope propio.
+- Cada bloque `{}` abre un scope. Los cuerpos de `if`/`while`/`do`-`while`/`for` sin bloque
+  abren un scope propio.
 - Redeclarar un nombre **en el mismo scope** es error. Shadowing de scopes exteriores está permitido.
 - Una `static` sigue las reglas de scope del nombre (shadowing incluido) pero su
   **almacenamiento es único por declaración** y se inicializa una sola vez, antes de los
@@ -2255,7 +2381,8 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
 - El análisis de "asignada" es conservador y sensible al flujo: una variable cuenta como
   asignada si tiene init, si es parámetro, si se le asignó antes en el mismo flujo
   incondicional, o si **todas** las ramas de un `if`/`elif`/`else` la asignan (un `if` sin
-  `else` no cuenta; lo asignado dentro de un `while`/`for` tampoco escapa del cuerpo).
+  `else` no cuenta; lo asignado dentro de un `while`/`do`-`while`/`for` tampoco escapa del
+  cuerpo).
   - En otro caso la lectura emite el warning (`'x' is used without being assigned`).
   - El cuerpo de un `if` con condición siempre-true se trata como incondicional.
 - **Local no leída**: una local que nunca se lee emite un **warning** (`unused variable 'x'`) al
@@ -2269,16 +2396,16 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   **warning** (`value assigned to 'x' is not used`) en el punto del init o de la asignación:
   `var x : i32 = 7; x = 6; return x;` advierte sobre el `7`.
   - Una lectura de la variable anula el seguimiento pendiente; entrar en una región condicional
-    (cuerpo de un `if` con condición no constante, `elif`/`else`, cuerpo de `while`/`for`, RHS
-    de `&&`/`||`) o volver de una bifurcación lo descarta, de modo que el análisis solo puede
-    omitir avisos, nunca inventarlos.
+    (cuerpo de un `if` con condición no constante, `elif`/`else`, cuerpo de
+    `while`/`do`-`while`/`for`, RHS de `&&`/`||`) o volver de una bifurcación lo descarta, de
+    modo que el análisis solo puede omitir avisos, nunca inventarlos.
   - No se aplica a globales ni a variables cuya dirección se toma (`$x`).
   - Si la variable nunca se lee, se emite solo el warning de local no leída.
 - **`NULL` conocido**: análisis conservador y sensible al flujo, análogo al de "asignada": un
   puntero es conocido `NULL` si su init o su última asignación incondicional fue `NULL` y todos
   los caminos vivos llegan con `NULL` (un `if`/`elif`/`else` lo conserva solo si **todas** las
-  ramas asignan `NULL`; un `if` sin `else`, un `while`/`for` o el RHS de `&&`/`||` no lo
-  conservan).
+  ramas asignan `NULL`; un `if` sin `else`, un `while`/`do`-`while`/`for` o el RHS de `&&`/`||`
+  no lo conservan).
   - Cualquier otra escritura (incluida una copia `p = q`) lo pierde.
   - Solo alimenta el warning de desreferencia nula (el punto 3); nunca es un error.
 
@@ -2433,10 +2560,11 @@ pub fn main () : i64 {
   - Un `return` garantiza.
   - Un bloque garantiza si alguno de sus statements garantiza.
   - Un `if` garantiza solo si tiene `else` final y todas las ramas (then/elif/else) garantizan.
-  - `while`/`for` garantizan si **ningún `break` sale de ese bucle** y, además, (a) su condición
-    es constante verdadera (`while (1)`, `for (;;)`) o (b) su `else` garantiza. Sin break, un
-    bucle con condición no constante solo puede salir por el `else`. Si un `break` sale del
-    bucle, nunca garantizan.
+  - `while`/`do`-`while`/`for` garantizan si **ningún `break` sale de ese bucle** y, además, (a)
+    su condición es constante verdadera (`while (1)`, `do ... while (1)`, `for (;;)`) o (b) su
+    `else` garantiza. En un `do`-`while` también garantiza si el **cuerpo** garantiza, porque se
+    ejecuta al menos una vez. Sin break, un bucle con condición no constante solo puede salir por
+    el `else`. Si un `break` sale del bucle, nunca garantizan.
 
 ### 8.1 `extern` (interoperabilidad con C)
 
@@ -2896,15 +3024,15 @@ edita a mano.
 
 ## 10. Condiciones
 
-- Toda condición (`if`, `elif`, `while`, `for`) es una expresión de tipo no-`void` (un cast vale como condición: `if (x as i64)` es válido si `x` no es `void`).
+- Toda condición (`if`, `elif`, `while`, `do`-`while`, `for`) es una expresión de tipo no-`void` (un cast vale como condición: `if (x as i64)` es válido si `x` no es `void`).
 - Cualquier valor **distinto de cero es verdadero**; cero es falso.
 - Un **puntero** (y `NULL`) es una condición válida: `if (p)` es falso si `p` es `NULL`. `NULL`
   es una constante, así que advierte (`condition is always false`). Un **literal string** no es
   una condición válida (`expression with resulting type string is not valid as a condition`).
 - La cond vacía de `for` cuenta como verdadera.
 - Una condición constante (literal o expresión plegada a literal, también tras un cast: `if
-  (1)`, `if (0)`, `if (1 == 1)`, `while (0)`) emite un **warning** (`condition is always true` /
-  `condition is always false`). La cond vacía de `for` no advierte.
+  (1)`, `if (0)`, `if (1 == 1)`, `while (0)`, `do ... while (0)`) emite un **warning**
+  (`condition is always true` / `condition is always false`). La cond vacía de `for` no advierte.
 
 ---
 
@@ -3052,10 +3180,10 @@ enum_val       = IDENT [ "=" expr ] ;
 type_decl      = "type" IDENT "=" type ";" ;
 newtype_decl   = "newtype" IDENT "=" type ";" ;
 struct_decl    = [ "packed" ] ( "struct" | "union" ) IDENT "{" { field_decl | struct_decl } "}" [ ";" ] ;
-class_decl     = "class" IDENT "{" { field_decl | struct_decl | method_decl
+class_decl     = "class" IDENT [ "(" type ")" ] "{" { field_decl | struct_decl | method_decl
                                    | init_decl | destroy_decl | op_decl
                                    | priv_op_decl } "}" [ ";" ] ;
-method_decl    = [ "priv" ] fn_decl ;
+method_decl    = [ "priv" ] [ "virtual" ] fn_decl ;
 priv_op_decl   = "priv" op_decl ;
 init_decl      = "init" "(" "self" [ "," param { "," param } ] ")" block ;
 destroy_decl   = "destroy" "(" [ "self" ] ")" block ;
@@ -3067,8 +3195,8 @@ op_token       = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">"
 field_decl     = IDENT ":" ( bitfield_type | type [ ":" INT_LIT ] ) ";" ;
 bitfield_type  = ( "u" | "i" ) INT_LIT ;
 block          = "{" { statement } "}" ;
-statement      = var_decl | arr_decl | static_decl | block | if_stmt | while_stmt | for_stmt
-               | switch_stmt
+statement      = var_decl | arr_decl | static_decl | block | if_stmt | while_stmt
+               | do_stmt | for_stmt | switch_stmt
                | "return" [ expr { "," expr } ] ";"
                | jump_stmt
                | multi_assign
@@ -3092,6 +3220,7 @@ if_stmt        = "if" "(" expr ")" statement
                  { "elif" "(" expr ")" statement }
                  [ "else" statement ] ;
 while_stmt     = "while" "(" expr ")" statement [ "else" statement ] ;
+do_stmt        = "do" statement "while" "(" expr ")" ( ";" | "else" statement ) ;
 switch_stmt    = "switch" "(" expr ")" "{" { case_clause | default_clause } "}" ;
 case_clause    = "case" "(" expr { "," expr } ")" statement ;
 default_clause = "default" statement ;
@@ -3210,7 +3339,7 @@ Notas:
 - Los bitfields se escriben con el ancho (`u8 : 3`) o con un entero sin keyword (`u3`, `i5`,
   ...);
 - `uN`/`iN` son identificadores, no keywords.
-- Un `else` tras un `while`/`for` pertenece al bucle o `if` más interno que lo pueda consumir:
+- Un `else` tras un `while`/`do`-`while`/`for` pertenece al bucle o `if` más interno que lo pueda consumir:
   si el cuerpo es un `if`, lo consume ese `if`; si es otro bucle, ese bucle.
 - `any` es un tipo builtin (el punto 3.4) y no puede usarse como identificador;
 - `module` sí puede (es contextual, el punto 2.2), igual que el resto de keywords contextuales.
@@ -3232,7 +3361,8 @@ Notas:
   acepta un `IDENT` en un `type` (incluidos `ptr`, arrays, firmas `fn` y casts), en expresiones
   (`m::f(...)`, `m::g`, `m::E.Var`, `$m::g`, `sizeof(m::T)`) y en `import`/`from`
   (`std::math::abs`, `from std::math import abs`).
-- `class_decl` (el punto 3.7) acepta campos como un struct, structs anidados, métodos `fn`, y
+- `class_decl` (el punto 3.7) acepta una base opcional `(Tipo)`, campos como un struct, structs
+  anidados, métodos `fn` (con `virtual` contextual delante dentro de la clase) y
   las formas contextuales `init (...) { }`, `destroy (...) { }` y `op <operador> (...) : type {
   }` (solo dentro de una clase;
 - `init`/`destroy` solo si el identificador va seguido de `(`, y `op` solo si va seguido de un
@@ -3240,6 +3370,9 @@ Notas:
 - En `op_decl` no hay defaults ni variádicos: unario (`-`, `!`, `~`, `++`, `--`) = solo `self`,
   binario (incluidos `=` y los compuestos) = `self` y un operando, `[]` = `self` y uno o más
   índices enteros; el retorno es obligatorio y `priv` puede preceder a `op` igual que a `fn`.
+- `super` y `virtual` son palabras contextuales: `virtual` solo introduce un método dentro de
+  una clase y `super` solo tiene significado como expresión, receptor o llamada `super(...)`
+  dentro de métodos, `init` y `destroy` con `self` de una clase derivada (el punto 3.7).
 - Solo el primer parámetro de un método, del `init` o del `destroy` puede ser el identificador
   `self` sin tipo, y `priv` solo precede a un método dentro de una clase.
 - `pub`/`export class` son válidos (el punto 3.7).

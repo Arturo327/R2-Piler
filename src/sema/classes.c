@@ -23,6 +23,50 @@ uint32_t class_fn_has_self (Sema *s, uint32_t fn_idx)
 	return first != NO_NODE && (s->ast->nodes[first].flags & NODE_FLAG_SELF);
 }
 
+TypeId class_parent_of (TypeId cls)
+{
+	if (cls == TYPE_ERROR || cls >= type_count) return TYPE_ERROR;
+	TypeId parent = type_canon(type_unconst_of(types[cls].parent));
+
+	if (parent == 0 || parent >= type_count || type_kind(parent) != TK_CLASS)
+		return TYPE_ERROR;
+	return parent;
+}
+
+int class_method_sig_equal (Sema *s, uint32_t a, uint32_t b)
+{
+	ASTNode *fa = s->ast->nodes + a;
+	ASTNode *fb = s->ast->nodes + b;
+	uint32_t aa = fa->child;
+	uint32_t ab = fb->child;
+	uint16_t mask = NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED;
+
+	if ((s->ast->nodes[aa].flags & mask) != (s->ast->nodes[ab].flags & mask))
+		return 0;
+	uint32_t pa = s->ast->nodes[aa].child;
+	uint32_t pb = s->ast->nodes[ab].child;
+	int sa = pa != NO_NODE && (s->ast->nodes[pa].flags & NODE_FLAG_SELF);
+	int sb = pb != NO_NODE && (s->ast->nodes[pb].flags & NODE_FLAG_SELF);
+
+	if (sa != sb) return 0;
+	if (sa) {
+		pa = s->ast->nodes[pa].next_bro;
+		pb = s->ast->nodes[pb].next_bro;
+	}
+	while (pa != NO_NODE && pb != NO_NODE) {
+		ASTNode *x = s->ast->nodes + pa;
+		ASTNode *y = s->ast->nodes + pb;
+
+		if ((x->flags & NODE_FLAG_REF_LOWERED) != (y->flags & NODE_FLAG_REF_LOWERED))
+			return 0;
+		if (type_unconst_of(x->data_type) != type_unconst_of(y->data_type))
+			return 0;
+		pa = x->next_bro;
+		pb = y->next_bro;
+	}
+	return pa == NO_NODE && pb == NO_NODE;
+}
+
 uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t len, uint32_t after)
 {
 	uint32_t decl = class_decl_node(s, cls);
@@ -37,7 +81,11 @@ uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t l
 		if (fn->sym == NO_SYMBOL) continue;
 		if (fn->len == len && memcmp(fn->str, name, len) == 0) return m;
 	}
-	return NO_NODE;
+	if (after != NO_NODE) return NO_NODE;
+	TypeId parent = class_parent_of(cls);
+
+	return parent == TYPE_ERROR ? NO_NODE
+			: class_method_node_at(s, parent, name, len, NO_NODE);
 }
 
 uint32_t class_op_node (Sema *s, TypeId cls, uint8_t op)
@@ -51,7 +99,9 @@ uint32_t class_op_node (Sema *s, TypeId cls, uint8_t op)
 		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
 		if (fn->sym != NO_SYMBOL) return m;
 	}
-	return NO_NODE;
+	TypeId parent = class_parent_of(cls);
+
+	return parent == TYPE_ERROR ? NO_NODE : class_op_node(s, parent, op);
 }
 
 uint32_t class_init_node (Sema *s, TypeId cls)
@@ -66,7 +116,9 @@ uint32_t class_init_node (Sema *s, TypeId cls)
 				&& fn->sym != NO_SYMBOL)
 			return m;
 	}
-	return NO_NODE;
+	TypeId parent = class_parent_of(cls);
+
+	return parent == TYPE_ERROR ? NO_NODE : class_init_node(s, parent);
 }
 
 uint32_t class_destroy_node (Sema *s, TypeId cls)
@@ -81,7 +133,9 @@ uint32_t class_destroy_node (Sema *s, TypeId cls)
 				&& fn->sym != NO_SYMBOL)
 			return m;
 	}
-	return NO_NODE;
+	TypeId parent = class_parent_of(cls);
+
+	return parent == TYPE_ERROR ? NO_NODE : class_destroy_node(s, parent);
 }
 
 int reject_special_call (Sema *s, uint32_t use, uint32_t sym)
@@ -274,6 +328,461 @@ uint32_t make_self_id (Sema *s, uint32_t use)
 	return id;
 }
 
+static uint32_t current_self_param (Sema *s)
+{
+	if (s->curr_fn == NO_SYMBOL) return NO_NODE;
+	Symbol *fn = s->table.symbols + s->curr_fn;
+
+	if (fn->decl == NO_NODE) return NO_NODE;
+	uint32_t args = s->ast->nodes[fn->decl].child;
+	uint32_t p = s->ast->nodes[args].child;
+
+	if (p == NO_NODE || !(s->ast->nodes[p].flags & NODE_FLAG_SELF)
+			|| s->ast->nodes[p].sym == NO_SYMBOL) return NO_NODE;
+	return p;
+}
+
+static uint32_t make_bound_self_id (Sema *s, uint32_t use, uint32_t param)
+{
+	ASTNode raw = {0};
+
+	raw.type = NODE_ID;
+	raw.str = "self";
+	raw.len = 4;
+	raw.line = s->ast->nodes[use].line;
+	raw.col = s->ast->nodes[use].col;
+	raw.sym = s->ast->nodes[param].sym;
+	raw.child = NO_NODE;
+	raw.next_bro = NO_NODE;
+	raw.type_node = NO_TYPE_NODE;
+	raw.data_type = s->ast->nodes[param].data_type;
+	uint32_t id = sema_new_node(s, &raw);
+
+	s->table.symbols[raw.sym].read = 1;
+	return id;
+}
+
+static uint32_t make_super_self_ptr (Sema *s, uint32_t use, TypeId target)
+{
+	uint32_t param = current_self_param(s);
+	TypeId ptr = type_ptr_to(target);
+
+	if (param == NO_NODE || ptr == TYPE_ERROR) return NO_NODE;
+	uint32_t self = make_bound_self_id(s, use, param);
+	int ok;
+	uint32_t cast = force_cast(s, self, s->ast->nodes[self].data_type, ptr, &ok);
+
+	if (!ok) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
+				"cannot convert 'self' to '%s'", types[ptr].name);
+		return NO_NODE;
+	}
+	return cast;
+}
+
+TypeId check_super_expr (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	TypeId parent = class_parent_of(s->curr_class);
+
+	if (s->curr_class == TYPE_ERROR) return TYPE_ERROR;
+	if (parent == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super' is only available in a derived class");
+		n->data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	if (current_self_param(s) == NO_NODE) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super' is only available in a method with 'self'");
+		n->data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	uint32_t self = make_super_self_ptr(s, idx, parent);
+
+	if (self == NO_NODE) {
+		n->data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	n = s->ast->nodes + idx;
+	n->type = NODE_CAST;
+	n->child = self;
+	n->sym = NO_SYMBOL;
+	n->type_node = NO_TYPE_NODE;
+	n->op = 0;
+	n->flags = 0;
+	n->vslot = 0;
+	n->data_type = type_ptr_to(parent);
+	return n->data_type;
+}
+
+static int super_call_context (Sema *s, uint32_t idx, TypeId *parent)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (s->curr_class == TYPE_ERROR || s->curr_fn == NO_SYMBOL) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super(...)' is not allowed here");
+		return 0;
+	}
+	uint32_t fn_decl = s->table.symbols[s->curr_fn].decl;
+
+	if (!(s->ast->nodes[fn_decl].flags & NODE_FLAG_INIT)) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super(...)' is only valid inside an initializer");
+		return 0;
+	}
+	*parent = class_parent_of(s->curr_class);
+	if (*parent == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super(...)' is only available in a derived class");
+		return 0;
+	}
+	if (current_self_param(s) == NO_NODE) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"'super(...)' requires a method with 'self'");
+		return 0;
+	}
+	return 1;
+}
+
+static int base_init_requires_args (Sema *s, uint32_t init)
+{
+	uint32_t args = s->ast->nodes[init].child;
+	uint32_t p = s->ast->nodes[args].child;
+	int typed = (s->ast->nodes[args].flags & NODE_FLAG_VARARG_TYPED) != 0;
+
+	if (p != NO_NODE && (s->ast->nodes[p].flags & NODE_FLAG_SELF))
+		p = s->ast->nodes[p].next_bro;
+	for (; p != NO_NODE; p = s->ast->nodes[p].next_bro) {
+		if (typed && s->ast->nodes[p].next_bro == NO_NODE) break;
+		if (s->ast->nodes[p].child == NO_NODE) return 1;
+	}
+	return 0;
+}
+
+static void report_super_required (Sema *s, uint32_t idx, TypeId parent)
+{
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+			"the initializer of class '%s' must call 'super(...)' because"
+			" the initializer of '%s' requires arguments",
+			types[s->curr_class].name, types[parent].name);
+}
+
+static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent,
+		uint32_t *out, int *picked_out)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	uint32_t init = class_init_node(s, parent);
+
+	if (init == NO_NODE) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"base class '%s' has no initializer", types[parent].name);
+		return 0;
+	}
+	uint32_t chosen = init;
+	int picked = sema_resolve_init(s, idx, parent, &chosen);
+
+	n = s->ast->nodes + idx;
+	if (picked >= 2) {
+		if (n->virt) report_super_required(s, idx, parent);
+		else sema_report_init_overload(s, idx, parent, picked);
+		return 0;
+	}
+	if (n->virt && base_init_requires_args(s, chosen)) {
+		report_super_required(s, idx, parent);
+		if (picked == 1) sema_pre_args_clear(s);
+		return 0;
+	}
+	*out = chosen;
+	*picked_out = picked;
+	return 1;
+}
+
+static TypeId link_super_call (Sema *s, uint32_t idx, uint32_t chosen, int picked)
+{
+	uint32_t sym = s->ast->nodes[chosen].sym;
+	TypeId owner = (TypeId)s->table.symbols[sym].owner;
+	uint32_t recv = make_super_self_ptr(s, idx, owner);
+
+	if (recv == NO_NODE) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		if (picked == 1) sema_pre_args_clear(s);
+		return TYPE_ERROR;
+	}
+	uint32_t args = s->ast->nodes[idx].child;
+
+	s->ast->nodes[recv].next_bro = args;
+	ASTNode *n = s->ast->nodes + idx;
+
+	n->child = recv;
+	n->flags &= ~NODE_FLAG_INDIRECT;
+	n->sym = sym;
+	n->op = 0;
+	n->vslot = 0;
+	n->data_type = TYPE_VOID;
+	if (sym != s->curr_fn) s->table.symbols[sym].read = 1;
+	check_call_args(s, idx, chosen);
+	if (picked == 1) sema_pre_args_clear(s);
+	return TYPE_VOID;
+}
+
+TypeId check_super_call (Sema *s, uint32_t idx)
+{
+	TypeId parent;
+	uint32_t chosen;
+	int picked;
+
+	if (!super_call_context(s, idx, &parent)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	if (!resolve_super_init(s, idx, parent, &chosen, &picked)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
+	return link_super_call(s, idx, chosen, picked);
+}
+
+static int body_has_super_call (Sema *s, uint32_t idx)
+{
+	if (idx == NO_NODE) return 0;
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (n->type == NODE_FN_CALL && !(n->flags & NODE_FLAG_INDIRECT)
+			&& n->str && n->len == 5 && memcmp(n->str, "super", 5) == 0)
+		return 1;
+	for (uint32_t c = n->child; c != NO_NODE; c = s->ast->nodes[c].next_bro)
+		if (body_has_super_call(s, c)) return 1;
+	return 0;
+}
+
+void maybe_inject_base_init (Sema *s, uint32_t fn_idx)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+
+	if (!(fn->flags & NODE_FLAG_INIT) || (fn->flags & NODE_FLAG_IMPORTED))
+		return;
+	TypeId parent = class_parent_of(s->curr_class);
+
+	if (parent == TYPE_ERROR || class_init_node(s, parent) == NO_NODE) return;
+	uint32_t args = fn->child;
+	uint32_t ret = s->ast->nodes[args].next_bro;
+	uint32_t body = s->ast->nodes[ret].next_bro;
+
+	if (body == NO_NODE || s->ast->nodes[body].type != NODE_BLOCK) return;
+	if (body_has_super_call(s, s->ast->nodes[body].child)) return;
+	ASTNode raw = {0};
+
+	raw.type = NODE_FN_CALL;
+	raw.str = "super";
+	raw.len = 5;
+	raw.child = NO_NODE;
+	raw.next_bro = s->ast->nodes[body].child;
+	raw.line = fn->line;
+	raw.col = fn->col;
+	raw.sym = NO_SYMBOL;
+	raw.type_node = NO_TYPE_NODE;
+	raw.data_type = TYPE_ERROR;
+	raw.virt = 1;
+	uint32_t call = sema_new_node(s, &raw);
+
+	s->ast->nodes[body].child = call;
+}
+
+void check_destroy_self (Sema *s, uint32_t fn_idx, TypeId owner)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+
+	if (!(fn->flags & NODE_FLAG_DESTROY)) return;
+	TypeId parent = class_parent_of(owner);
+
+	if (parent == TYPE_ERROR) return;
+	uint32_t base_destroy = class_destroy_node(s, parent);
+
+	if (base_destroy == NO_NODE || !class_fn_has_self(s, base_destroy)) return;
+	if (!class_fn_has_self(s, fn_idx))
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"destructor of class '%s' needs 'self' to destroy base class '%s'",
+				types[owner].name, types[parent].name);
+}
+
+static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_t *slot)
+{
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
+
+		if (decl == NO_NODE) return NO_NODE;
+		ASTNode *cur = s->ast->nodes + fn_idx;
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+
+			if (fn->type != NODE_FN_DEC || !fn->vslot || fn->op != OP_NONE)
+				continue;
+			if (fn->len != cur->len || memcmp(fn->str, cur->str, cur->len)) continue;
+			if (!class_method_sig_equal(s, m, fn_idx)) continue;
+			*slot = fn->vslot;
+			return m;
+		}
+		cls = class_parent_of(cls);
+	}
+	return NO_NODE;
+}
+
+static void prepare_class_self (Sema *s, uint32_t fn_idx, TypeId owner)
+{
+	uint32_t args = s->ast->nodes[fn_idx].child;
+	uint32_t p = s->ast->nodes[args].child;
+	int first = 1;
+
+	s->ast->nodes[fn_idx].flags |= NODE_FLAG_METHOD;
+	while (p != NO_NODE) {
+		ASTNode *param = s->ast->nodes + p;
+
+		if (param->flags & NODE_FLAG_SELF) {
+			if (first) {
+				TypeId ptr = type_ptr_to(owner);
+
+				param->type_node = NO_TYPE_NODE;
+				param->data_type = ptr;
+			}
+		}
+		first = 0;
+		p = s->ast->nodes[p].next_bro;
+	}
+}
+
+static int virtual_form_ok (Sema *s, ASTNode *fn, uint32_t fn_idx)
+{
+	if (!fn->virt) return 1;
+	if (fn->op != OP_NONE || (fn->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY))
+			|| !class_fn_has_self(s, fn_idx)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"a virtual method must be a normal method with 'self' as its first parameter");
+		return 0;
+	}
+	return 1;
+}
+
+static int virtual_private_ok (Sema *s, ASTNode *fn, uint32_t match)
+{
+	if (match != NO_NODE && (fn->flags & NODE_FLAG_PRIV)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"a method overriding a virtual method cannot be private");
+		return 0;
+	}
+	if (fn->virt && (fn->flags & NODE_FLAG_PRIV)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"a virtual method cannot be private");
+		return 0;
+	}
+	return 1;
+}
+
+static int virtual_params_ok (Sema *s, ASTNode *fn)
+{
+	uint32_t args = fn->child;
+
+	if (s->ast->nodes[args].flags & NODE_FLAG_VARARG_TYPED) {
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"a virtual method cannot have typed variadic parameters");
+		return 0;
+	}
+	for (uint32_t p = s->ast->nodes[args].child; p != NO_NODE;
+			p = s->ast->nodes[p].next_bro) {
+		if (s->ast->nodes[p].child == NO_NODE) continue;
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"a virtual method cannot have default arguments");
+		return 0;
+	}
+	return 1;
+}
+
+static int virtual_return_ok (Sema *s, ASTNode *fn, uint32_t match, uint32_t fn_idx)
+{
+	uint32_t ra = s->ast->nodes[s->ast->nodes[match].child].next_bro;
+	uint32_t rb = s->ast->nodes[s->ast->nodes[fn_idx].child].next_bro;
+	TypeId ta = type_unconst_of(s->ast->nodes[ra].data_type);
+	TypeId tb = type_unconst_of(s->ast->nodes[rb].data_type);
+
+	if (ta == tb) return 1;
+	error_report(s->err, ERR_ERROR, node_loc(fn),
+			"virtual method '%.*s' has a different return type from"
+			" the base method it overrides", (int)fn->len, fn->str);
+	return 0;
+}
+
+static uint16_t assign_virtual_slot (Sema *s, TypeId owner, uint32_t fn_idx)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+	TypeId parent = class_parent_of(owner);
+	uint16_t base_slot = 0;
+	uint32_t match = find_base_virtual(s, parent, fn_idx, &base_slot);
+
+	if (!virtual_form_ok(s, fn, fn_idx)) return 0;
+	if (!virtual_private_ok(s, fn, match)) return 0;
+	if ((fn->virt || match != NO_NODE) && !virtual_params_ok(s, fn)) return 0;
+	if (match != NO_NODE) {
+		if (!virtual_return_ok(s, fn, match, fn_idx)) return 0;
+		fn->vslot = base_slot;
+		return base_slot;
+	}
+	if (!fn->virt) return 0;
+	if (types[owner].vtable_count == UINT16_MAX) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "too many virtual methods");
+		return 0;
+	}
+	types[owner].vtable_count++;
+	fn->vslot = types[owner].vtable_count;
+	return fn->vslot;
+}
+
+static void prepare_class_methods_one (Sema *s, uint32_t idx, uint8_t *state)
+{
+	ASTNode *cls = s->ast->nodes + idx;
+
+	if (cls->type != NODE_CLASS_DEC || cls->sym == NO_SYMBOL) return;
+	TypeId owner = s->table.symbols[cls->sym].type;
+
+	if (owner == TYPE_ERROR || owner >= type_count) return;
+	if (state[owner] == 2) return;
+	if (state[owner] == 1) return;
+	state[owner] = 1;
+	TypeId parent = class_parent_of(owner);
+
+	if (parent != TYPE_ERROR && types[parent].decl < s->ast->count)
+		prepare_class_methods_one(s, types[parent].decl, state);
+	types[owner].vtable_count = parent == TYPE_ERROR ? 0 : types[parent].vtable_count;
+	for (uint32_t m = cls->child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type != NODE_FN_DEC) continue;
+		prepare_class_self(s, m, owner);
+		resolve_fn_types(s, m);
+	}
+	for (uint32_t m = cls->child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type != NODE_FN_DEC) continue;
+		fn->vslot = 0;
+		assign_virtual_slot(s, owner, m);
+	}
+	state[owner] = 2;
+}
+
+void sema_prepare_class_methods (Sema *s)
+{
+	uint8_t *state = arena_alloc(s->arena, type_count + 1u);
+
+	memset(state, 0, type_count + 1u);
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		if (s->ast->nodes[idx].type != NODE_CLASS_DEC) continue;
+		prepare_class_methods_one(s, idx, state);
+	}
+}
+
 static void register_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 {
 	ASTNode *fn = s->ast->nodes + fn_idx;
@@ -303,6 +812,7 @@ static void register_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 	method->owner = owner;
 	method->link = sema_import_link(s, fn_idx);
 	method->fn_type = build_fn_value(s, fn_idx);
+	if (fn->vslot) s->table.symbols[sym].read = 1;
 	if (find_field(owner, fn->str, fn->len))
 		error_report(s->err, ERR_ERROR, node_loc(fn),
 				"class '%s' already has a field named '%.*s'",
@@ -485,7 +995,6 @@ static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 		return;
 	}
 	if (!op_params_ok(s, fn_idx)) return;
-	resolve_fn_types(s, fn_idx);
 	if (class_op_same_signature(s, owner, fn_idx, op)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
 				"class '%s' already has operator '%s' with the same parameters",
@@ -522,7 +1031,6 @@ static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
 				"an initializer must take 'self' as its first parameter");
 	if (is_destroy && !destroy_params_ok(s, fn_idx)) return;
-	resolve_fn_types(s, fn_idx);
 	if (is_init && class_init_same_signature(s, owner, fn_idx)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
 				"class '%s' already has an initializer with the same parameters",
@@ -563,11 +1071,118 @@ void check_class_methods (Sema *s, uint32_t idx)
 		uint32_t next = s->ast->nodes[m].next_bro;
 
 		if (s->ast->nodes[m].type == NODE_FN_DEC
-				&& s->ast->nodes[m].sym != NO_SYMBOL)
+				&& s->ast->nodes[m].sym != NO_SYMBOL) {
+			check_destroy_self(s, m, owner);
 			check_fn_dec(s, m);
+		}
 		m = next;
 	}
 	s->curr_class = saved;
+}
+
+static uint32_t add_raw_node (Sema *s, NodeType type, uint16_t line, uint16_t col)
+{
+	ASTNode raw = {0};
+
+	raw.type = (uint8_t)type;
+	raw.line = line;
+	raw.col = col;
+	raw.child = NO_NODE;
+	raw.next_bro = NO_NODE;
+	raw.sym = NO_SYMBOL;
+	raw.type_node = NO_TYPE_NODE;
+	return sema_new_node(s, &raw);
+}
+
+static void append_class_member (Sema *s, uint32_t idx, uint32_t member)
+{
+	uint32_t *link = &s->ast->nodes[idx].child;
+
+	while (*link != NO_NODE)
+		link = &s->ast->nodes[*link].next_bro;
+	*link = member;
+}
+
+static uint32_t add_destroy_method (Sema *s, uint32_t cls_idx, TypeId owner)
+{
+	uint32_t line = s->ast->nodes[cls_idx].line;
+	uint32_t col = s->ast->nodes[cls_idx].col;
+	uint32_t type = type_ptr_to(owner);
+	uint32_t fn = add_raw_node(s, NODE_FN_DEC, (uint16_t)line, (uint16_t)col);
+	uint32_t args = add_raw_node(s, NODE_ARGS_DEC, (uint16_t)line, (uint16_t)col);
+	uint32_t param = add_raw_node(s, NODE_VAR_DEC, (uint16_t)line, (uint16_t)col);
+	uint32_t ret = add_raw_node(s, NODE_RET_DEC, (uint16_t)line, (uint16_t)col);
+	uint32_t body = add_raw_node(s, NODE_BLOCK, (uint16_t)line, (uint16_t)col);
+
+	s->ast->nodes[param].str = "self";
+	s->ast->nodes[param].len = 4;
+	s->ast->nodes[param].flags = NODE_FLAG_SELF;
+	s->ast->nodes[param].data_type = type;
+	Symbol ps = {0};
+	ps.name = "self";
+	ps.len = 4;
+	ps.line = (uint16_t)line;
+	ps.col = (uint16_t)col;
+	ps.decl = param;
+	ps.depth = 1;
+	ps.kind = SYMBOL_PARAM;
+	ps.type = type;
+	ps.assigned = 1;
+	ps.read = 1;
+	s->ast->nodes[param].sym = symtab_declare(&s->table, s->arena, &ps);
+	s->ast->nodes[args].child = param;
+	s->ast->nodes[ret].data_type = TYPE_VOID;
+	s->ast->nodes[fn].str = "destroy";
+	s->ast->nodes[fn].len = 7;
+	s->ast->nodes[fn].flags = NODE_FLAG_DESTROY | NODE_FLAG_METHOD;
+	s->ast->nodes[fn].child = args;
+	s->ast->nodes[args].next_bro = ret;
+	s->ast->nodes[ret].next_bro = body;
+	char *qname = arena_alloc(s->arena, types[owner].len + 10u);
+	int qlen = snprintf(qname, types[owner].len + 10u, "%.*s::destroy",
+			(int)types[owner].len, types[owner].name);
+	uint32_t sym = sema_declare(s, fn, SYMBOL_FN, TYPE_VOID);
+
+	sema_rename_symbol(s, sym, qname, (uint16_t)qlen);
+	s->table.symbols[sym].owner = owner;
+	s->table.symbols[sym].fn_type = build_fn_value(s, fn);
+	s->table.symbols[sym].read = 1;
+	append_class_member(s, cls_idx, fn);
+	return fn;
+}
+
+static int class_has_own_destroy (Sema *s, TypeId cls)
+{
+	uint32_t decl = class_decl_node(s, cls);
+
+	if (decl == NO_NODE) return 0;
+	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+			m = s->ast->nodes[m].next_bro) {
+		ASTNode *fn = s->ast->nodes + m;
+
+		if (fn->type == NODE_FN_DEC && (fn->flags & NODE_FLAG_DESTROY)
+				&& fn->sym != NO_SYMBOL) return 1;
+	}
+	return 0;
+}
+
+void sema_add_inherited_destroys (Sema *s)
+{
+	for (uint32_t idx = s->ast->nodes[0].child; idx != NO_NODE;
+			idx = s->ast->nodes[idx].next_bro) {
+		ASTNode *cls = s->ast->nodes + idx;
+
+		if (cls->type != NODE_CLASS_DEC || cls->sym == NO_SYMBOL) continue;
+		if (cls->flags & NODE_FLAG_IMPORTED) continue;
+		TypeId owner = s->table.symbols[cls->sym].type;
+
+		if (owner == TYPE_ERROR || type_kind(owner) != TK_CLASS) continue;
+		if (class_has_own_destroy(s, owner)) continue;
+		TypeId parent = class_parent_of(owner);
+
+		if (parent == TYPE_ERROR || class_destroy_node(s, parent) == NO_NODE) continue;
+		add_destroy_method(s, idx, owner);
+	}
 }
 
 int receiver_is_const (TypeId type)
@@ -616,6 +1231,33 @@ static uint32_t make_receiver (Sema *s, uint32_t child, TypeId ptr)
 	return sema_new_node(s, &raw);
 }
 
+static TypeId receiver_class (TypeId type);
+static TypeId class_of (TypeId type);
+
+static uint32_t adapt_receiver (Sema *s, uint32_t base, TypeId base_type, TypeId owner)
+{
+	TypeId recv_cls = receiver_class(base_type);
+	TypeId ptr;
+
+	if (recv_cls == TYPE_ERROR) recv_cls = owner;
+	ptr = type_ptr_to(recv_cls);
+	if (ptr == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + base),
+				"too many types");
+		return NO_NODE;
+	}
+	uint32_t recv = make_receiver(s, base, ptr);
+
+	if (recv_cls == owner) return recv;
+	TypeId owner_ptr = type_ptr_to(owner);
+
+	if (owner_ptr == TYPE_ERROR) return recv;
+	int ok;
+	uint32_t cast = force_cast(s, recv, ptr, owner_ptr, &ok);
+
+	return ok ? cast : recv;
+}
+
 static TypeId finish_method_call (Sema *s, uint32_t idx, uint32_t sym, uint32_t receiver, uint32_t args)
 {
 	Symbol *fn = s->table.symbols + sym;
@@ -637,16 +1279,14 @@ TypeId sema_op_call (Sema *s, uint32_t idx, uint32_t receiver,
 {
 	uint32_t sym = s->ast->nodes[method].sym;
 	TypeId cls = (TypeId)s->table.symbols[sym].owner;
-	TypeId ptr = type_ptr_to(cls);
 
-	if (ptr == TYPE_ERROR) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + method),
-				"too many types");
+	reject_const_receiver(s, receiver, s->ast->nodes[receiver].data_type, "operator");
+	uint32_t recv = adapt_receiver(s, receiver, s->ast->nodes[receiver].data_type, cls);
+
+	if (recv == NO_NODE) {
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
-	reject_const_receiver(s, receiver, s->ast->nodes[receiver].data_type, "operator");
-	uint32_t recv = make_receiver(s, receiver, ptr);
 	const char *spelling = op_spelling(s->ast->nodes[method].op);
 
 	s->ast->nodes[idx].type = NODE_FN_CALL;
@@ -719,15 +1359,7 @@ static TypeId reverse_op_call (Sema *s, uint32_t idx, uint32_t method)
 {
 	uint32_t sym = s->ast->nodes[method].sym;
 	TypeId cls = (TypeId)s->table.symbols[sym].owner;
-	TypeId ptr = type_ptr_to(cls);
 	uint32_t operand = op_operand_param(s, method);
-
-	if (ptr == TYPE_ERROR) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + method),
-				"too many types");
-		s->ast->nodes[idx].data_type = TYPE_ERROR;
-		return TYPE_ERROR;
-	}
 	uint32_t left = s->ast->nodes[idx].child;
 	uint32_t right = s->ast->nodes[left].next_bro;
 
@@ -740,7 +1372,12 @@ static TypeId reverse_op_call (Sema *s, uint32_t idx, uint32_t method)
 	if (operand != NO_NODE)
 		arg = adapt_checked_arg(s, arg, s->ast->nodes[left].data_type, operand);
 	s->ast->nodes[arg].next_bro = NO_NODE;
-	uint32_t recv = make_receiver(s, right, ptr);
+	uint32_t recv = adapt_receiver(s, right, s->ast->nodes[right].data_type, cls);
+
+	if (recv == NO_NODE) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	const char *spelling = op_spelling(s->ast->nodes[method].op);
 	Symbol *fn = s->table.symbols + sym;
 
@@ -920,23 +1557,28 @@ static uint32_t truth_zero_literal (Sema *s, uint16_t line, uint16_t col)
 
 static uint32_t class_op_zero (Sema *s, TypeId cls, uint8_t op)
 {
-	uint32_t decl = class_decl_node(s, cls);
 	uint32_t best = NO_NODE;
 
-	if (decl == NO_NODE) return NO_NODE;
-	for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
-		ASTNode *fn = s->ast->nodes + m;
-		uint32_t operand;
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
 
-		if (fn->type != NODE_FN_DEC || fn->op != op) continue;
-		if (fn->sym == NO_SYMBOL) continue;
-		operand = op_operand_param(s, m);
-		if (operand == NO_NODE) continue;
-		TypeId type = s->ast->nodes[operand].data_type;
+		if (decl == NO_NODE) break;
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+			uint32_t operand;
 
-		if (!is_integer_operand(type)) continue;
-		if (type_canon(type_unconst_of(type)) == TYPE_i64) return m;
-		if (best == NO_NODE) best = m;
+			if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+			if (fn->sym == NO_SYMBOL) continue;
+			operand = op_operand_param(s, m);
+			if (operand == NO_NODE) continue;
+			TypeId type = s->ast->nodes[operand].data_type;
+
+			if (!is_integer_operand(type)) continue;
+			if (type_canon(type_unconst_of(type)) == TYPE_i64) return m;
+			if (best == NO_NODE) best = m;
+		}
+		cls = class_parent_of(cls);
 	}
 	return best;
 }
@@ -1045,6 +1687,7 @@ typedef struct MethodCall {
 	uint16_t len;
 	TypeId cls;
 	TypeId base_type;
+	int is_super;
 } MethodCall;
 
 static int find_method_call (Sema *s, uint32_t idx, MethodCall *mc)
@@ -1057,6 +1700,9 @@ static int find_method_call (Sema *s, uint32_t idx, MethodCall *mc)
 	mc->name = s->ast->nodes[mc->dot].str;
 	mc->len = s->ast->nodes[mc->dot].len;
 	mc->args = call->child;
+	mc->is_super = s->ast->nodes[mc->base].type == NODE_ID
+			&& s->ast->nodes[mc->base].len == 5
+			&& memcmp(s->ast->nodes[mc->base].str, "super", 5) == 0;
 
 	TypeId base_type = check_expr(s, mc->base);
 
@@ -1077,6 +1723,7 @@ static int find_method_call (Sema *s, uint32_t idx, MethodCall *mc)
 static TypeId dispatch_method (Sema *s, uint32_t idx, MethodCall *mc)
 {
 	uint32_t sym = s->ast->nodes[mc->method].sym;
+	TypeId owner = (TypeId)s->table.symbols[sym].owner;
 	uint32_t receiver = NO_NODE;
 
 	if (reject_special_call(s, mc->dot, sym)) {
@@ -1086,15 +1733,13 @@ static TypeId dispatch_method (Sema *s, uint32_t idx, MethodCall *mc)
 	check_method_visibility(s, sym, mc->dot);
 	if (class_fn_has_self(s, mc->method)) {
 		reject_const_receiver(s, mc->base, mc->base_type, "method");
-		TypeId ptr = type_ptr_to(mc->cls);
-
-		if (ptr == TYPE_ERROR) {
-			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + mc->dot),
-					"too many types");
+		receiver = adapt_receiver(s, mc->base, mc->base_type, owner);
+		if (receiver == NO_NODE) {
 			s->ast->nodes[idx].data_type = TYPE_ERROR;
 			return TYPE_ERROR;
 		}
-		receiver = make_receiver(s, mc->base, ptr);
+		TypeId ptr = type_ptr_to(owner);
+
 		sema_pre_arg_add(s, receiver, ptr);
 	} else if (expr_has_effect(s, mc->base)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + mc->base),
@@ -1105,7 +1750,11 @@ static TypeId dispatch_method (Sema *s, uint32_t idx, MethodCall *mc)
 
 	s->ast->nodes[idx].str = mc->name;
 	s->ast->nodes[idx].len = mc->len;
-	return finish_method_call(s, idx, sym, receiver, mc->args);
+	TypeId result = finish_method_call(s, idx, sym, receiver, mc->args);
+
+	if (!mc->is_super && s->ast->nodes[mc->method].vslot)
+		s->ast->nodes[idx].vslot = s->ast->nodes[mc->method].vslot;
+	return result;
 }
 
 static uint32_t ctor_args_node (Sema *s, uint32_t init)

@@ -159,6 +159,7 @@ void check_fn_dec (Sema *s, uint32_t idx)
 	uint32_t count = declare_params(s, args);
 	if (count > MAX_PARAMS)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "too many parameters (max %d)", MAX_PARAMS);
+	maybe_inject_base_init(s, idx);
 	if (method_returns_self(s) && !stmt_returns(s, body))
 		append_self_return(s, body);
 	check_block_body(s, body);

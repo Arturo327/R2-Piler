@@ -1,0 +1,29 @@
+class S [1:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+class Loop [5:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+class BadBase [9:7] depth=0 size=0 align=1
+class Animal [13:7] depth=0 size=16 align=8
+  field __r2_vptr type=ptr void offset=0
+  field a type=i64 offset=8
+class Dog [19:7] depth=0 size=0 align=1
+class Pup [26:7] depth=0 size=0 align=1
+struct St [31:8] depth=0 size=8 align=8
+  field s type=i64 offset=0
+class Wrong [35:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+fn Animal::init [15:2] depth=0 type=void
+fn Animal::sound [16:13] depth=0 type=i64
+fn Dog::hidden [21:18] depth=0 type=i64
+fn Dog::yes [22:13] depth=0 type=i64
+fn Dog::sound [23:5] depth=0 type=i64
+fn Pup::init [28:2] depth=0 type=void
+fn main [39:8] depth=0 type=i64
+param self [15:8] depth=1 type=ptr Animal
+param a [15:14] depth=1 type=i64
+param self [16:20] depth=1 type=ptr Animal
+param self [21:26] depth=1 type=ptr Dog
+param x [22:18] depth=1 type=i64
+param self [23:12] depth=1 type=ptr Dog
+param self [28:8] depth=1 type=ptr Pup
+param b [28:14] depth=1 type=i64

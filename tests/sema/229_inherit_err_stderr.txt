@@ -1,0 +1,52 @@
+tests/sema/229_inherit_err_src.r2:5:7: ERROR: class 'Loop' cannot inherit from itself
+      5 | class Loop(Loop) {
+        |       ^~~~
+tests/sema/229_inherit_err_src.r2:35:7: ERROR: class 'Wrong' can only inherit from a class, not St
+     35 | class Wrong(St) {
+        |       ^~~~~
+tests/sema/229_inherit_err_src.r2:10:2: ERROR: duplicate field 'x'
+     10 |         x : i64;
+        |         ^
+tests/sema/229_inherit_err_src.r2:20:2: ERROR: duplicate field 'a'
+     20 |         a : i64;
+        |         ^
+tests/sema/229_inherit_err_src.r2:21:18: ERROR: a virtual method cannot be private
+     21 |         priv virtual fn hidden (self) : i64 { return 1; }
+        |                         ^~~~~~
+tests/sema/229_inherit_err_src.r2:22:13: ERROR: a virtual method must be a normal method with 'self' as its first parameter
+     22 |         virtual fn yes (x : i64) : i64 { return x; }
+        |                    ^~~
+tests/sema/229_inherit_err_src.r2:21:26: WARNING: unused parameter 'self'
+     21 |         priv virtual fn hidden (self) : i64 { return 1; }
+        |                                 ^~~~
+tests/sema/229_inherit_err_src.r2:23:12: WARNING: unused parameter 'self'
+     23 |         fn sound (self) : i64 { return 2; }
+        |                   ^~~~
+tests/sema/229_inherit_err_src.r2:28:2: ERROR: the initializer of class 'Pup' must call 'super(...)' because the initializer of 'Dog' requires arguments
+     28 |         init (self, b : i64) { self.b = b; }
+        |         ^~~~~
+tests/sema/229_inherit_err_src.r2:28:29: ERROR: class 'Pup' has no field 'b'
+     28 |         init (self, b : i64) { self.b = b; }
+        |                                    ^
+tests/sema/229_inherit_err_src.r2:2:2: WARNING: unused field 'x' of class 'S'
+      2 |         x : i64;
+        |         ^
+tests/sema/229_inherit_err_src.r2:6:2: WARNING: unused field 'x' of class 'Loop'
+      6 |         x : i64;
+        |         ^
+tests/sema/229_inherit_err_src.r2:9:7: WARNING: unused class 'BadBase'
+      9 | class BadBase(S) {
+        |       ^~~~~~~
+tests/sema/229_inherit_err_src.r2:26:7: WARNING: unused class 'Pup'
+     26 | class Pup(Dog) {
+        |       ^~~
+tests/sema/229_inherit_err_src.r2:32:2: WARNING: unused field 's' of struct 'St'
+     32 |         s : i64;
+        |         ^
+tests/sema/229_inherit_err_src.r2:35:7: WARNING: unused class 'Wrong'
+     35 | class Wrong(St) {
+        |       ^~~~~
+tests/sema/229_inherit_err_src.r2:21:18: WARNING: unused private method 'Dog::hidden'
+     21 |         priv virtual fn hidden (self) : i64 { return 1; }
+        |                         ^~~~~~~~~~~
+8 errors, 9 warnings

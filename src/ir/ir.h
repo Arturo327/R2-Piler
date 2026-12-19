@@ -171,7 +171,8 @@ enum {
 	IR_INIT_STR = 1,
 	IR_INIT_ADDR = 2,
 	IR_INIT_IMAGE = 3,
-	IR_INIT_FN = 4
+	IR_INIT_FN = 4,
+	IR_INIT_TABLE = 5
 };
 
 typedef struct IRGlobal {
@@ -180,6 +181,7 @@ typedef struct IRGlobal {
 	const char *release_sym;
 	int64_t init;
 	uint16_t len;
+	uint16_t table_count;
 	TypeId type;
 	uint8_t has_init;
 	uint8_t written;
@@ -190,6 +192,7 @@ typedef struct IRGlobal {
 	uint8_t owns_heap;
 	uint32_t init_ref;
 	uint8_t *image;
+	uint32_t *table;
 } IRGlobal;
 
 typedef struct IRString {
@@ -411,6 +414,8 @@ typedef struct IR {
 	uint32_t *desc_gen;
 	uint32_t desc_epoch;
 	uint32_t ret_node;
+	uint32_t *type_vt;
+	uint32_t type_vt_cap;
 
 	TempSlot *temps;
 	uint32_t temp_count;

@@ -132,6 +132,7 @@ static void dump_decl_flags (ASTNode *n)
 	if (n->flags & NODE_FLAG_UNION) printf(" union");
 	if (n->flags & NODE_FLAG_PACKED) printf(" packed");
 	if (n->flags & NODE_FLAG_PRIV) printf(" priv");
+	if (n->virt) printf(" virtual");
 	if (n->flags & NODE_FLAG_SELF) printf(" self");
 	if (n->flags & NODE_FLAG_METHOD) printf(" method");
 	if (n->flags & NODE_FLAG_INIT) printf(" init");
@@ -387,6 +388,10 @@ static void dump_node (AST *ast, uint32_t idx, int depth)
 
 		if (dump_shows_type(n))
 			dump_type(ast, n);
+		if (n->type == NODE_CLASS_DEC && n->type_node != NO_TYPE_NODE) {
+			printf(" base=");
+			dump_type_name(ast, &ast->nodes[idx + n->type_node]);
+		}
 
 		printf("\n");
 		if (n->type == NODE_FN_CALL && (n->flags & NODE_FLAG_INDIRECT))

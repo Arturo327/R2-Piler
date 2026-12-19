@@ -50,6 +50,17 @@ static void make_global_data (CodeGen *c, uint32_t i)
 		make_global_image(c, g);
 		return;
 	}
+	if (g->init_kind == IR_INIT_TABLE) {
+		for (uint32_t k = 0; k < g->table_count; k++) {
+			uint32_t fn = g->table[k];
+
+			cg_printf(c, "%s.quad ", k ? "\t" : "");
+			if (fn == NO_REG || fn >= c->ir->fn_count) cg_printf(c, "0");
+			else cg_printf(c, "%s", c->ir->fns[fn].sym);
+			cg_printf(c, "\n");
+		}
+		return;
+	}
 	cg_printf(c, "%s ", asm_size_name[size]);
 
 	if (types[g->type].sign) cg_printf(c, "%lld\n", (long long)g->init);

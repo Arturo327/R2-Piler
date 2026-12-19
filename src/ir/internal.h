@@ -8,6 +8,9 @@
 uint32_t push_fn (IR *ir, const IRFn *fn);
 uint32_t push_instr_origin (IR *ir, const IRInstr *instr, uint8_t origin, uint32_t id);
 uint32_t new_reg (IR *ir, TypeId type);
+void ir_declare_vtables (IR *ir);
+uint32_t ir_vtable_global (IR *ir, TypeId cls);
+void ir_store_vptr (IR *ir, uint32_t addr, TypeId cls);
 uint32_t gen_destroy_fn (IR *ir);
 void expand_defer_anchors (IR *ir, int tracked);
 void expand_edge_trampolines (IR *ir);

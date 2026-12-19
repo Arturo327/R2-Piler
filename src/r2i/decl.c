@@ -211,7 +211,11 @@ void r2i_make_method (R2i *r, ASTNode *n)
 	if (n->op != OP_NONE) r2i_printf(r, "op %s (", op_spelling(n->op));
 	else if (n->flags & NODE_FLAG_INIT) r2i_printf(r, "init (");
 	else if (n->flags & NODE_FLAG_DESTROY) r2i_printf(r, "destroy (");
-	else r2i_printf(r, "fn %.*s (", (int)n->len, n->str);
+	else {
+		if (n->flags & NODE_FLAG_PRIV) r2i_printf(r, "priv ");
+		if (n->virt) r2i_printf(r, "virtual ");
+		r2i_printf(r, "fn %.*s (", (int)n->len, n->str);
+	}
 
 	r2i_make_params(r, args, fn);
 	r2i_printf(r, ")");

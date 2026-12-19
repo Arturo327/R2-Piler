@@ -206,10 +206,16 @@ void r2i_make_struct (R2i *r, ASTNode *n)
 void r2i_make_class (R2i *r, ASTNode *n)
 {
 	Symbol *sym = r->ir->symtab->symbols + n->sym;
-	const char *name = r->type_syms[sym->type];
+	TypeId cls = sym->type;
+	const char *name = r->type_syms[cls];
 
-	r2i_printf(r, "%s class %s {\n",
-			(n->flags & NODE_FLAG_EXPORT) ? "export" : "pub", name);
+	r2i_printf(r, "%s class %s", (n->flags & NODE_FLAG_EXPORT) ? "export" : "pub", name);
+	if (types[cls].parent) {
+		r2i_printf(r, " (");
+		r2i_print_type(r, types[cls].parent);
+		r2i_printf(r, ")");
+	}
+	r2i_printf(r, " {\n");
 	for (uint32_t m = n->child; m != NO_NODE; m = r->ir->ast->nodes[m].next_bro) {
 		ASTNode *member = r->ir->ast->nodes + m;
 

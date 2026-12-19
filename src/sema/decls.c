@@ -524,6 +524,8 @@ static void require_public_decl (Sema *s, uint32_t idx)
 	case NODE_CLASS_DEC:
 		require_public_fields(s, n->child);
 		require_public_methods(s, n->child);
+		if (types[n->data_type].parent)
+			require_public_type(s, types[n->data_type].parent, idx);
 		return;
 	case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:
 		require_public_type(s, n->data_type, idx);
@@ -732,6 +734,8 @@ static void check_export_decl (Sema *s, ASTNode *n, uint32_t idx)
 	case NODE_CLASS_DEC:
 		check_export_fields(s, n->child);
 		check_export_methods(s, n->child);
+		if (types[n->data_type].parent)
+			check_export_type(s, types[n->data_type].parent, idx);
 		return;
 	case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:
 		check_export_type(s, n->data_type, idx);
@@ -775,7 +779,7 @@ static void warn_unused_fields (Sema *s, Type *t)
 	for (uint16_t i = 0; i < t->field_count; i++) {
 		StructField *f = t->fields + i;
 
-		if (f->used || f->name[0] == '_') continue;
+		if (f->used || f->inherited || f->hidden || f->name[0] == '_') continue;
 		error_report(s->err, ERR_WARNING, node_loc(s->ast->nodes + f->decl),
 				"unused field '%.*s' of %s '%s'", (int)f->len, f->name,
 				t->kind == TK_CLASS ? "class" : t->is_union ? "union" : "struct", t->name);
@@ -1039,9 +1043,11 @@ void sema_run (Sema *s)
 	sema_resolve_types(s);
 	resolve_enum_bases(s);
 	sema_finalize_types(s);
+	sema_prepare_classes(s);
 	sema_layout_structs(s);
 	sema_resolve_types_retry(s);
 	types_refresh_const();
+	sema_prepare_class_methods(s);
 	decl_globals(s);
 	sema_resolve_allocator(s);
 	bind_enums(s);
@@ -1051,6 +1057,7 @@ void sema_run (Sema *s)
 
 	check_fn_defaults_all(s);
 	check_root(s);
+	sema_add_inherited_destroys(s);
 	mark_exposed_decls(s);
 	check_public_types(s);
 	check_export_decls(s);

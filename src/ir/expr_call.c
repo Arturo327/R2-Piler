@@ -209,8 +209,67 @@ static uint32_t push_typed_args(IR *ir, ASTNode *n, uint32_t arg, uint32_t param
 	return push_varargs(ir, arg, ir->ast->nodes[param].data_type, regs, k);
 }
 
+static uint32_t gen_virtual_call (IR *ir, ASTNode *n, uint32_t dest)
+{
+	Symbol *fn = ir->symtab->symbols + n->sym;
+	uint32_t ret = call_ret_node(ir, n);
+	TypeId rtype = ir->ast->nodes[ret].data_type;
+	int sret = fn_uses_sret(ir, ret);
+	uint32_t argc = count_bros(ir, n->child);
+	uint32_t cap = ir->fns[fn->ir_id].param_count + argc + 2;
+	uint32_t *regs = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
+	uint32_t params = ir->ast->nodes[fn->decl].child;
+	uint32_t param = ir->ast->nodes[params].child;
+	uint32_t arg = n->child;
+	uint32_t k = 0;
+	uint32_t receiver = NO_REG;
+
+	if (sret) regs[k++] = dest != NO_REG ? dest : new_struct_temp(ir, ret_buf_type(ir, ret));
+	if (arg != NO_NODE && param != NO_NODE
+			&& (ir->ast->nodes[param].flags & NODE_FLAG_SELF)) {
+		receiver = gen_expr(ir, ir->ast->nodes + arg);
+		regs[k++] = receiver;
+		arg = ir->ast->nodes[arg].next_bro;
+		param = ir->ast->nodes[param].next_bro;
+	}
+	if (receiver == NO_REG) return gen_call_ind(ir, n, dest);
+	TypeId fn_type = fn->fn_type;
+	TypeId sig = types[fn_type].base;
+	TypeId vptr_t = type_ptr_to(TYPE_VOID);
+	uint32_t vptr = make_ld_ptr(ir, receiver, vptr_t);
+	uint32_t slot = add_offset(ir, vptr, (uint64_t)(n->vslot - 1u) * 8u);
+	uint32_t callee = make_ld_ptr(ir, slot, fn_type);
+
+	if (ir->ast->nodes[params].flags & NODE_FLAG_VARARG_TYPED) {
+		k = push_typed_args(ir, n, arg, param, regs, k);
+	} else {
+		while (arg != NO_NODE) {
+			k = push_arg(ir, n, arg, param, regs, k);
+			arg = ir->ast->nodes[arg].next_bro;
+			if (param != NO_NODE) param = ir->ast->nodes[param].next_bro;
+		}
+	}
+	for (uint32_t i = 0; i < k; i++)
+		make_arg(ir, regs[i], i);
+	if (sret) {
+		make_call_ind(ir, callee, sig, (uint16_t)k, TYPE_VOID);
+		return regs[0];
+	}
+	if (struct_eightbytes(rtype)) {
+		uint32_t words[2] = { NO_REG, NO_REG };
+
+		words[0] = make_call_ind(ir, callee, sig, (uint16_t)k, TYPE_u64);
+		if (struct_eightbytes(rtype) == 2) words[1] = make_rethi(ir);
+		if (dest == NO_REG) dest = new_struct_temp(ir, rtype);
+		unpack_struct(ir, dest, rtype, words);
+		return dest;
+	}
+	return make_call_ind(ir, callee, sig, (uint16_t)k, call_ret_abi(ir, n));
+}
+
 uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 {
+	if (n->vslot) return gen_virtual_call(ir, n, dest);
 	if (n->flags & NODE_FLAG_INDIRECT) return gen_call_ind(ir, n, dest);
 
 	Symbol *fn = ir->symtab->symbols + n->sym;
@@ -248,11 +307,27 @@ uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 	return make_call(ir, fn->ir_id, (uint16_t)k, ir->fns[fn->ir_id].ret_type);
 }
 
+static TypeId ctor_target_class (ASTNode *n, Symbol *fn)
+{
+	TypeId cls = n->data_type;
+
+	if (type_kind(cls) == TK_PTR) {
+		TypeId ptr = type_ptr_repr(cls);
+
+		if (ptr != TYPE_ERROR) cls = types[ptr].base;
+	}
+	cls = type_canon(type_unconst_of(cls));
+	if (type_kind(cls) != TK_CLASS) cls = fn ? (TypeId)fn->owner : TYPE_ERROR;
+	return type_kind(cls) == TK_CLASS ? cls : TYPE_ERROR;
+}
+
 uint32_t gen_ctor_call (IR *ir, ASTNode *n, uint32_t dst)
 {
-	if (n->sym == NO_SYMBOL) return dst;
+	Symbol *fn = n->sym == NO_SYMBOL ? NULL : ir->symtab->symbols + n->sym;
+	TypeId cls = ctor_target_class(n, fn);
 
-	Symbol *fn = ir->symtab->symbols + n->sym;
+	if (cls != TYPE_ERROR && types[cls].has_vtable) ir_store_vptr(ir, dst, cls);
+	if (!fn) return dst;
 	uint32_t params = ir->ast->nodes[fn->decl].child;
 	uint32_t param = ir->ast->nodes[params].child;
 	uint32_t arg = n->child;
@@ -260,10 +335,17 @@ uint32_t gen_ctor_call (IR *ir, ASTNode *n, uint32_t dst)
 	uint32_t cap = ir->fns[fn->ir_id].param_count + argc + 2;
 	uint32_t *regs = arena_alloc(ir->arena, sizeof(uint32_t) * cap);
 	uint32_t k = 0;
+	uint32_t base = dst;
+	uint32_t off;
 
+	if (type_class_offset(cls, fn->owner, &off) && off) {
+		base = make_op(ir, IR_ADD, dst,
+				make_const(ir, off, TYPE_i64), TYPE_i64);
+		ir->reg_types[base] = type_ptr_to(fn->owner);
+	}
 	if (param != NO_NODE && (ir->ast->nodes[param].flags & NODE_FLAG_SELF))
 		param = ir->ast->nodes[param].next_bro;
-	regs[k++] = dst;
+	regs[k++] = base;
 
 	if (ir->ast->nodes[params].flags & NODE_FLAG_VARARG_TYPED) {
 		k = push_typed_args(ir, n, arg, param, regs, k);

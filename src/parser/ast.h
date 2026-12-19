@@ -105,10 +105,12 @@ typedef struct ASTNode {
 	uint16_t line;
 	uint16_t col;
 	uint16_t len;
+	uint16_t vslot;
 
 	uint8_t type;
 	uint8_t op;
 	uint8_t fx;
+	uint8_t virt;
 	uint16_t flags;
 	TypeId data_type;
 } ASTNode;

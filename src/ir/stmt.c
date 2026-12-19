@@ -320,6 +320,66 @@ static void gen_single_return (IR *ir, ASTNode *n, uint32_t ret)
 	make_ret(ir, v, ret_slot_type(type));
 }
 
+static void gen_base_destroy (IR *ir)
+{
+	if (ir->cur_fn >= ir->fn_count) return;
+	uint32_t decl = ir->fns[ir->cur_fn].decl;
+
+	if (decl == NO_NODE || decl >= ir->ast->count) return;
+	ASTNode *fn = ir->ast->nodes + decl;
+
+	if (!(fn->flags & NODE_FLAG_DESTROY)) return;
+	Symbol *owns = ir->symtab->symbols + fn->sym;
+	TypeId owner = owns->owner;
+	TypeId parent = type_canon(type_unconst_of(types[owner].parent));
+
+	if (parent >= type_count || type_kind(parent) != TK_CLASS) return;
+	uint32_t bd = NO_NODE;
+
+	for (TypeId cur = parent; cur < type_count && type_kind(cur) == TK_CLASS; ) {
+		uint32_t cls_decl = types[cur].decl;
+
+		if (cls_decl < ir->ast->count) {
+			for (uint32_t m = ir->ast->nodes[cls_decl].child; m != NO_NODE;
+					m = ir->ast->nodes[m].next_bro) {
+				ASTNode *d = ir->ast->nodes + m;
+
+				if (d->type == NODE_FN_DEC && (d->flags & NODE_FLAG_DESTROY)
+						&& d->sym != NO_SYMBOL) {
+					bd = m;
+					break;
+				}
+			}
+		}
+		if (bd != NO_NODE) break;
+		cur = type_canon(type_unconst_of(types[cur].parent));
+		if (cur >= type_count || type_kind(cur) != TK_CLASS) return;
+	}
+	if (bd == NO_NODE) return;
+	ASTNode *base = ir->ast->nodes + bd;
+	Symbol *bfn = ir->symtab->symbols + base->sym;
+	uint32_t argc = 0;
+
+	if (ir->ast->nodes[base->child].child != NO_NODE
+			&& (ir->ast->nodes[ir->ast->nodes[base->child].child].flags
+				& NODE_FLAG_SELF)) {
+		uint32_t selfp = ir->ast->nodes[fn->child].child;
+
+		if (selfp == NO_NODE || !(ir->ast->nodes[selfp].flags & NODE_FLAG_SELF))
+			return;
+		Symbol *sp = ir->symtab->symbols + ir->ast->nodes[selfp].sym;
+		uint32_t ptr = sp->ir_id;
+		uint32_t off;
+
+		if (type_class_offset(owner, bfn->owner, &off) && off)
+			ptr = make_op(ir, IR_ADD, ptr,
+					make_const(ir, off, TYPE_i64), TYPE_i64);
+		make_arg(ir, ptr, 0);
+		argc = 1;
+	}
+	make_call(ir, bfn->ir_id, (uint16_t)argc, TYPE_VOID);
+}
+
 static void gen_return (IR *ir, ASTNode *n)
 {
 	uint32_t ret = ir->ret_node;
@@ -327,6 +387,7 @@ static void gen_return (IR *ir, ASTNode *n)
 
 	if (n->child == NO_NODE) {
 		for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+		gen_base_destroy(ir);
 		make_ret(ir, NO_REG, TYPE_VOID);
 		return;
 	}
@@ -730,12 +791,33 @@ static void gen_switch (IR *ir, ASTNode *n)
 	make_label(ir, end);
 }
 
+static uint32_t typed_class_ptr (IR *ir, uint32_t node)
+{
+	TypeId ptr = type_ptr_repr(ir->ast->nodes[node].data_type);
+
+	if (ptr == TYPE_ERROR) return TYPE_ERROR;
+	return type_canon(type_unconst_of(types[ptr].base));
+}
+
+static uint32_t adjust_destroy_ptr (IR *ir, uint32_t ptr, TypeId cls, uint32_t sym)
+{
+	uint32_t off;
+
+	if (sym == NO_SYMBOL || cls == TYPE_ERROR) return ptr;
+	Symbol *fn = ir->symtab->symbols + sym;
+
+	if (!type_class_offset(cls, fn->owner, &off) || !off) return ptr;
+	return make_op(ir, IR_ADD, ptr, make_const(ir, off, TYPE_i64), TYPE_i64);
+}
+
 static void gen_drop (IR *ir, ASTNode *n)
 {
 	if (n->sym == NO_SYMBOL) return;
 
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + n->child);
+	TypeId cls = typed_class_ptr(ir, n->child);
 
+	ptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
 }
@@ -745,9 +827,12 @@ static void gen_reset (IR *ir, ASTNode *n)
 	ASTNode *target = ir->ast->nodes + n->child;
 	uint32_t args = target->next_bro;
 	uint32_t ptr = gen_expr(ir, target);
+	TypeId cls = typed_class_ptr(ir, n->child);
 
 	if (n->sym != NO_SYMBOL) {
-		make_arg(ir, ptr, 0);
+		uint32_t dptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
+
+		make_arg(ir, dptr, 0);
 		make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
 	}
 	if ((uint32_t)n->u64 != NO_SYMBOL) {
@@ -755,6 +840,7 @@ static void gen_reset (IR *ir, ASTNode *n)
 
 		call.child = args;
 		call.sym = (uint32_t)n->u64;
+		call.data_type = cls;
 		gen_ctor_call(ir, &call, ptr);
 	}
 }
@@ -997,6 +1083,7 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 	if (ir->dwarf) ir->cur_scope = debug_open_fn(ir, fn_idx);
 	gen_block_body(ir, ir->ast->nodes + body);
 	for (uint32_t d = ir->defer_depth; d > 0; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+	gen_base_destroy(ir);
 	if (ir->dwarf) {
 		debug_close_scope(ir, ir->instr_count - ir->fns[fn_idx].start);
 		ir->cur_scope = NO_REG;
@@ -1118,7 +1205,8 @@ static uint32_t collect_top_defers (IR *ir, uint32_t **out)
 static int has_module_globals (IR *ir)
 {
 	for (uint32_t i = 0; i < ir->global_count; i++)
-		if (!ir->globals[i].is_extern) return 1;
+		if (!ir->globals[i].is_extern
+				&& ir->globals[i].init_kind != IR_INIT_TABLE) return 1;
 	return 0;
 }
 
@@ -1207,6 +1295,7 @@ void ir_gen (IR *ir)
 	ir->init_fn = push_fn(ir, &init_fn);
 	ir_scan_structs(ir);
 	declare_globals(ir);
+	ir_declare_vtables(ir);
 	ir_resolve_allocator(ir);
 	gen_init_fn(ir);
 	gen_fns(ir);

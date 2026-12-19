@@ -340,6 +340,12 @@ static TypeId check_field (Sema *s, uint32_t idx, TypeId st)
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
+	if (f->hidden) {
+		error_report(s->err, ERR_ERROR, node_loc(n),
+				"field '%.*s' is reserved for the compiler", (int)n->len, n->str);
+		n->data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	if (f->bits) n->flags |= NODE_FLAG_BITFIELD;
 
 	TypeId ft = f->type;
@@ -391,6 +397,9 @@ TypeId check_dot (Sema *s, uint32_t idx)
 		return check_dot_index(s, idx);
 
 	if (left->type != NODE_ID) return check_dot_value(s, idx);
+	if (left->len == 5 && memcmp(left->str, "super", 5) == 0
+			&& s->curr_class != TYPE_ERROR)
+		return check_dot_value(s, idx);
 
 	uint32_t sym_idx = sema_lookup(s, left->str, left->len);
 	if (sym_idx == NO_SYMBOL) {

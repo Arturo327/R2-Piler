@@ -158,6 +158,8 @@ static void h_collect_type (CHeader *h, TypeId type)
 	case TK_STRUCT: case TK_CLASS:
 		for (uint16_t i = 0; i < types[type].field_count; i++)
 			h_collect_type(h, types[type].fields[i].type);
+		if (type_kind(type) == TK_CLASS && types[type].parent)
+			h_collect_type(h, types[type].parent);
 		return;
 	case TK_ALIAS: case TK_ENUM: case TK_NEWTYPE:
 		h_collect_type(h, types[type].base);
@@ -207,6 +209,86 @@ static void h_collect_sig (CHeader *h, ASTNode *n)
 		h_collect_type(h, ast->nodes[item].data_type);
 }
 
+static int h_method_sig_equal (AST *ast, uint32_t a, uint32_t b)
+{
+	ASTNode *fa = ast->nodes + a;
+	ASTNode *fb = ast->nodes + b;
+	uint32_t aa = fa->child;
+	uint32_t ab = fb->child;
+	uint16_t mask = NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED;
+
+	if (fa->len != fb->len || memcmp(fa->str, fb->str, fa->len)) return 0;
+	if ((ast->nodes[aa].flags & mask) != (ast->nodes[ab].flags & mask)) return 0;
+	uint32_t pa = ast->nodes[aa].child;
+	uint32_t pb = ast->nodes[ab].child;
+	int sa = pa != NO_NODE && (ast->nodes[pa].flags & NODE_FLAG_SELF);
+	int sb = pb != NO_NODE && (ast->nodes[pb].flags & NODE_FLAG_SELF);
+
+	if (sa != sb) return 0;
+	if (sa) {
+		pa = ast->nodes[pa].next_bro;
+		pb = ast->nodes[pb].next_bro;
+	}
+	while (pa != NO_NODE && pb != NO_NODE) {
+		ASTNode *x = ast->nodes + pa;
+		ASTNode *y = ast->nodes + pb;
+
+		if ((x->flags & NODE_FLAG_REF_LOWERED) != (y->flags & NODE_FLAG_REF_LOWERED))
+			return 0;
+		if (type_unconst_of(x->data_type) != type_unconst_of(y->data_type)) return 0;
+		pa = x->next_bro;
+		pb = y->next_bro;
+	}
+	return pa == NO_NODE && pb == NO_NODE;
+}
+
+static uint32_t *h_collect_class_methods (CHeader *h, TypeId cls, uint32_t *count)
+{
+	AST *ast = h->ir->ast;
+	uint32_t total = 0;
+
+	for (TypeId cur = cls; cur != 0 && cur < type_count; ) {
+		uint32_t decl = types[cur].decl;
+
+		if (decl < ast->count)
+			for (uint32_t m = ast->nodes[decl].child; m != NO_NODE;
+					m = ast->nodes[m].next_bro)
+				if (ast->nodes[m].type == NODE_FN_DEC
+						&& !(ast->nodes[m].flags & NODE_FLAG_PRIV)) total++;
+		cur = type_canon(type_unconst_of(types[cur].parent));
+		if (type_kind(cur) != TK_CLASS) break;
+	}
+	uint32_t *out = arena_alloc(h->ir->arena, sizeof(uint32_t) * (total + 1u));
+	*count = 0;
+	int stop_inits = 0;
+
+	for (TypeId cur = cls; cur != 0 && cur < type_count; ) {
+		uint32_t decl = types[cur].decl;
+		int has_init = 0;
+
+		if (decl < ast->count) {
+			for (uint32_t m = ast->nodes[decl].child; m != NO_NODE; m = ast->nodes[m].next_bro) {
+				ASTNode *fn = ast->nodes + m;
+
+				if (fn->type != NODE_FN_DEC) continue;
+				if ((fn->flags & NODE_FLAG_INIT) && !(fn->flags & NODE_FLAG_PRIV))
+					has_init = 1;
+				if (fn->flags & NODE_FLAG_PRIV) continue;
+				if (stop_inits && (fn->flags & NODE_FLAG_INIT)) continue;
+				int shadow = 0;
+
+				for (uint32_t k = 0; k < *count; k++)
+					if (h_method_sig_equal(ast, out[k], m)) { shadow = 1; break; }
+				if (!shadow) out[(*count)++] = m;
+			}
+		}
+		if (has_init) stop_inits = 1;
+		cur = type_canon(type_unconst_of(types[cur].parent));
+		if (type_kind(cur) != TK_CLASS) break;
+	}
+	return out;
+}
+
 static void h_collect_decl (CHeader *h, ASTNode *n)
 {
 	switch (n->type)
@@ -223,13 +305,25 @@ static void h_collect_decl (CHeader *h, ASTNode *n)
 		return;
 	case NODE_CLASS_DEC: {
 		AST *ast = h->ir->ast;
+		TypeId id = n->sym == NO_SYMBOL ? TYPE_ERROR
+				: h->ir->symtab->symbols[n->sym].type;
 
-		h_collect_fields(h, n->child);
+		if (id != TYPE_ERROR) {
+			for (uint16_t i = 0; i < types[id].field_count; i++)
+				h_collect_type(h, types[id].fields[i].type);
+			uint32_t count;
+			uint32_t *methods = h_collect_class_methods(h, id, &count);
+
+			for (uint32_t k = 0; k < count; k++)
+				h_collect_sig(h, ast->nodes + methods[k]);
+		} else {
+			h_collect_fields(h, n->child);
+			for (uint32_t m = n->child; m != NO_NODE; m = ast->nodes[m].next_bro)
+				if (ast->nodes[m].type == NODE_FN_DEC
+						&& !(ast->nodes[m].flags & NODE_FLAG_PRIV))
+					h_collect_sig(h, ast->nodes + m);
+		}
 		h_collect_type(h, n->data_type);
-		for (uint32_t m = n->child; m != NO_NODE; m = ast->nodes[m].next_bro)
-			if (ast->nodes[m].type == NODE_FN_DEC
-					&& !(ast->nodes[m].flags & NODE_FLAG_PRIV))
-				h_collect_sig(h, ast->nodes + m);
 		return;
 	}
 	case NODE_ENUM_DEC: case NODE_TYPE_DEC: case NODE_NEWTYPE_DEC:
@@ -441,11 +535,12 @@ static const char *h_method_link (CHeader *h, ASTNode *fn, TypeId id)
 {
 	Symbol *sym = h->ir->symtab->symbols + fn->sym;
 	uint32_t idx = (uint32_t)(fn - h->ir->ast->nodes);
+	TypeId owner = fn->flags & NODE_FLAG_METHOD ? sym->owner : id;
 
 	if (fn->op != OP_NONE || (fn->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
 		return class_special_symbol(h->ir->arena, h->ir->ast, h->ir->mod,
-				id, idx, sym->link);
-	MangleMethod m = { sym->link, idx, id, 1 };
+				owner, idx, sym->link);
+	MangleMethod m = { sym->link, idx, owner, 1 };
 
 	return method_symbol_name(h->ir->arena, h->ir->ast, h->ir->mod, &m);
 }
@@ -551,7 +646,18 @@ static void h_cpp_call_args (CHeader *h, ASTNode *fn, TypeId id)
 	int first = 1;
 
 	if (h_self_param(h, fn) != NO_NODE) {
-		h_printf(h, "const_cast<%s *>(this)", h->type_names[id]);
+		Symbol *sym = h->ir->symtab->symbols + fn->sym;
+		TypeId owner = sym->owner;
+		uint32_t off = 0;
+
+		if (owner != id && type_class_offset(id, owner, &off) && off)
+			h_printf(h, "reinterpret_cast<%s *>(reinterpret_cast<char *>"
+					"(const_cast<%s *>(this)) + %u)", h->type_names[owner],
+					h->type_names[id], off);
+		else if (owner != id)
+			h_printf(h, "reinterpret_cast<%s *>(const_cast<%s *>(this))",
+					h->type_names[owner], h->type_names[id]);
+		else h_printf(h, "const_cast<%s *>(this)", h->type_names[id]);
 		first = 0;
 	}
 	for (uint32_t p = ast->nodes[args].child; p != NO_NODE;
@@ -634,6 +740,40 @@ static void h_c_proto (CHeader *h, ASTNode *fn, TypeId id)
 	h_printf(h, ");\n");
 }
 
+static void h_make_flat_fields (CHeader *h, TypeId id, int depth)
+{
+	uint32_t last_off = 0;
+	uint32_t bit_pos = 0;
+
+	for (uint16_t i = 0; i < types[id].field_count; i++) {
+		const StructField *f = types[id].fields + i;
+
+		h_indent(h, depth);
+		if (f->hidden) {
+			h_printf(h, "void *__r2_vptr;\n");
+			bit_pos = 0;
+		} else if (f->bits) {
+			if (f->offset != last_off) {
+				last_off = f->offset;
+				bit_pos = 0;
+			}
+			if (f->bit_off > bit_pos) {
+				h_print_type(h, f->type);
+				h_printf(h, " : %u; // padding\n", f->bit_off - bit_pos);
+				h_indent(h, depth);
+			}
+			h_print_type(h, f->type);
+			h_printf(h, " %.*s : %u; // bitfield layout is compiler-dependent\n",
+					(int)f->len, f->name, (unsigned)f->bits);
+			bit_pos = f->bit_off + f->bits;
+		} else {
+			h_print_named_type(h, f->type, f->name, (int)f->len);
+			h_printf(h, ";\n");
+			bit_pos = 0;
+		}
+	}
+}
+
 static void h_make_class (CHeader *h, TypeId id)
 {
 	AST *ast = h->ir->ast;
@@ -641,28 +781,30 @@ static void h_make_class (CHeader *h, TypeId id)
 	const char *name = h->type_names[id];
 	HFieldState cpp = { .st = id, .index = 0, .last_off = 0, .bit_pos = 0, .packed = 0 };
 	HFieldState c = cpp;
+	uint32_t count;
+	uint32_t *methods = h_collect_class_methods(h, id, &count);
+	int flat = types[id].parent != 0 || types[id].has_vtable;
 
 	h_printf(h, "#ifdef __cplusplus\nclass %s {\npublic:\n", name);
-	h_make_members(h, n->child, 1, &cpp);
-	for (uint32_t m = n->child; m != NO_NODE; m = ast->nodes[m].next_bro) {
-		ASTNode *fn = ast->nodes + m;
-
-		if (fn->type == NODE_FN_DEC && !(fn->flags & NODE_FLAG_PRIV))
-			h_cpp_member(h, fn, id);
-	}
+	if (flat) h_make_flat_fields(h, id, 1);
+	else h_make_members(h, n->child, 1, &cpp);
+	for (uint32_t k = 0; k < count; k++)
+		h_cpp_member(h, ast->nodes + methods[k], id);
 	h_printf(h, "};\n#else\nstruct %s {\n", name);
-	h_make_members(h, n->child, 1, &c);
+	if (flat) h_make_flat_fields(h, id, 1);
+	else h_make_members(h, n->child, 1, &c);
 	h_printf(h, "};\n#endif\n\n");
 
-	for (uint32_t m = n->child; m != NO_NODE; m = ast->nodes[m].next_bro)
-		if (ast->nodes[m].type == NODE_FN_DEC
-				&& !(ast->nodes[m].flags & NODE_FLAG_PRIV))
-			h_c_proto(h, ast->nodes + m, id);
+	for (uint32_t k = 0; k < count; k++) {
+		ASTNode *fn = ast->nodes + methods[k];
+		Symbol *sym = h->ir->symtab->symbols + fn->sym;
+
+		if (sym->owner != id) continue;
+		h_c_proto(h, fn, id);
+	}
 	h_printf(h, "#ifdef __cplusplus\n");
-	for (uint32_t m = n->child; m != NO_NODE; m = ast->nodes[m].next_bro)
-		if (ast->nodes[m].type == NODE_FN_DEC
-				&& !(ast->nodes[m].flags & NODE_FLAG_PRIV))
-			h_cpp_inline(h, ast->nodes + m, id);
+	for (uint32_t k = 0; k < count; k++)
+		h_cpp_inline(h, ast->nodes + methods[k], id);
 	h_printf(h, "#endif\n");
 	h_make_asserts(h, id);
 	h_printf(h, "\n");
@@ -771,6 +913,10 @@ static void h_make_nominal (CHeader *h, TypeId id)
 	case NODE_CLASS_DEC: {
 		for (uint16_t i = 0; i < types[id].field_count; i++)
 			h_make_deps(h, types[id].fields[i].type);
+		TypeId parent = type_canon(type_unconst_of(types[id].parent));
+
+		if (parent != 0 && parent < type_count && type_kind(parent) == TK_CLASS)
+			h_make_nominal(h, parent);
 		h_make_class(h, id);
 		return;
 	}
