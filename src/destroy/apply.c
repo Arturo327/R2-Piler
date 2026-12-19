@@ -566,19 +566,6 @@ static int block_in_cycle (FnState *st, uint32_t b)
 	return found;
 }
 
-static int reg_used_after (FnState *st, uint32_t r, uint32_t k)
-{
-	for (uint32_t u = k + 1; u < st->bend; u++) {
-		IRInstr *in = st->ir->instrs + st->start + u;
-
-		if (in->dst == r) break;
-		if (in->src1 == r || in->src2 == r
-				|| (in->op == IR_SELECT && in->cond == r))
-			return 1;
-	}
-	return 0;
-}
-
 static int ident_in_family (Destroyer *d, int32_t j, int32_t prev)
 {
 	for (int hop = 0; hop < 64 && j >= 0; hop++) {
@@ -648,6 +635,9 @@ static void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t
 	ins->snap_inited = d->idents[gid].inited;
 	ins->snap_destroy = d->idents[gid].destroy_sym;
 	ins->snap_release = d->idents[gid].release_sym;
+	ins->dyn_kill = 0;
+	ins->dyn_reg = NO_REG;
+	ins->dyn_type = TYPE_VOID;
 }
 
 typedef struct GlobalStoreSpec {

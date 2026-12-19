@@ -94,6 +94,20 @@ void handle_add_sub (FnState *st, IRInstr *in, uint32_t k)
    Precedence: 1. direct local root; 2. tracked alias (loads exclude
    ALIAS_SRET), whose slice load_root redirects to space 2; 3. cell-root
    register; 4. pointee root (space 1). Stores flag local=1 on 1-2. */
+uint32_t slice_canon_root (FnState *st, uint32_t root)
+{
+	int32_t at = find_cell(st, root, 0, 0);
+
+	if (at < 0) return root;
+	uint32_t id = st->cells[at].ident;
+
+	if (id >= st->d->ident_count) return root;
+	int32_t dr = st->d->idents[id].desc_root;
+
+	if (dr >= 0 && (uint32_t)dr < st->nn) return (uint32_t)dr;
+	return root;
+}
+
 void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write)
 {
 	int direct = write ? in->op == IR_STR_LOCAL : in->op == IR_LD_LOCAL;
@@ -110,9 +124,11 @@ void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write)
 				&& type_kind(st->fn->reg_types[st->regs[c->root].load_root]) == TK_SLICE) {
 			c->root = (uint32_t)st->regs[c->root].load_root;
 			c->space = 2;
+			c->root = slice_canon_root(st, c->root);
 		} else if (write && st->regs[in->src1].load_root >= 0) {
 			c->root = (uint32_t)st->regs[in->src1].load_root;
 			c->space = 2;
+			c->root = slice_canon_root(st, c->root);
 		}
 	} else if (in->src1 < st->nn && is_cell_root(st, in->src1)) {
 		c->root = in->src1;
@@ -499,6 +515,9 @@ static int handle_store_local (FnState *st, CellRef *c)
 	if (root >= 0 && off == 0 && cell_space(st, (uint32_t)root, local)) {
 		kill_cell(st, (uint32_t)root, off, k, 0);
 		put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = off, .id = id, .k = k, .space = 0 });
+		if (type_kind(st->fn->reg_types[root]) == TK_SLICE
+				&& id >= 0 && st->d->idents[id].desc_root < 0)
+			st->d->idents[id].desc_root = root;
 		if (type_kind(st->fn->reg_types[root]) == TK_PTR && (uint32_t)root < st->nn) {
 			st->regs[root].prov = id;
 			st->regs[root].derived = -1;

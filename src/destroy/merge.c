@@ -663,6 +663,7 @@ void run_block_instrs (FnState *st, uint32_t b)
 	st->bstart = blk->start - st->start;
 	st->bend = st->bstart + blk->count;
 	st->arg_n = 0;
+	st->dyn_slot_n = 0;
 	for (uint32_t k = st->bstart; k < st->bend; k++) analyze_instr(st, k);
 	memcpy(bs->exit_regs, st->regs, sizeof(Repr) * st->nn);
 	memcpy(bs->exit_cells, st->cells, sizeof(Cell) * st->ncell);
@@ -1019,6 +1020,7 @@ static void alloc_state_ids (FnState *st)
 	st->field_offs = arena_alloc(ir->arena, sizeof(int64_t) * st->field_cap);
 	st->dyn_ids = alloc_minus1(ir, st->nn ? st->nn : 1);
 	st->dyn_state = alloc_bytes(ir, st->nn ? st->nn : 1);
+	st->dyn_slots = arena_alloc(ir->arena, sizeof(DynSlot) * DYN_SLOT_CAP);
 	st->pcell_stride = state_pcell_stride(st);
 	st->pcell_ids = alloc_minus1(ir, st->count * st->pcell_stride);
 }

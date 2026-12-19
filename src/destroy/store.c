@@ -106,7 +106,7 @@ static int32_t slice_elem_root (FnState *st, IRInstr *in, int32_t root, uint8_t 
 
 		if (a->load_root >= 0) {
 			*space = 2;
-			return a->load_root;
+			return (int32_t)slice_canon_root(st, (uint32_t)a->load_root);
 		}
 		if (a->origin < 0 || (uint32_t)a->origin == reg) break;
 		reg = (uint32_t)a->origin;
@@ -294,6 +294,9 @@ static int32_t array_root_of (FnState *st, uint32_t reg)
 	return -1;
 }
 
+static void dyn_slot_kill_prev (FnState *st, IRInstr *in, uint32_t root_enc, int32_t id, uint32_t k);
+static int32_t dyn_slot_root (FnState *st, IRInstr *in, int32_t root);
+
 static int store_dyn_class_copy (FnState *st, IRInstr *in, CellRef *c)
 {
 	int32_t tid = -1;
@@ -311,6 +314,13 @@ static int store_dyn_class_copy (FnState *st, IRInstr *in, CellRef *c)
 	tp = st->d->idents + tid;
 	if (!tp->inited || tp->destroy_sym == NO_SYMBOL) return 0;
 	if (dyn_mark_class(st, aroot, tid, c->k)) return 1;
+	if (st->record
+			&& type_kind(type_flat_element(st->fn->reg_types[aroot])) == TK_PTR) {
+		int32_t root = dyn_slot_root(st, in, aroot);
+
+		if (root >= 0)
+			dyn_slot_kill_prev(st, in, slice_canon_root(st, (uint32_t)root), tid, c->k);
+	}
 	escape_ident(st->d, tid, ESC_WHY_DYNIDX);
 	tp->returned = 1;
 	return 1;
@@ -616,6 +626,260 @@ static int32_t store_global_id (FnState *st, uint32_t reg, uint32_t k)
 	return -1;
 }
 
+static int dyn_mul_key (FnState *st, uint32_t mulreg, uint32_t k, uint32_t *kreg, uint32_t *kdef)
+{
+	int32_t di = last_def_before(st, mulreg, k);
+
+	if (di < 0) return 0;
+	IRInstr *mi = st->ir->instrs + st->start + (uint32_t)di;
+	uint32_t idx = NO_REG;
+	uint32_t other = NO_REG;
+
+	if (mi->src1 < st->nn && st->regs[mi->src1].is_const) { other = mi->src1; idx = mi->src2; }
+	else if (mi->src2 < st->nn && st->regs[mi->src2].is_const) { other = mi->src2; idx = mi->src1; }
+	else return 0;
+	if (!(idx < st->nn) || other >= st->nn) return 0;
+	Repr *r = st->regs + idx;
+
+	if (r->load_root >= 0) {
+		*kreg = (uint32_t)r->load_root;
+		*kdef = (uint32_t)(r->load_off + 1) ^ 0x9e3779b9u;
+	} else if (r->gref >= 0) {
+		*kreg = ~(uint32_t)r->gref;
+		*kdef = DYN_KEY_GLOBAL;
+	} else {
+		*kreg = idx;
+		*kdef = (uint32_t)(last_def_before(st, idx, k) + 1);
+	}
+	return 1;
+}
+
+static int dyn_idx_key (FnState *st, IRInstr *in, uint32_t k, uint32_t *kreg, uint32_t *kdef)
+{
+	if (!(in->src1 < st->nn) || !st->regs[in->src1].dyn_off) return 0;
+	int32_t di = last_def_before(st, in->src1, k);
+
+	if (di < 0) return 0;
+	IRInstr *ai = st->ir->instrs + st->start + (uint32_t)di;
+
+	if (ai->op == IR_MUL) return dyn_mul_key(st, in->src1, k, kreg, kdef);
+	if (ai->op != IR_ADD && ai->op != IR_SUB) return 0;
+	int32_t d1 = last_def_before(st, ai->src1, k);
+	int32_t d2 = last_def_before(st, ai->src2, k);
+
+	if (d1 >= 0 && st->ir->instrs[st->start + (uint32_t)d1].op == IR_MUL)
+		return dyn_mul_key(st, ai->src1, k, kreg, kdef);
+	if (d2 >= 0 && st->ir->instrs[st->start + (uint32_t)d2].op == IR_MUL)
+		return dyn_mul_key(st, ai->src2, k, kreg, kdef);
+	return 0;
+}
+
+static int32_t dyn_slot_root (FnState *st, IRInstr *in, int32_t root)
+{
+	int32_t croot = root;
+	uint32_t reg = in->src1;
+
+	for (uint32_t hop = 0; hop < 8 && reg < st->nn; hop++) {
+		Repr *a = st->regs + reg;
+
+		if (a->load_root >= 0) {
+			croot = a->load_root;
+			reg = (uint32_t)a->load_root;
+		} else if (a->origin >= 0 && (uint32_t)a->origin != reg) reg = (uint32_t)a->origin;
+		else break;
+	}
+	return croot;
+}
+
+static int dyn_slot_find (FnState *st, DynKey *key)
+{
+	for (uint32_t i = 0; i < st->dyn_slot_n; i++)
+		if (st->dyn_slots[i].root == key->root
+				&& st->dyn_slots[i].key_reg == key->key_reg
+				&& st->dyn_slots[i].key_def == key->key_def)
+			return (int)i;
+	return -1;
+}
+
+static void dyn_slot_remove (FnState *st, uint32_t at)
+{
+	st->dyn_slots[at] = st->dyn_slots[st->dyn_slot_n - 1];
+	st->dyn_slot_n--;
+}
+
+static int dyn_killable (FnState *st, int32_t id)
+{
+	if (id < 0 || (uint32_t)id >= st->d->ident_count) return 0;
+	Ident *p = st->d->idents + id;
+
+	return p->kind == IDENT_HEAP && p->owned && !p->borrowed && !p->released
+		&& !p->dropped && !p->exit_scheduled
+		&& (p->destroy_sym != NO_SYMBOL || p->release_sym);
+}
+
+static int dyn_prev_held (FnState *st, int32_t id, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		if (st->regs[r].dead) continue;
+		if (st->regs[r].prov != id && st->regs[r].derived != id) continue;
+		if (reg_used_after(st, r, k)) return 1;
+		if (st->block_of && k < st->count && reg_live_out(st, st->block_of[k], r)) return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == id) return 1;
+	return 0;
+}
+
+static void dyn_emit_kill (FnState *st, int32_t prev, uint32_t addr, TypeId vt, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	if (d->insert_count >= d->insert_cap) return;
+	Insertion *ins = d->inserts + d->insert_count++;
+
+	ins->fn = st->fidx;
+	ins->point = k;
+	ins->ident = (uint32_t)prev;
+	ins->reg = d->idents[prev].root;
+	ins->birth = d->idents[prev].birth;
+	ins->off = 0;
+	ins->before = 1;
+	ins->cell = 0;
+	ins->global = 0;
+	ins->space = 0;
+	ins->edge = 0;
+	ins->skip_destroy = 0;
+	ins->sticky = 0;
+	ins->snap_owned = 0;
+	ins->snap_inited = 0;
+	ins->defer = NO_DEFER;
+	ins->snap_destroy = NO_SYMBOL;
+	ins->snap_release = NULL;
+	ins->dyn_kill = 1;
+	ins->dyn_reg = addr;
+	ins->dyn_type = vt;
+	d->idents[prev].exit_scheduled = 1;
+	destroy_mark_dead(st, prev);
+}
+
+static void dyn_slot_update (FnState *st, DynKey *key, int32_t id, uint32_t k)
+{
+	int at = dyn_slot_find(st, key);
+
+	if (at >= 0) {
+		if (dyn_killable(st, id)) {
+			st->dyn_slots[at].ident = id;
+			st->dyn_slots[at].birth = k;
+		} else dyn_slot_remove(st, (uint32_t)at);
+		return;
+	}
+	if (!dyn_killable(st, id) || st->dyn_slot_n >= DYN_SLOT_CAP) return;
+	st->dyn_slots[st->dyn_slot_n++] = (DynSlot){ .root = key->root, .key_reg = key->key_reg,
+			.key_def = key->key_def, .birth = k, .ident = id, .type = TYPE_VOID };
+}
+
+static int dyn_call_writes_global (FnState *st, IRInstr *in, uint32_t g)
+{
+	if (in->op == IR_CALL_IND) return 1;
+	if (in->target >= st->ir->fn_count) return 1;
+	IRFn *fn = st->ir->fns + in->target;
+	if (fn->is_extern)
+		return in->target != st->ir->alloc_fn && in->target != st->ir->dealloc_fn;
+	for (uint32_t at = fn->start; at < fn->start + fn->count; at++) {
+		IRInstr *ci = st->ir->instrs + at;
+
+		if (ci->op == IR_STR_GLOBAL && ci->target == g) return 1;
+		if (ci->op == IR_CALL || ci->op == IR_CALL_IND) return 1;
+	}
+	return 0;
+}
+
+static int dyn_scan_invalid (FnState *st, uint32_t from, uint32_t k, uint32_t g)
+{
+	for (uint32_t at = from + 1; at < k; at++) {
+		IRInstr *in = st->ir->instrs + st->start + at;
+
+		if (in->op == IR_STR_GLOBAL && in->target == g) return 1;
+		if ((in->op == IR_CALL || in->op == IR_CALL_IND)
+				&& dyn_call_writes_global(st, in, g))
+			return 1;
+	}
+	return 0;
+}
+
+static void dyn_slot_kill_prev (FnState *st, IRInstr *in, uint32_t root_enc, int32_t id, uint32_t k)
+{
+	uint32_t kreg;
+	uint32_t kdef;
+
+	if (!dyn_idx_key(st, in, k, &kreg, &kdef)) return;
+	DynKey key = { .root = root_enc, .key_reg = kreg, .key_def = kdef };
+	int at = dyn_slot_find(st, &key);
+
+	if (at >= 0) {
+		int32_t prev = st->dyn_slots[at].ident;
+
+		if (st->dyn_slots[at].key_def == DYN_KEY_GLOBAL
+				&& dyn_scan_invalid(st, st->dyn_slots[at].birth, k, ~kreg)) {
+			dyn_slot_update(st, &key, id, k);
+			return;
+		}
+		if (prev >= 0 && prev != id && dyn_killable(st, prev)
+				&& !dyn_prev_held(st, prev, k))
+			dyn_emit_kill(st, prev, in->src1, type_repr(st->fn->reg_types[in->src2]), k);
+	}
+	dyn_slot_update(st, &key, id, k);
+}
+
+static void dyn_invalidate_container (FnState *st, int32_t root)
+{
+	if (root < 0) return;
+	for (uint32_t i = 0; i < st->dyn_slot_n; i++) {
+		if ((int32_t)st->dyn_slots[i].root == root
+				|| (int32_t)st->dyn_slots[i].key_reg == root)
+			dyn_slot_remove(st, i--);
+	}
+}
+
+static int dyn_slot_traced (FnState *st, DynSlot *s)
+{
+	for (uint32_t a = 0; a < st->arg_n; a++) {
+		int32_t seen[9];
+		uint32_t nseen = 0;
+		uint32_t cur = st->args[a].val;
+
+		for (uint32_t hop = 0; hop < 8 && cur < st->nn && nseen < 9; hop++) {
+			Repr *r = st->regs + cur;
+			int32_t nx = r->load_root >= 0 ? r->load_root
+				: (r->alias >= 0 && (uint32_t)r->alias != cur ? r->alias
+				: (r->origin >= 0 && (uint32_t)r->origin != cur ? r->origin : -1));
+
+			seen[nseen++] = (int32_t)cur;
+			if (nx < 0 || (uint32_t)nx == cur) break;
+			cur = (uint32_t)nx;
+		}
+		for (uint32_t q = 0; q < nseen; q++)
+			if (seen[q] == (int32_t)s->root || (uint32_t)seen[q] == s->key_reg) return 1;
+	}
+	return 0;
+}
+
+void dyn_invalidate_call (FnState *st)
+{
+	for (uint32_t i = 0; i < st->dyn_slot_n; i++)
+		if (dyn_slot_traced(st, st->dyn_slots + i)) dyn_slot_remove(st, i--);
+}
+
+static void dyn_invalidate_global (FnState *st, uint32_t target)
+{
+	for (uint32_t i = 0; i < st->dyn_slot_n; i++) {
+		DynSlot *s = st->dyn_slots + i;
+
+		if (s->key_def == DYN_KEY_GLOBAL && s->key_reg == ~(uint32_t)target)
+			dyn_slot_remove(st, i--);
+	}
+}
+
 static void record_global_elem (FnState *st, int32_t gid, CellRef *c)
 {
 	uint32_t gi = st->d->idents[gid].root;
@@ -624,13 +888,63 @@ static void record_global_elem (FnState *st, int32_t gid, CellRef *c)
 
 	if (c->space == 0 && gk == TK_SLICE) return;
 	if (c->space == 0 && gk != TK_STRUCT && gk != TK_ARRAY) return;
-	for (uint32_t i = 0; i < d->global_elem_count; i++)
-		if (d->global_elems[i].global == gi && d->global_elems[i].off == c->off)
+	for (uint32_t i = 0; i < d->global_elem_count; i++) {
+		if (d->global_elems[i].global == gi && d->global_elems[i].off == c->off) {
+			d->global_elems[i].ident = c->id;
 			return;
+		}
+	}
 	if (d->global_elem_count >= d->global_elem_cap) return;
 	d->global_elems[d->global_elem_count].global = gi;
 	d->global_elems[d->global_elem_count].off = c->off;
+	d->global_elems[d->global_elem_count].ident = c->id;
 	d->global_elem_count++;
+}
+
+static int global_elem_held (FnState *st, int32_t prev, int32_t gid, CellRef *c, IRInstr *in)
+{
+	uint32_t k = c->k;
+	int32_t groot = dyn_slot_root(st, in, (int32_t)c->root);
+	uint32_t root = groot >= 0 ? slice_canon_root(st, (uint32_t)groot) : c->root;
+
+	for (uint32_t r = 0; r < st->nn; r++) {
+		if (st->regs[r].dead) continue;
+		if (st->regs[r].prov != prev && st->regs[r].derived != prev) continue;
+		if (reg_used_after(st, r, k)) return 1;
+		if (st->block_of && k < st->count && reg_live_out(st, st->block_of[k], r)) return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *cell = st->cells + i;
+
+		if (cell->dead || (int32_t)cell->ident != prev) continue;
+		if (cell->off != c->off) return 1;
+		if (cell->root == root || cell->root == c->root
+				|| (groot >= 0 && (int32_t)cell->root == groot)
+				|| (cell->root < st->nn && st->regs[cell->root].gref == gid))
+			continue;
+		return 1;
+	}
+	for (uint32_t g = 0; g < st->d->global_count; g++) {
+		if (st->d->global_ids[g] == gid || !st->d->global_value) continue;
+		if (st->d->global_value[g] == prev) return 1;
+	}
+	return 0;
+}
+
+static void global_elem_kill (FnState *st, IRInstr *in, CellRef *c, int32_t gid)
+{
+	Destroyer *d = st->d;
+	uint32_t gi = d->idents[gid].root;
+
+	for (uint32_t i = 0; i < d->global_elem_count; i++) {
+		if (d->global_elems[i].global != gi || d->global_elems[i].off != c->off)
+			continue;
+		int32_t prev = d->global_elems[i].ident;
+		if (prev >= 0 && prev != c->id && dyn_killable(st, prev)
+				&& !global_elem_held(st, prev, gid, c, in))
+			dyn_emit_kill(st, prev, in->src1, type_repr(st->fn->reg_types[in->src2]), c->k);
+		return;
+	}
 }
 
 static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t gid)
@@ -657,8 +971,14 @@ static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t 
 		gp->inited |= p->inited;
 		if (p->destroy_sym != NO_SYMBOL) gp->destroy_sym = p->destroy_sym;
 		if (p->release_sym) gp->release_sym = p->release_sym;
+		global_elem_kill(st, in, c, gid);
 		record_global_elem(st, gid, c);
 	} else {
+		if (st->record && dyn) {
+			uint32_t root_enc = 0x80000000u | (uint32_t)gid;
+
+			dyn_slot_kill_prev(st, in, root_enc, c->id, c->k);
+		}
 		p->escaped = 1;
 		gp->escaped = 1;
 	}
@@ -776,13 +1096,49 @@ void handle_store (FnState *st, IRInstr *in, uint32_t k)
 	}
 }
 
+static void dyn_slot_store (FnState *st, IRInstr *in, CellRef *cref, int32_t id, uint32_t k)
+{
+	if (!st->record) return;
+	if (!(in->src2 < st->nn)
+			|| type_kind(type_repr(st->fn->reg_types[in->src2])) != TK_PTR)
+		return;
+	if (store_global_id(st, in->src1, k) >= 0) return;
+	int32_t root = dyn_slot_root(st, in, (int32_t)cref->root);
+
+	if (root < 0 || (uint32_t)root >= st->nn) return;
+	root = (int32_t)slice_canon_root(st, (uint32_t)root);
+	dyn_slot_kill_prev(st, in, (uint32_t)root, id, k);
+}
+
+static void dyn_store_invalidate (FnState *st, IRInstr *in, int32_t root, int32_t id, uint32_t k)
+{
+	uint32_t kreg;
+	uint32_t kdef;
+	int cand = id >= 0 && in->src2 < st->nn
+		&& type_kind(type_repr(st->fn->reg_types[in->src2])) == TK_PTR
+		&& dyn_idx_key(st, in, k, &kreg, &kdef)
+		&& store_global_id(st, in->src1, k) < 0;
+
+	if (cand) return;
+	int32_t croot = dyn_slot_root(st, in, root);
+
+	dyn_invalidate_container(st, croot);
+	if (croot != root) dyn_invalidate_container(st, root);
+	if (in->op == IR_STR_GLOBAL) dyn_invalidate_global(st, in->target);
+}
+
 static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t root, int64_t off)
 {
 	uint32_t k = cref->k;
 	int32_t id = store_value_id(st, in);
 
-	if (id >= 0 && root < 0 && dyn_mark(st, in->src1, id, k)) return;
+	dyn_store_invalidate(st, in, root, id, k);
+	if (id >= 0 && root < 0 && dyn_mark(st, in->src1, id, k)) {
+		dyn_invalidate_container(st, dyn_slot_root(st, in, root));
+		return;
+	}
 	if (id >= 0 && store_through_loaded(st, in, root, off)) {
+		dyn_invalidate_container(st, dyn_slot_root(st, in, root));
 		st->d->idents[id].escaped = 1;
 		touch_ident(st, id, k);
 		return;
@@ -796,6 +1152,7 @@ static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t
 				&& store_cast_loss(st, in, root))
 			st->d->idents[id].escape_why = ESC_WHY_CAST;
 		store_transfer_mark(st, in, cref);
+		dyn_slot_store(st, in, cref, id, k);
 		return;
 	}
 	store_kill_cell(st, in, cref);

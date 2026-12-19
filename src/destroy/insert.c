@@ -677,12 +677,14 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
 		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
 	}
-	if (id->pre_release && !ins->skip_destroy) {
-		RelCall prc = { .d = d, .b = b, .ptr = ptr };
+	if (!ins->skip_destroy) {
+		for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next) {
+			RelCall prc = { .d = d, .b = b, .ptr = ptr };
 
-		prc.sym = id->pre_release;
-		prc.ins = ins;
-		make_release(&prc);
+			prc.sym = d->pre_releases[e].sym;
+			prc.ins = ins;
+			make_release(&prc);
+		}
 	}
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
@@ -703,10 +705,36 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 	}
 }
 
+static void make_dyn_kill (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+{
+	IR *ir = d->ir;
+	uint32_t val = new_reg(ir, ins->dyn_type);
+	IRInstr ld = blank(IR_LD_PTR);
+
+	ld.dst = val;
+	ld.src1 = ins->dyn_reg;
+	ld.imm64 = 0;
+	ld.data_type = ins->dyn_type;
+	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+	if (id->destroy_sym != NO_SYMBOL)
+		make_destroy_guarded(d, b, id->destroy_sym, val);
+	if (id->release_sym) {
+		RelCall rc = { .d = d, .b = b, .ptr = val };
+
+		rc.sym = id->release_sym;
+		rc.ins = ins;
+		make_release(&rc);
+	}
+}
+
 static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	Ident *id = d->idents + ins->ident;
 
+	if (ins->dyn_kill) {
+		make_dyn_kill(d, b, ins, id);
+		return;
+	}
 	if (id->container) {
 		if (type_kind(type_repr(id->cell_type)) == TK_CLASS)
 			make_sweep_class(d, b, ins);
@@ -1155,7 +1183,7 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 			make_global_ident(d, cx->b, d->inserts + *cx->pos);
 			*cx->touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
-				|| p->pre_release
+				|| p->pre_release >= 0 || d->inserts[*cx->pos].dyn_kill
 				|| d->inserts[*cx->pos].edge
 				|| d->inserts[*cx->pos].skip_destroy) {
 			make_ident(d, cx->b, d->inserts + *cx->pos);

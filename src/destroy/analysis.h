@@ -14,6 +14,7 @@
 #define FREC_TRANSFER 1
 #define FREC_RELEASE 2
 #define INDIRECT_CAP 16u
+#define DYN_SLOT_CAP 32u
 #define STATE_CAP (64ull << 20)
 
 #define RET_UNSET (-1)
@@ -40,6 +41,23 @@ typedef struct Repr {
 	uint8_t dyn_off;
 	uint8_t addr_global;
 } Repr;
+
+typedef struct DynSlot {
+	uint32_t root;
+	uint32_t key_reg;
+	uint32_t key_def;
+	uint32_t birth;
+	int32_t ident;
+	TypeId type;
+} DynSlot;
+
+typedef struct DynKey {
+	uint32_t root;
+	uint32_t key_reg;
+	uint32_t key_def;
+} DynKey;
+
+#define DYN_KEY_GLOBAL 0xa5a5a5a5u
 
 typedef struct Cell {
 	uint32_t root;
@@ -254,6 +272,8 @@ typedef struct FnState {
 	uint32_t field_cap;
 	int32_t *dyn_ids;
 	uint8_t *dyn_state;
+	DynSlot *dyn_slots;
+	uint32_t dyn_slot_n;
 	uint32_t elem_stride;
 	int32_t *pcell_ids;
 	uint32_t pcell_stride;
@@ -314,6 +334,8 @@ int repr_eq (const Repr *a, const Repr *b);
 void destroy_init_state (FnState *st, Repr *regs, uint32_t *use, int32_t *roots);
 int fn_runs_once (IR *ir, uint32_t f);
 int has_other_holder (FnState *st, int32_t id, uint32_t excl);
+int reg_used_after (FnState *st, uint32_t r, uint32_t k);
+void dyn_invalidate_call (FnState *st);
 int has_holder (FnState *st, int32_t id);
 int holder_live_after (FnState *st, int32_t id, uint32_t excl, uint32_t k);
 int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root);
@@ -351,6 +373,8 @@ int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
 void record_release (FnState *st, uint32_t reg, uint32_t k);
 void record_rel_site (FnState *st, int32_t id, uint32_t k);
+int32_t record_pre_release (FnState *st, int32_t id, const char *sym);
+uint32_t slice_canon_root (FnState *st, uint32_t root);
 int destroy_releases_field (FnState *st, TypeId root_type, int64_t off);
 int32_t pointee_root (FnState *st, uint32_t reg, int64_t *off);
 int32_t cell_at_value (FnState *st, uint32_t reg);

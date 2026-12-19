@@ -317,6 +317,8 @@ void kill_grown_cells (FnState *st, int32_t root, uint32_t k)
 	int64_t offs[CELL_CAP];
 	uint32_t n = 0;
 
+	if (root >= 0 && (uint32_t)root < st->nn)
+		root = (int32_t)slice_canon_root(st, (uint32_t)root);
 	for (uint32_t i = 0; i < st->ncell; i++) {
 		Cell *c = st->cells + i;
 		Ident *p = st->d->idents + c->ident;
@@ -329,11 +331,27 @@ void kill_grown_cells (FnState *st, int32_t root, uint32_t k)
 		kill_cell(st, (uint32_t)root, offs[i], k, 2);
 }
 
+static int release_is_elem (FnState *st, int32_t root, int32_t id)
+{
+	if (id < 0) return 0;
+	root = (int32_t)slice_canon_root(st, (uint32_t)root);
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+
+		if (c->space == 2 && (int32_t)c->root == root
+				&& (int32_t)c->ident == id)
+			return 1;
+	}
+	return 0;
+}
+
 void release_elem_cells (FnState *st, Repr *r, uint32_t k)
 {
 	int32_t root = r->load_root >= 0 ? r->load_root : r->alias;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
 
 	if (root < 0 || (uint32_t)root >= st->nn) return;
+	if (release_is_elem(st, root, id)) return;
 	kill_grown_cells(st, root, k);
 }
 

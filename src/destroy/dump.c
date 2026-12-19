@@ -108,7 +108,7 @@ static void dump_inserts (Destroyer *d)
 		Ident *id = d->idents + in->ident;
 		char act[32];
 
-		if (in->defer == NO_DEFER && !ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
+		if (in->defer == NO_DEFER && !in->dyn_kill && !ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
 		ident_action(id, act, sizeof(act));
 		if (in->defer != NO_DEFER)
 			printf("insert %u: fn %u, %s id %u defer %u %s+%u\n", n++, in->fn, act, in->ident,

@@ -7,6 +7,10 @@ static int insert_cmp (const void *a, const void *b)
 	if (x->fn != y->fn) return x->fn < y->fn ? -1 : 1;
 	if (x->point != y->point) return x->point < y->point ? -1 : 1;
 	if (x->before != y->before) return x->before > y->before ? -1 : 1;
+	int xe = x->cell && x->space == 2;
+	int ye = y->cell && y->space == 2;
+
+	if (xe != ye) return xe ? -1 : 1;
 	if (x->birth != y->birth) return x->birth > y->birth ? -1 : 1;
 	if ((x->defer != NO_DEFER) != (y->defer != NO_DEFER))
 		return x->defer != NO_DEFER ? -1 : 1;
@@ -30,6 +34,8 @@ void alloc_ident_table (Destroyer *d)
 	d->global_elems = arena_alloc(d->ir->arena, sizeof(GlobalElem) * d->global_elem_cap);
 	d->rel_site_cap = d->ir->instr_count + 16;
 	d->rel_sites = arena_alloc(d->ir->arena, sizeof(RelSite) * d->rel_site_cap);
+	d->pre_release_cap = d->ir->instr_count + 16;
+	d->pre_releases = arena_alloc(d->ir->arena, sizeof(PreRelease) * d->pre_release_cap);
 	d->cap_warned = arena_alloc(d->ir->arena, d->ir->fn_count ? d->ir->fn_count : 1);
 	memset(d->cap_warned, 0, d->ir->fn_count ? d->ir->fn_count : 1);
 	d->cap_warned_n = d->ir->fn_count;
@@ -58,6 +64,9 @@ static void add_global_row (Destroyer *d, int32_t id, uint32_t fn, uint32_t poin
 	ins->edge = 0;
 	ins->skip_destroy = 0;
 	ins->defer = NO_DEFER;
+	ins->dyn_kill = 0;
+	ins->dyn_reg = NO_REG;
+	ins->dyn_type = TYPE_VOID;
 }
 
 static void warn_public_globals (Destroyer *d)
@@ -738,6 +747,7 @@ void analyze_all (Destroyer *d)
 	alloc_ident_table(d);
 	d->ident_count = 0;
 	d->insert_count = 0;
+	d->pre_release_count = 0;
 	d->global_count = d->ir->global_count;
 	d->global_ids = alloc_minus1(d->ir, d->global_count);
 	d->global_value = alloc_minus1(d->ir, d->global_count);

@@ -1279,6 +1279,9 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
   - Sin marcador, la propiedad del pointee también se infiere (`consume` si el cuerpo libera
     `*p`, `own`/`own(fn)` si deja un valor propio en `*p`, recuperando el liberador del valor
     almacenado) y esa inferencia cruza funciones con cuerpo sin anotar.
+  - En una variádica tipada (`...T`), el marcador del parámetro se aplica a los elementos:
+    `...consume ptr T` significa que la callee libera cada elemento pasado. Sin marcador, en
+    una función con cuerpo los elementos se tratan como escapados (ver el punto 3.8).
 - **Par allocator/deallocator**: `allocator <fn>;` y `deallocator <fn>;` top-level declaran el
   par que usan `new`/`delete` por defecto en el módulo que los importa.
   - Gana el par declarado en el propio fichero; si no, el de un import directo y después el de
@@ -1673,6 +1676,29 @@ de antes). Las restricciones de forma —`x` debe ser una local/parámetro o una
 cuerpo solo puede usar `x` y globales, qué pasa con parámetros prestados y con funciones `pub`
 que devuelven el valor— son la referencia del punto 6.
 
+- **`delete x` y `reset x(v)` también disparan el `defer (x)`.** Las dos matan la identidad de
+  `x`: el cuerpo corre antes del `destroy` y del `free` que ya hacen esas sentencias (cuerpo →
+  destroy → free). En `reset` la caja vieja se destruye después del cuerpo, y el `init` de la
+  nueva no vuelve a disparar el cuerpo.
+- **El orden entre `defer (x)` de variables distintas no es LIFO.** Cada cuerpo corre cuando
+  muere su propia identidad, así que el orden entre identidades distintas es el de su muerte,
+  no el inverso al de declaración. El orden LIFO solo rige entre varios `defer (x)` sobre la
+  *misma* identidad (como en `defer` a secas).
+- **Un `defer (x)` sobre un parámetro devuelto por varias funciones corre en el último
+  eslabón.** Si `p1` y `p2` devuelven su parámetro `p` con un `defer (p)` cada uno y el
+  llamador final ya era dueño del valor, al morir el valor corren los dos cuerpos en orden
+  LIFO (primero el de `p2`, después el de `p1`) y luego la destrucción automática.
+  - Si el llamador final solo tenía el valor prestado, no corre ningún cuerpo (la regla de
+    siempre: el dueño destruye; un prestado, nunca).
+  - Con slices el caso es distinto: un `defer (s)` sobre un parámetro slice devuelto no
+    propaga su cuerpo al llamador (ver «Límites del análisis de destrucción»).
+- **Un alias de slice es la misma identidad que su dueño.** Devolver un slice que llegó
+  como parámetro, o copiar su descriptor a otra variable, no crea una segunda vida para
+  los datos ni para los elementos: leer o borrar elementos a través del alias actúa
+  sobre los mismos elementos, el cuerpo de un `defer (s)` del dueño dispara una sola
+  vez, y los datos se liberan una sola vez (al morir el dueño o al borrar el alias,
+  igual que con un puntero devuelto).
+
 ¿Y los valores que viven hasta el final del programa? Los `defer` top-level, las globales
 `const` públicas, las `static` y los módulos importados se destruyen una vez, al salir el
 programa (también si este termina con `exit()`), en el orden descrito en el punto 6. Una
@@ -1697,6 +1723,12 @@ pub fn main () : i64 {
     apunta…), no inserta la destrucción: liberarlo queda en manos del usuario.
   - La regla aplica a globales y a `static`; el valor nuevo debe ser propio (un `new`, una
     construcción o un retorno `own`).
+  - Lo mismo rige al sobrescribir un campo o un elemento de un agregado global (struct,
+    array o slice) cuando el análisis puede probar qué slot se sobrescribe: el valor
+    anterior de ese slot se destruye y libera antes de la asignación, y el barrido de fin
+    de programa sigue destruyendo el valor final. Si el slot no es probado (índice
+    dinámico no trazado a la misma expresión sin cambios intermedios, por ejemplo), el
+    valor anterior se fuga de forma segura y no se destruye.
 
 ```r2
 import "core";
@@ -1722,6 +1754,60 @@ al alcanzarlos degrada sin romper el programa (nunca destruye dos veces):
 - **Más de 16 destinos posibles en una llamada indirecta**: si un mismo puntero a función
   puede apuntar a más de 16 funciones, la llamada se trata como opaca que escapa: el
   argumento no se libera automáticamente y puede avisar como escape por llamada indirecta.
+- **Valores unidos en bifurcaciones**: cuando dos valores propios distintos se unen en un
+  punto común (un ternario o las ramas de un `if`, por ejemplo), el análisis no puede seguir
+  cuál de los dos llega y ambos escapan sin destrucción automática. Esos escapes no avisan
+  por defecto; `--leak-report` los anuncia como valores no probados.
+  - Los valores de clase por valor son la excepción: cada rama destruye el suyo antes del
+    punto común, igual que si la rama terminara ahí.
+  - Con punteros, el análisis conserva una de las dos identidades y la destrucción al morir
+    la variable destruye el objeto que la variable tenga en tiempo de ejecución, venga de
+    la rama que venga; la otra identidad queda marcada como escapada a efectos de
+    `--leak-report`.
+- **Elementos de slices y variádicas tipadas**: lo que la callee hace con los elementos (leer,
+  liberar, descartar o guardar) se infiere de su cuerpo y se aplica en el llamador, así que
+  no hay doble destrucción. Sin marcador en una variádica tipada de una función con cuerpo,
+  los elementos se tratan como escapados: hay una fuga segura y avisada.
+- **Índice dinámico en arrays de clases**: si todos los elementos del array estaban
+  construidos, al morir el array se destruyen los valores finales de cada elemento. Si
+  algún elemento no estaba construido, no hay destrucción automática de esos elementos
+  y se avisa como escape por índice dinámico.
+- **Sobrescritura con índice dinámico**: para elementos que son punteros propios, si el
+  análisis puede probar en línea recta que la segunda escritura apunta al mismo slot que
+  la primera (misma expresión de índice sin cambios intermedios), el valor anterior se
+  destruye y libera justo antes de la segunda escritura, igual que con índice constante.
+  - Sin esa prueba (el índice cambia, hay una bifurcación de por medio o una llamada que
+    puede tocar el índice), el valor sobrescrito se fuga de forma segura: nunca se lee un
+    slot sin inicializar ni se destruye un valor prestado.
+  - Con elementos de clase por valor el sobrescrito dinámico no probado se fuga igual y
+    se avisa como escape por índice dinámico: un slot a cero no distingue un objeto sin
+    construir de uno construido.
+  - Los valores finales guardados por índice dinámico siguen la fuga segura descrita
+    arriba (con el barrido parcial de contenedor que ya existía); nunca hay doble
+    destrucción.
+- **`defer (s)` sobre un parámetro slice devuelto**: el cuerpo no se propaga al llamador
+  (solo los punteros propagan su `defer (x)` a través de retornos); los elementos sí se
+  destruyen una sola vez por la identidad del dueño, sin doble liberación.
+- **Liberación condicional en una rama**: si un valor propio se libera explícitamente solo en
+  una rama (`if (c) { delete p; }`) y en la otra sigue vivo hasta su último uso, el análisis
+  no puede probar el punto de muerte común: no inserta destrucción y puede quedar una fuga
+  (nunca una doble liberación). `--leak-report` la anuncia como no probada.
+- **Agregados globales con valores propios** (structs, arrays y slices de clases o con
+  punteros propios): al salir el programa se destruyen los elementos y campos que el
+  análisis vio recibir un valor propio, y se libera la memoria del contenedor. Los
+  elementos nunca asignados no se tocan.
+  - Si un elemento o campo recibe un valor prestado, o se guarda con un índice
+    dinámico, el análisis no puede garantizar el barrido y ese agregado
+    queda sin destrucción de módulo (fuga segura, nunca una doble liberación).
+  - Los campos de clase por valor en structs y arrays globales se destruyen siempre
+    al salir, aunque no se haya podido seguir su asignación.
+- **Tope de iteraciones de resúmenes**: avisa con el mensaje literal `effect summary
+  iteration limit reached; automatic destruction may be incomplete` y conserva los últimos
+  efectos inferidos (degrada a fugas seguras o avisos de contrato incorrectos, nunca a
+  dobles destrucciones).
+- **Identidades agotadas**: avisa con el mensaje literal `ownership analysis ran out of
+  identities; automatic destruction skipped for some values` cuando se acaba la tabla de
+  identidades del análisis; los valores siguientes no reciben destrucción automática.
 
 ---
 
@@ -2052,6 +2138,9 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
     importados, en ese orden) se registra con `atexit` de libc en el arranque y corre
     exactamente una vez: también cuando el programa termina con `exit()` desde cualquier
     función;
+  - Entre módulos, el orden es el inverso al de inicialización (cada módulo se destruye
+    antes que sus dependencias), también cuando una dependencia es compartida por varios
+    módulos: se destruye una sola vez, después de todos ellos;
   - `_exit` y `abort` la saltan, igual que en C.
   - Ver el punto 3.8 para un recorrido con ejemplos de cuándo corre cada forma de destrucción.
 - **`defer (x) stmt`** — como `defer`, pero el cuerpo se dispara cuando la identidad del valor
@@ -2080,7 +2169,12 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   - Si la función devuelve ese valor, el valor escapa al llamador: con cuerpo de una sola
     llamada `f(x)` se usa `f` como liberador del retorno (`own(f)`), y con cualquier otro cuerpo
     se genera una sintética `_r2_d_<mod>_<len><fn>_<len><var>_<id>` (`(T) : void`) y el retorno
-    se anota `own(<sintética>)`, que sustituye a la destrucción automática en el llamador.
+    se anota `own(<sintética>)`.
+    - La sintética ejecuta primero el cuerpo y después la destrucción automática del valor
+      (el `destroy` si es una clase con destructor y la liberación que corresponda), igual
+      que en el caso sin retorno.
+    - Si el cuerpo ya libera el valor, lo descarta o lo hace escapar, no se adjunta esa
+      destrucción automática.
     - Si la función es `pub`, la sintética se publica en el `.r2i`.
     - Si no lo es, la sintética no se publica: su cuerpo se inserta inline en el punto de
       muerte del llamador, también sin optimizaciones.
@@ -2088,6 +2182,9 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
       marcador explícito y se emite un warning (silenciable con `_` en `x`).
   - Con `-X`, `defer (x)` se degrada a `defer` de bloque (con warning, silenciable con `_` en
     `x`) y no se genera sintética.
+  - `-X` solo afecta al módulo que se está compilando: las dependencias conservan su
+    destrucción automática (sus funciones de destrucción ya compiladas se enlazan y se
+    llaman igual al salir el programa, en el orden inverso al de su inicialización).
   - Ver el punto 3.8 para el recorrido con ejemplos.
 - **`static var` / `static arr`**: declaración de duración estática **dentro de una función**
   (a nivel top-level es error: `static variables can only be declared inside a function`).

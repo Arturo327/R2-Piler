@@ -29,6 +29,7 @@ typedef struct Ident {
 	uint32_t destroy_sym;
 	uint32_t root;
 	int32_t alias_of;
+	int32_t desc_root;
 	uint32_t alias_gen;
 
 	uint8_t kind;
@@ -51,7 +52,7 @@ typedef struct Ident {
 
 	const char *by;
 	const char *release_sym;
-	const char *pre_release;
+	int32_t pre_release;
 	const char *name;
 	TypeId cell_type;
 	uint16_t by_len;
@@ -90,6 +91,9 @@ typedef struct Insertion {
 	uint32_t defer;
 	uint32_t snap_destroy;
 	const char *snap_release;
+	uint32_t dyn_reg;
+	TypeId dyn_type;
+	uint8_t dyn_kill;
 } Insertion;
 
 #define NO_DEFER 0xFFFFFFFFu
@@ -103,12 +107,18 @@ enum {
 typedef struct GlobalElem {
 	uint32_t global;
 	int64_t off;
+	int32_t ident;
 } GlobalElem;
 
 typedef struct RelSite {
 	int32_t id;
 	uint32_t block;
 } RelSite;
+
+typedef struct PreRelease {
+	const char *sym;
+	int32_t next;
+} PreRelease;
 
 typedef struct Destroyer {
 	IR *ir;
@@ -123,6 +133,9 @@ typedef struct Destroyer {
 	RelSite *rel_sites;
 	uint32_t rel_site_count;
 	uint32_t rel_site_cap;
+	PreRelease *pre_releases;
+	uint32_t pre_release_count;
+	uint32_t pre_release_cap;
 	Insertion *inserts;
 	uint32_t insert_count;
 	uint32_t insert_cap;

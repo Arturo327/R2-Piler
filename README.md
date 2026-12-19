@@ -177,6 +177,7 @@ src/
 ├── cimport/             C header reader (libclang), namespaces and .r2i blocks
 ├── mangle/              module names and symbol mangling
 ├── ir/                  IR generation, CFG/liveness and optimizer (opts/)
+├── destroy/             automatic destruction and defer analysis over the IR
 ├── codegen/             backend framework, register allocation (regalloc/) and the x86-64 emitter (x86-64/)
 └── util/                small shared helpers
 ```
@@ -187,7 +188,7 @@ list of source files to maintain.
 ### Pipeline
 
 ```
-source -> lexer -> parser -> imports -> sema -> IR -> optimizer -> x86-64 asm
+source -> lexer -> parser -> imports -> sema -> IR -> destroy -> optimizer -> x86-64 asm
 ```
 
 An error in a stage stops compilation; warnings do not. The IR optimizer runs

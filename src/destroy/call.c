@@ -721,7 +721,7 @@ static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn)
 {
 	const char *rel = fn->ret_release;
 
-	if (!rel || !is_syn_release(st, rel)) return;
+	if (st->summary || !rel || !is_syn_release(st, rel)) return;
 	if (!(dst < st->nn)) return;
 	Repr *r = st->regs + dst;
 	int32_t id = r->prov >= 0 ? r->prov : r->derived;
@@ -730,12 +730,35 @@ static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn)
 	Ident *p = st->d->idents + id;
 
 	if (p->kind != IDENT_HEAP || !p->owned || p->escaped || p->released
-			|| p->dropped || p->borrowed || p->pre_release)
+			|| p->dropped || p->borrowed)
 		return;
 	TypeId t = type_repr(fn_ret_type_at(st->ir, fn, 0));
 	TypeKind k = type_kind(t);
 	if (k != TK_PTR && k != TK_SLICE) return;
-	p->pre_release = rel;
+	record_pre_release(st, id, rel);
+}
+
+static void link_sret_alias (FnState *st, CallCtx *cx)
+{
+	uint32_t sreg = cx->sret_reg;
+	uint32_t arg = (uint32_t)cx->alias_val;
+
+	if (!(sreg < st->nn) || !(arg < st->nn)) return;
+	Repr *sr = st->regs + sreg;
+
+	if (sr->alias < 0 || (uint32_t)sr->alias >= st->nn) return;
+	Repr *ar = st->regs + arg;
+	int32_t id = ar->prov;
+
+	if (id < 0 && ar->load_root >= 0) {
+		int32_t at = find_cell(st, (uint32_t)ar->load_root, ar->load_off, 0);
+
+		if (at >= 0) id = (int32_t)st->cells[at].ident;
+	}
+	if (id < 0 || (uint32_t)id >= st->d->ident_count) return;
+	CellRef c = { .root = (uint32_t)sr->alias, .off = 0, .id = id, .k = cx->k };
+
+	put_cell(st, &c);
 }
 
 static void call_finish_ret (CallCtx *cx, int ind)
@@ -754,6 +777,7 @@ static void call_finish_ret (CallCtx *cx, int ind)
 		if (fn) ret_apply_pre_release(st, in->dst, fn);
 		return;
 	}
+	if (cx->alias_val >= 0 && cx->sret_reg < st->nn) link_sret_alias(st, cx);
 	if (cx->joined) {
 		join_ret(st, in, cx->jset, cx->jn, k);
 		return;
@@ -902,6 +926,7 @@ static void track_assign_init (FnState *st, IRFn *fn, CallCtx *cx, uint32_t k)
 
 void apply_call (FnState *st, IRInstr *in, uint32_t k)
 {
+	dyn_invalidate_call(st);
 	int ind = in->op == IR_CALL_IND;
 	IRFn *fn = ind ? NULL : st->ir->fns + in->target;
 	CallCtx cx;

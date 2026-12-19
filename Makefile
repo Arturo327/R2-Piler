@@ -81,6 +81,16 @@ test_cimport: $(TARGET)
 test_dwarf: $(TARGET)
 	@tests/run_dwarf.sh $(TARGET) tests/dwarf
 
+test-perturb: $(TARGET)
+	@MALLOC_PERTURB_=165 tests/run_suite.sh $(TARGET) --dump-destroy tests/destroy
+	@MALLOC_PERTURB_=165 tests/run_suite.sh $(TARGET) --dump-ir tests/ir
+
+test_defer_oracle: $(TARGET)
+	@tests/run_defer_oracle.sh $(TARGET) tests/asm
+
+test_tracked_oracle: $(TARGET)
+	@tests/run_tracked_oracle.sh $(TARGET) tests/asm
+
 bench: $(TARGET)
 	@tests/run_asm.sh $(TARGET) tests/asm
 

@@ -1,0 +1,10 @@
+tests/asm/376_dyn_overwrite_array_src.r2:7:6: WARNING: unused variable 'a'
+      7 |         arr a : PC[2];
+        |             ^
+tests/asm/376_dyn_overwrite_array_src.r2:9:7: WARNING: class array in 'main' holds elements built through a dynamic index; their destructors are not inserted automatically; destroy the elements explicitly before deleting the array
+      9 |         a[i] = new Caja(5);
+        |              ^
+tests/asm/376_dyn_overwrite_array_src.r2:10:7: WARNING: class array in 'main' holds elements built through a dynamic index; their destructors are not inserted automatically; destroy the elements explicitly before deleting the array
+     10 |         a[i] = new Caja(7);
+        |              ^
+0 errors, 3 warnings

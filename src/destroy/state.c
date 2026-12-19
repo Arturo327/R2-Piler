@@ -87,23 +87,53 @@ static int same_family_ident (FnState *st, int32_t a, int32_t b)
 			&& ident_family_root(st, a) == ident_family_root(st, b);
 }
 
-static int family_held (FnState *st, int32_t id, uint32_t excl, int use_excl)
+int reg_used_after (FnState *st, uint32_t r, uint32_t k)
+{
+	for (uint32_t u = k + 1; u < st->bend; u++) {
+		IRInstr *in = st->ir->instrs + st->start + u;
+
+		if (in->dst == r) break;
+		if (in->src1 == r || in->src2 == r
+				|| (in->op == IR_SELECT && in->cond == r))
+			return 1;
+	}
+	return 0;
+}
+
+static int reg_held_later (FnState *st, uint32_t r, uint32_t k)
+{
+	if (st->regs[r].dead) return 0;
+	if (reg_used_after(st, r, k)) return 1;
+	if (st->block_of && st->block_of[k] < st->block_n)
+		return reg_live_out(st, st->block_of[k], r);
+	return 0;
+}
+
+static int family_held_after (FnState *st, int32_t id, uint32_t excl, int use_excl, uint32_t k)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
-		int32_t j;
-
 		if (use_excl && r == excl) continue;
-		if (st->regs[r].dead) continue;
-		j = st->regs[r].prov >= 0 ? st->regs[r].prov : st->regs[r].derived;
-		if (j >= 0 && same_family_ident(st, j, id)) {
-			return 1;
-		}
+		if (!reg_held_later(st, r, k)) continue;
+		int32_t j = st->regs[r].prov >= 0 ? st->regs[r].prov : st->regs[r].derived;
+
+		if (j >= 0 && same_family_ident(st, j, id)) return 1;
 	}
 	for (uint32_t i = 0; i < st->ncell; i++)
 		if (!st->cells[i].dead && (!use_excl || st->cells[i].root != excl)
-				&& same_family_ident(st, (int32_t)st->cells[i].ident, id)) {
+				&& same_family_ident(st, (int32_t)st->cells[i].ident, id))
 			return 1;
-		}
+	return 0;
+}
+
+static int holder_after (FnState *st, int32_t id, uint32_t excl, int use_excl, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		if (use_excl && r == excl) continue;
+		if (!reg_held_later(st, r, k)) continue;
+		if (st->regs[r].prov == id || st->regs[r].derived == id) return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == id) return 1;
 	return 0;
 }
 
@@ -171,6 +201,8 @@ int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 
 	memset(p, 0, sizeof(*p));
 	p->alias_of = -1;
+	p->desc_root = -1;
+	p->pre_release = -1;
 	p->fn = st->fidx;
 	p->kind = kind;
 	p->birth = k;
@@ -328,10 +360,14 @@ void escape_arg (FnState *st, Repr *r, int cells, uint32_t reg)
 	if (!cells) return;
 	if (r->alias >= 0) escape_root(st, (uint32_t)r->alias);
 	int32_t oroot = r->origin >= 0 ? r->origin : (int32_t)reg;
+	int32_t lroot = r->load_root;
 
+	if (lroot >= 0 && (uint32_t)lroot < st->nn)
+		lroot = (int32_t)slice_canon_root(st, (uint32_t)lroot);
 	for (uint32_t i = 0; i < st->ncell; i++)
 		if ((st->cells[i].space == 1 || st->cells[i].space == 2)
-				&& ((int32_t)st->cells[i].root == oroot || (int32_t)st->cells[i].root == r->load_root))
+				&& ((int32_t)st->cells[i].root == oroot
+					|| (int32_t)st->cells[i].root == lroot))
 			st->d->idents[st->cells[i].ident].escaped = 1;
 }
 
@@ -851,6 +887,9 @@ void add_row (FnState *st, RowSpec *r)
 	ins->skip_destroy = 0;
 	ins->sticky = r->sticky;
 	ins->defer = NO_DEFER;
+	ins->dyn_kill = 0;
+	ins->dyn_reg = NO_REG;
+	ins->dyn_type = TYPE_VOID;
 	row_hash_add_row(st, r->id, r->point);
 }
 
@@ -1080,13 +1119,10 @@ void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t spa
 
 	st->ncell--;
 	st->cells[at] = st->cells[st->ncell];
-	int held_exact = space == 0 ? has_other_holder(st, dth.id, root)
-			: has_holder(st, dth.id);
-	int held = held_exact
-			|| (space == 0 ? family_held(st, dth.id, root, 1)
-					: family_held(st, dth.id, root, 0));
+	int held_exact = holder_after(st, dth.id, root, space == 0, k);
+	int held = held_exact || family_held_after(st, dth.id, root, space == 0, k);
 
-	if (!held || types[st->fn->reg_types[root]].size > 8) {
+	if (!held) {
 		st->d->idents[dth.id].exit_scheduled = 1;
 		add_insert(st, &dth);
 		destroy_mark_dead(st, dth.id);
@@ -1300,6 +1336,24 @@ void record_rel_site (FnState *st, int32_t id, uint32_t k)
 	d->rel_sites[d->rel_site_count].id = id;
 	d->rel_sites[d->rel_site_count].block = block;
 	d->rel_site_count++;
+}
+
+int32_t record_pre_release (FnState *st, int32_t id, const char *sym)
+{
+	Destroyer *d = st->d;
+
+	if (id < 0 || (uint32_t)id >= d->ident_count) return -1;
+	Ident *p = d->idents + id;
+
+	for (int32_t e = p->pre_release; e >= 0; e = d->pre_releases[e].next)
+		if (!strcmp(d->pre_releases[e].sym, sym)) return e;
+	if (d->pre_release_count >= d->pre_release_cap) return -1;
+	uint32_t idx = d->pre_release_count++;
+
+	d->pre_releases[idx].sym = sym;
+	d->pre_releases[idx].next = p->pre_release;
+	p->pre_release = (int32_t)idx;
+	return (int32_t)idx;
 }
 
 void record_release (FnState *st, uint32_t reg, uint32_t k)
