@@ -201,7 +201,7 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 	p->dropped = 0;
 	p->returned = 0;
 	p->destroy_sym = cp->tp->destroy_sym;
-	p->alias_of = cp->tid;
+	set_alias_of(st, id, cp->tid);
 	p->alias_gen = cp->sroot >= 0 && (uint32_t)cp->sroot < st->nn
 			? st->root_gen[cp->sroot] : 0;
 	p->cell_type = cp->leaf;

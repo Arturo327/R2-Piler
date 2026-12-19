@@ -334,12 +334,12 @@ void ret_cell (FnState *st, RetSpec *r)
 	const char *release = r->release;
 	int init = r->init;
 	TypeId type = r->type;
-	int32_t id = st->cell_ids[k * st->ret_stride + i];
+	int32_t id = slotmap_get(&st->cell_ids, k, i);
 
 	if (id < 0) {
 		id = new_ident(st, IDENT_HEAP, k, root);
 		if (id < 0) return;
-		st->cell_ids[k * st->ret_stride + i] = id;
+		slotmap_set(st, &st->cell_ids, k, i, id);
 	}
 	Ident *p = st->d->idents + id;
 
@@ -370,12 +370,12 @@ static void ret_pointee_cell (FnState *st, RetSpec *r)
 	uint32_t i = r->idx;
 	const char *release = r->release;
 	TypeId type = r->type;
-	int32_t id = st->cell_ids[k * st->ret_stride + i];
+	int32_t id = slotmap_get(&st->cell_ids, k, i);
 
 	if (id < 0) {
 		id = new_ident(st, IDENT_HEAP, k, root);
 		if (id < 0) return;
-		st->cell_ids[k * st->ret_stride + i] = id;
+		slotmap_set(st, &st->cell_ids, k, i, id);
 	}
 	Ident *p = st->d->idents + id;
 
@@ -513,7 +513,7 @@ static void ret_struct_fields (FnState *st, RetCtx *cx, uint32_t root, int64_t b
 		if (st->ncell > (uint32_t)before) made = 1;
 	}
 	if (made && cx->i < st->ret_stride) {
-		int32_t whole = st->cell_ids[cx->k * st->ret_stride + cx->i];
+		int32_t whole = slotmap_get(&st->cell_ids, cx->k, cx->i);
 
 		if (whole >= 0) {
 			st->d->idents[whole].owned = 0;

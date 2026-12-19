@@ -387,6 +387,7 @@ static int save_in (FnState *st, uint32_t b)
 {
 	BlockState *bs = st->bs + b;
 
+	ensure_block(st, b);
 	StateView v = { .regs = bs->in, .use = bs->in_use, .roots = bs->in_root,
 			.cells = bs->in_cells, .ncell = bs->in_ncell };
 
@@ -400,6 +401,7 @@ int save_out (FnState *st, uint32_t b)
 {
 	BlockState *bs = st->bs + b;
 
+	ensure_block(st, b);
 	StateView v = { .regs = bs->out, .use = bs->out_use, .roots = bs->out_root,
 			.cells = bs->out_cells, .ncell = bs->out_ncell };
 
@@ -484,6 +486,7 @@ static void edge_deaths_regs (FnState *st, EdgeCtx *cx)
 {
 	uint64_t *li = st->cfg.blocks[cx->b].live_in;
 
+	if (!cx->ps->exit_regs) return;
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *er = cx->ps->exit_regs + r;
 		int32_t id = er->prov;
@@ -544,8 +547,12 @@ static void may_dead_scan_pair (FnState *st, uint32_t r, uint32_t first, uint32_
 {
 	Repr *base = (st->bs + first)->exit_regs;
 	Repr *other = (st->bs + p)->exit_regs;
-	int32_t id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
-	int32_t id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
+	int32_t id1;
+	int32_t id2;
+
+	if (!base || !other) return;
+	id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
+	id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
 
 	if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead)
 		may_dead_merge(st, r, id1);
@@ -655,6 +662,7 @@ void run_block_instrs (FnState *st, uint32_t b)
 	CfgBlock *blk = st->cfg.blocks + b;
 	BlockState *bs = st->bs + b;
 
+	ensure_block(st, b);
 	memcpy(st->regs, bs->in, sizeof(Repr) * st->nn);
 	memcpy(st->use_k, bs->in_use, sizeof(uint32_t) * st->nn);
 	memcpy(st->root_init, bs->in_root, sizeof(int32_t) * st->nn);
@@ -769,12 +777,13 @@ void destroy_build_preds (FnState *st)
 	}
 }
 
-static void alloc_block (FnState *st, uint32_t b)
+void ensure_block (FnState *st, uint32_t b)
 {
 	IR *ir = st->ir;
 	uint32_t n = st->nn;
 	BlockState *bs = st->bs + b;
 
+	if (bs->in) return;
 	bs->in = arena_alloc(ir->arena, sizeof(Repr) * n);
 	bs->out = arena_alloc(ir->arena, sizeof(Repr) * n);
 	bs->in_use = arena_alloc(ir->arena, sizeof(uint32_t) * n);
@@ -917,8 +926,7 @@ static int compute_elem_stride (FnState *st)
 
 static void alloc_elem_ids (FnState *st)
 {
-	st->elem_ids = compute_elem_stride(st)
-			? alloc_minus1(st->ir, st->nn * st->elem_stride) : NULL;
+	st->elem_any = (uint8_t)compute_elem_stride(st);
 }
 
 static uint32_t state_pcell_stride (FnState *st)
@@ -1011,7 +1019,6 @@ static void alloc_state_ids (FnState *st)
 	if (st->ret_stride < fn_ret_count(ir, st->fn))
 		st->ret_stride = fn_ret_count(ir, st->fn);
 	if (!st->ret_stride) st->ret_stride = 1;
-	st->cell_ids = alloc_minus1(ir, st->count * st->ret_stride);
 	alloc_elem_ids(st);
 	st->field_cap = 64;
 	while (st->field_cap < st->nn * 2 + 16) st->field_cap *= 2;
@@ -1021,8 +1028,6 @@ static void alloc_state_ids (FnState *st)
 	st->dyn_ids = alloc_minus1(ir, st->nn ? st->nn : 1);
 	st->dyn_state = alloc_bytes(ir, st->nn ? st->nn : 1);
 	st->dyn_slots = arena_alloc(ir->arena, sizeof(DynSlot) * DYN_SLOT_CAP);
-	st->pcell_stride = state_pcell_stride(st);
-	st->pcell_ids = alloc_minus1(ir, st->count * st->pcell_stride);
 }
 
 static void alloc_state_defers (FnState *st)
@@ -1066,9 +1071,11 @@ int alloc_states (FnState *st)
 	alloc_state_ids(st);
 	alloc_state_defers(st);
 	destroy_init_state(st, st->regs, st->use_k, st->root_init);
-	for (uint32_t b = 0; b < st->block_n; b++) alloc_block(st, b);
-	if (st->fn->sret != NO_REG && st->fn->sret < st->nn)
-		st->bs[0].in[st->fn->sret].alias = ALIAS_SRET;
+	if (st->block_n) {
+		ensure_block(st, 0);
+		if (st->fn->sret != NO_REG && st->fn->sret < st->nn)
+			st->bs[0].in[st->fn->sret].alias = ALIAS_SRET;
+	}
 	return 1;
 }
 

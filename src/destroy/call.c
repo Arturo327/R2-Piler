@@ -145,57 +145,75 @@ static int callee_supported (FnState *st, IRFn *cf)
 	return 1;
 }
 
+static uint32_t *ind_set_of (FnState *st, IRInstr *in)
+{
+	uint32_t *set;
+
+	if (in->op != IR_CALL_IND || !(in->src1 < st->nn)) return NULL;
+	if (st->reg_opaque[in->src1] || !st->reg_n[in->src1]) return NULL;
+	set = st->reg_set + in->src1 * INDIRECT_CAP;
+	for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
+		if (!callee_supported(st, st->ir->fns + set[i])) return NULL;
+	return set;
+}
+
+static void snapshot_count (FnState *st, uint32_t *entries, uint32_t *pooln)
+{
+	*entries = 0;
+	*pooln = 0;
+	for (uint32_t k = 0; k < st->count; k++) {
+		IRInstr *in = st->ir->instrs + st->start + k;
+
+		if (!ind_set_of(st, in)) continue;
+		(*entries)++;
+		*pooln += st->reg_n[in->src1];
+	}
+}
+
 static void scan_snapshot (FnState *st)
 {
-	st->call_off = arena_alloc(st->root_arena, sizeof(uint32_t) * st->count);
-	st->call_n = arena_alloc(st->root_arena, sizeof(uint32_t) * st->count);
-	st->call_pool = arena_alloc(st->root_arena,
-			sizeof(uint32_t) * st->count * INDIRECT_CAP);
-	memset(st->call_off, 0, sizeof(uint32_t) * st->count);
-	memset(st->call_n, 0, sizeof(uint32_t) * st->count);
-	memset(st->call_pool, 0, sizeof(uint32_t) * st->count * INDIRECT_CAP);
+	uint32_t ec;
+	uint32_t pc;
 	uint32_t used = 0;
+	uint32_t ei = 0;
+
+	snapshot_count(st, &ec, &pc);
+	if (!ec) return;
+	IRCallSnap *entries = arena_alloc(st->root_arena, sizeof(IRCallSnap) * ec);
+	uint32_t *pool = arena_alloc(st->root_arena,
+			sizeof(uint32_t) * (pc ? pc : 1));
 
 	for (uint32_t k = 0; k < st->count; k++) {
 		IRInstr *in = st->ir->instrs + st->start + k;
-		uint32_t *set;
-		int ok = 1;
+		uint32_t *set = ind_set_of(st, in);
+		uint32_t n;
 
-		st->call_off[k] = used;
-		if (in->op != IR_CALL_IND || !(in->src1 < st->nn)) continue;
-		if (st->reg_opaque[in->src1] || !st->reg_n[in->src1]) continue;
-		set = st->reg_set + in->src1 * INDIRECT_CAP;
-		for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
-			if (!callee_supported(st, st->ir->fns + set[i])) ok = 0;
-		if (!ok) continue;
-		for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
-			st->call_pool[used++] = set[i];
-		st->call_n[k] = st->reg_n[in->src1];
+		if (!set) continue;
+		n = st->reg_n[in->src1];
+		entries[ei].k = k;
+		entries[ei].off = used;
+		entries[ei].n = n;
+		for (uint32_t i = 0; i < n; i++) pool[used + i] = set[i];
+		used += n;
+		ei++;
 	}
+	st->call_entries = entries;
+	st->call_entry_n = ec;
+	st->call_pool = pool;
 }
 
 static int fnptr_any_set (FnState *st)
 {
-	for (uint32_t k = 0; k < st->count; k++) {
-		IRInstr *in = st->ir->instrs + st->start + k;
-		uint32_t *set;
-		int ok = 1;
-
-		if (in->op != IR_CALL_IND || !(in->src1 < st->nn)) continue;
-		if (st->reg_opaque[in->src1] || !st->reg_n[in->src1]) continue;
-		set = st->reg_set + in->src1 * INDIRECT_CAP;
-		for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
-			if (!callee_supported(st, st->ir->fns + set[i])) ok = 0;
-		if (ok) return 1;
-	}
+	for (uint32_t k = 0; k < st->count; k++)
+		if (ind_set_of(st, st->ir->instrs + st->start + k)) return 1;
 	return 0;
 }
 
 static int fnptr_cache_restore (FnState *st)
 {
 	if (!st->fn->fnptr_done) return 0;
-	st->call_off = st->fn->fnptr_off;
-	st->call_n = st->fn->fnptr_n;
+	st->call_entries = st->fn->fnptr_entries;
+	st->call_entry_n = st->fn->fnptr_entry_n;
 	st->call_pool = st->fn->fnptr_pool;
 	st->call_ready = st->fn->fnptr_ready;
 	return 1;
@@ -232,16 +250,27 @@ void scan_fnptrs (FnState *st)
 	if (st->call_ready && fnptr_any_set(st)) scan_snapshot(st);
 	st->fn->fnptr_done = 1;
 	st->fn->fnptr_ready = (uint8_t)st->call_ready;
-	st->fn->fnptr_off = st->call_off;
-	st->fn->fnptr_n = st->call_n;
+	st->fn->fnptr_entries = st->call_entries;
+	st->fn->fnptr_entry_n = st->call_entry_n;
 	st->fn->fnptr_pool = st->call_pool;
 }
 
 static int ind_join_set (FnState *st, uint32_t k, uint32_t **set, uint32_t *n)
 {
-	if (!st->call_pool || k >= st->count || !st->call_n[k]) return 0;
-	*set = st->call_pool + st->call_off[k];
-	*n = st->call_n[k];
+	uint32_t lo = 0;
+	uint32_t hi = st->call_entry_n;
+
+	if (!st->call_pool || !hi || k >= st->count) return 0;
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (st->call_entries[mid].k < k) lo = mid + 1;
+		else hi = mid;
+	}
+	if (lo >= st->call_entry_n || st->call_entries[lo].k != k
+			|| !st->call_entries[lo].n) return 0;
+	*set = st->call_pool + st->call_entries[lo].off;
+	*n = st->call_entries[lo].n;
 	return 1;
 }
 

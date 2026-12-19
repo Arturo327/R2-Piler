@@ -515,10 +515,10 @@ static int ident_row_in_block (FnState *st, uint32_t b, int32_t id)
 
 static int root_has_live_child (FnState *st, uint32_t r, int32_t id)
 {
-	for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++) {
+	for (int32_t j = first_alias_child(st, id); j >= 0; j = next_alias_child(st, j)) {
 		Ident *c = st->d->idents + j;
 
-		if (c->fn != st->fidx || c->alias_of != id) continue;
+		if (c->alias_of != id) continue;
 		if (c->alias_gen != st->root_gen[r]) continue;
 		if (!c->escaped && !c->dropped) return 1;
 	}
@@ -663,6 +663,7 @@ static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b, int32_t i
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
+	if (!ps->exit_regs) return -1;
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *er = ps->exit_regs + r;
 
@@ -704,6 +705,7 @@ static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b, int32_t 
 
 static int edge_pred_reg_dead (BlockState *ps, uint32_t nn, int32_t id)
 {
+	if (!ps->exit_regs) return 0;
 	for (uint32_t q = 0; q < nn; q++)
 		if (ps->exit_regs[q].prov == id && ps->exit_regs[q].dead) return 1;
 	return 0;
@@ -713,6 +715,7 @@ static int edge_inserts_root_pred (FnState *st, BlockState *ps, uint32_t b, int3
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
+	if (!ps->out_root) return -1;
 	for (uint32_t r = 0; r < st->nn; r++) {
 		uint32_t areg;
 		RowSpec rs;
@@ -814,6 +817,7 @@ static int dead_pred_reaches (FnState *st, uint32_t b, int32_t id)
 			if (blk->succ[s] == b) reaches = 1;
 		if (!reaches) continue;
 		er = (st->bs + p)->exit_regs;
+		if (!er) continue;
 		for (uint32_t r = 0; r < st->nn; r++)
 			if (er[r].dead && (er[r].prov == id || er[r].derived == id))
 				return 1;
@@ -829,6 +833,7 @@ static int pred_covered_rec (FnState *st, uint32_t p, int32_t id, uint32_t depth
 	uint32_t hi = lo + blk->count;
 	int alive = 0;
 
+	if (!er) return 1;
 	for (uint32_t r = 0; r < st->nn; r++)
 		if (!er[r].dead && (er[r].prov == id || er[r].derived == id)) alive = 1;
 	for (uint32_t r = 0; r < st->nn; r++)
@@ -1058,6 +1063,7 @@ static void entry_deaths_roots (FnState *st, uint32_t b, uint64_t *li)
 		uint32_t rel = st->cfg.blocks[b].start - st->start;
 
 		if (!st->cfg.blocks[st->preds[pi]].reachable) continue;
+		if (!ps->out_root) continue;
 		for (uint32_t r = 0; r < st->nn; r++) {
 			int32_t id = ps->out_root[r];
 

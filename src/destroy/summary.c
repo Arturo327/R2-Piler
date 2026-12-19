@@ -805,6 +805,7 @@ static void seed_body_block (FnState *st, uint32_t slot, uint32_t b)
 {
 	BlockState *bs = st->bs + b;
 
+	ensure_block(st, b);
 	memcpy(bs->in, st->snap_regs[slot], sizeof(Repr) * st->nn);
 	memcpy(bs->in_use, st->snap_use[slot], sizeof(uint32_t) * st->nn);
 	memcpy(bs->in_root, st->snap_roots[slot], sizeof(int32_t) * st->nn);

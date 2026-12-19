@@ -77,6 +77,12 @@ typedef struct IRInstr {
 
 _Static_assert(sizeof(IRInstr) == 32, "IRInstr must stay 32 bytes");
 
+typedef struct IRCallSnap {
+	uint32_t k;
+	uint32_t off;
+	uint32_t n;
+} IRCallSnap;
+
 typedef struct IRFn {
 	char *name;
 	char *sym;
@@ -96,8 +102,8 @@ typedef struct IRFn {
 	uint32_t addressed_cap;
 	const char **reg_names;
 	uint16_t *reg_name_lens;
-	uint32_t *fnptr_off;
-	uint32_t *fnptr_n;
+	IRCallSnap *fnptr_entries;
+	uint32_t fnptr_entry_n;
 	uint32_t *fnptr_pool;
 	uint8_t fnptr_done;
 	uint8_t fnptr_ready;

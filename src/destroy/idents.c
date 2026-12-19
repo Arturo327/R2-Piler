@@ -61,7 +61,7 @@ void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 	p->may_released = 0;
 	p->may_null = 0;
 	p->exit_scheduled = 0;
-	p->alias_of = -1;
+	set_alias_of(st, id, -1);
 	p->alias_gen = 0;
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
 	st->root_init[root] = id;
@@ -77,33 +77,28 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	while (type_kind(leaf) == TK_ARRAY) leaf = types[leaf].base;
 	if (type_kind(leaf) != TK_CLASS || sym == NO_SYMBOL || sym == 0) return;
 	if (!types[leaf].size || off < 0 || off % (int64_t)types[leaf].size != 0) return;
-	if (!st->elem_ids) return;
+	if (!st->elem_any) return;
 	int64_t slot = off / (int64_t)types[leaf].size;
 	uint64_t uidx = (uint64_t)root * st->elem_stride + (uint64_t)slot;
 
 	if (uidx >= (uint64_t)st->nn * st->elem_stride) return;
-	uint32_t idx = (uint32_t)uidx;
-	int32_t id = st->elem_ids[idx];
+	int32_t id = slotmap_get(&st->elem_ids, root, (uint32_t)slot);
 
 	if (id >= 0) {
 		int32_t at = find_cell(st, root, off, 0);
 
 		if (at >= 0) kill_cell(st, root, off, k, 0);
-		id = new_ident(st, IDENT_STACK, k, root);
-		if (id < 0) return;
-		st->elem_ids[idx] = id;
-	} else {
-		id = new_ident(st, IDENT_STACK, k, root);
-		if (id < 0) return;
-		st->elem_ids[idx] = id;
 	}
+	id = new_ident(st, IDENT_STACK, k, root);
+	if (id < 0) return;
+	slotmap_set(st, &st->elem_ids, root, (uint32_t)slot, id);
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 	Ident *p = st->d->idents + id;
 
 	p->inited = 1;
 	p->dropped = 0;
 	p->exit_scheduled = 0;
-	p->alias_of = -1;
+	set_alias_of(st, id, -1);
 	p->destroy_sym = sym;
 	touch_ident(st, id, k);
 	int32_t at = find_cell(st, root, off, 0);

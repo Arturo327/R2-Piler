@@ -174,21 +174,6 @@ static void param_own_old (FnState *st, IRFn *fn, CellRef *c, uint32_t slot, int
 	}
 }
 
-static void pcell_grow (FnState *st, uint32_t slot)
-{
-	uint32_t old_stride = st->pcell_stride ? st->pcell_stride : 1;
-	uint32_t new_stride = slot + 1;
-
-	if (new_stride < old_stride * 2) new_stride = old_stride * 2;
-	int32_t *grown = alloc_minus1(st->ir, st->count * new_stride);
-
-	for (uint32_t kk = 0; kk < st->count; kk++)
-		for (uint32_t s = 0; s < old_stride; s++)
-			grown[kk * new_stride + s] = st->pcell_ids[kk * old_stride + s];
-	st->pcell_ids = grown;
-	st->pcell_stride = new_stride;
-}
-
 static void param_own_finish (FnState *st, IRFn *fn, uint32_t slot, CellRef *c)
 {
 	Ident *p = st->d->idents + c->id;
@@ -222,14 +207,12 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 		root = (uint32_t)proot;
 		space = 1;
 	}
-	if (slot >= st->pcell_stride) pcell_grow(st, slot);
-	uint32_t np = st->pcell_stride ? st->pcell_stride : 1;
-	int32_t id = st->pcell_ids[k * np + slot];
+	int32_t id = slotmap_get(&st->pcell_ids, k, slot);
 
 	if (id < 0) {
 		id = new_ident(st, IDENT_HEAP, k, root);
 		if (id < 0) return;
-		st->pcell_ids[k * np + slot] = id;
+		slotmap_set(st, &st->pcell_ids, k, slot, id);
 	}
 	int32_t at = find_cell(st, root, off, space);
 	int32_t old = at >= 0 ? (int32_t)st->cells[at].ident : -1;

@@ -237,7 +237,7 @@ static void class_copy_install (FnState *st, int32_t srcroot, int32_t src_id, Ce
 	Ident *cp = st->d->idents + cell->id;
 	Ident *sp = st->d->idents + src_id;
 
-	cp->alias_of = src_id;
+	set_alias_of(st, cell->id, src_id);
 	cp->alias_gen = st->root_gen[srcroot];
 	cp->destroy_sym = sp->destroy_sym;
 	cp->inited = 1;
@@ -266,16 +266,18 @@ static int class_copy_child (FnState *st, int32_t root, uint32_t src, uint32_t k
 	if (st->root_init[srcroot] < 0) return 0;
 	if (id < 0) id = st->root_init[srcroot];
 	if (class_copy_reuse(st, root, k, id)) return 1;
-	for (uint32_t j = st->ident_mark; j < st->d->ident_count; j++) {
+	int32_t best = -1;
+
+	for (int32_t j = first_alias_child(st, id); j >= 0; j = next_alias_child(st, j)) {
 		Ident *c = st->d->idents + j;
 
-		if (c->fn == st->fidx && c->alias_of == id && c->kind == IDENT_STACK
+		if (c->alias_of == id && c->kind == IDENT_STACK
 				&& !c->dropped && !c->exit_scheduled
-				&& c->root < st->nn && st->root_init[c->root] == (int32_t)j) {
-			id = (int32_t)j;
-			break;
-		}
+				&& c->root < st->nn && st->root_init[c->root] == j
+				&& (best < 0 || j < best))
+			best = j;
 	}
+	if (best >= 0) id = best;
 	
 	int32_t cur = st->root_ids[root];
 
@@ -387,12 +389,11 @@ static int dyn_class_container (FnState *st, int32_t root, Ident *v, uint32_t k)
 {
 	uint32_t leaves;
 
-	if (!st->elem_ids) return 0;
+	if (!st->elem_any || (uint32_t)root >= st->nn) return 0;
 	leaves = dyn_leaf_count(type_repr(st->fn->reg_types[root]));
-	uint32_t base = (uint32_t)root * st->elem_stride;
 
 	for (uint32_t i = 0; i < leaves; i++) {
-		int32_t eid = st->elem_ids[base + i];
+		int32_t eid = slotmap_get(&st->elem_ids, (uint32_t)root, i);
 
 		if (eid < 0 || !st->d->idents[eid].inited) return 0;
 	}
@@ -592,7 +593,7 @@ static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
 	if (at >= 0) {
 		Ident *fid = st->d->idents + st->cells[at].ident;
 
-		fid->alias_of = tid;
+		set_alias_of(st, (int32_t)st->cells[at].ident, tid);
 		fid->alias_gen = st->root_gen[srcroot];
 	}
 	return 1;

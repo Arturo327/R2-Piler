@@ -159,6 +159,18 @@ typedef struct EffectSpec {
 	int cells;
 } EffectSpec;
 
+typedef struct SlotMapEntry {
+	uint32_t key;
+	int32_t *vals;
+	uint32_t cap;
+} SlotMapEntry;
+
+typedef struct SlotMap {
+	SlotMapEntry *tab;
+	uint32_t cap;
+	uint32_t n;
+} SlotMap;
+
 typedef struct StateView {
 	Repr *regs;
 	uint32_t *use;
@@ -249,6 +261,10 @@ typedef struct FnState {
 	int32_t *root_init;
 	int32_t *root_ids;
 	int32_t *root_site;
+	int32_t *child_head;
+	int32_t *child_next;
+	int32_t *child_prev;
+	uint32_t child_cap;
 	int32_t *heap_at;
 	Cell *cells;
 	uint32_t ncell;
@@ -264,8 +280,9 @@ typedef struct FnState {
 	uint32_t *param_regs;
 	uint32_t param_n;
 	SummaryState sum;
-	int32_t *cell_ids;
-	int32_t *elem_ids;
+	SlotMap cell_ids;
+	SlotMap elem_ids;
+	uint8_t elem_any;
 	int32_t *field_ids;
 	uint32_t *field_roots;
 	int64_t *field_offs;
@@ -275,8 +292,7 @@ typedef struct FnState {
 	DynSlot *dyn_slots;
 	uint32_t dyn_slot_n;
 	uint32_t elem_stride;
-	int32_t *pcell_ids;
-	uint32_t pcell_stride;
+	SlotMap pcell_ids;
 	uint32_t ret_stride;
 	uint32_t *defer_list;
 	uint32_t defer_n;
@@ -298,8 +314,8 @@ typedef struct FnState {
 	uint32_t *slot_n;
 	uint8_t *slot_opaque;
 	uint8_t *slot_stale;
-	uint32_t *call_off;
-	uint32_t *call_n;
+	IRCallSnap *call_entries;
+	uint32_t call_entry_n;
 	uint32_t *call_pool;
 	int call_ready;
 	uint32_t insert_mark;
@@ -327,6 +343,8 @@ typedef struct IdentVol {
 
 void *alloc_bytes (IR *ir, uint64_t n);
 int32_t *alloc_minus1 (IR *ir, uint32_t n);
+int32_t slotmap_get (SlotMap *m, uint32_t key, uint32_t slot);
+void slotmap_set (FnState *st, SlotMap *m, uint32_t key, uint32_t slot, int32_t val);
 uint32_t list_next_after (uint32_t *starts, uint32_t *list, uint32_t reg, uint32_t from);;
 void build_load_pos (FnState *st);
 void repr_clear (Repr *r);
@@ -358,6 +376,9 @@ int cell_space (FnState *st, uint32_t root, int local);
 uint32_t class_sym_of (Destroyer *d, TypeId t);
 int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space);
 void add_row (FnState *st, RowSpec *r);
+void set_alias_of (FnState *st, int32_t id, int32_t parent);
+int32_t first_alias_child (FnState *st, int32_t id);
+int32_t next_alias_child (FnState *st, int32_t id);
 int has_live_alias (FnState *st, int32_t id);
 int alias_exit_pending (FnState *st, int32_t id, uint32_t k);
 int add_defer_rows (FnState *st, RowSpec *r, int *blocked);
@@ -449,6 +470,7 @@ int holder_live_in (FnState *st, uint32_t b, int32_t id);
 int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi);
 int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before);
 void entry_deaths (FnState *st, uint32_t b);
+void ensure_block (FnState *st, uint32_t b);
 int save_out (FnState *st, uint32_t b);
 int merge_in (FnState *st, uint32_t b);
 void run_block (FnState *st, uint32_t b);
