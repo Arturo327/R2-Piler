@@ -3,5 +3,5 @@ tests/parser/094_err_import_module_name_src.r2:2:8: ERROR: unknown import langua
         |        ^~~
 tests/parser/094_err_import_module_name_src.r2:4:8: ERROR: module name cannot be empty
       4 | import "";
-        |        ^
+        |        ^~
 2 errors, 0 warnings

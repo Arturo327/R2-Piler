@@ -214,8 +214,9 @@ static int block_finish (CBlock *b)
 
 		if (ns->block && ns->block_len == len
 				&& memcmp(ns->block, b->start, len) == 0) return 0;
-		error_report(&b->l->c->err, ERR_ERROR,
-				node_loc(b->l->c->parser.ast.nodes + b->use),
+		ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
+
+		error_report(&b->l->c->err, ERR_ERROR, loc,
 				"C namespace '%.*s' is declared differently by another imported module",
 				(int)b->ns_len, b->ns_name);
 		b->l->failed = 1;
@@ -227,8 +228,9 @@ static int block_finish (CBlock *b)
 	uint32_t module = imports_new_c_module(&b->l->c->sema, &b->l->c->arena,
 			b->ns_name, b->ns_len);
 	if (module == NO_MODULE || imports_add_c_alias(&b->l->c->sema, module, b->ns_name, b->ns_len)) {
-		error_report(&b->l->c->err, ERR_ERROR,
-				node_loc(b->l->c->parser.ast.nodes + b->use),
+		ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
+
+		error_report(&b->l->c->err, ERR_ERROR, loc,
 				"C namespace '%.*s' conflicts with a module qualifier",
 				(int)b->ns_len, b->ns_name);
 		b->l->failed = 1;

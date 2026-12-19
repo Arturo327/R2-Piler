@@ -3,7 +3,7 @@
 static void module_path_error (Parser *p, const char *msg)
 {
 	if (!p->panic_mode)
-		error_report(p->err, ERR_ERROR, token_loc(p->curr), "%s", msg);
+		error_report(p->err, ERR_ERROR, error_string_loc(p->err, token_loc(p->curr)), "%s", msg);
 }
 
 static int check_module_path (Parser *p, Token name)
@@ -132,12 +132,15 @@ uint32_t parse_import (Parser *p, int root)
 	uint32_t last = node;
 
 	while (1) {
+		Token name_tok = p->curr;
 		uint16_t len = 0;
 		char *name = parse_module_name(p,
 				"expected a module name string after 'import'", &len);
 
 		p->ast.nodes[node].str = name;
 		p->ast.nodes[node].len = len;
+		p->ast.nodes[node].line = name_tok.line;
+		p->ast.nodes[node].col = name_tok.col;
 		parse_import_alias(p, node, "expected an alias after 'as'");
 		if (p->curr.type != TOK_COMMA || p->panic_mode) break;
 		advance(p);
@@ -198,11 +201,14 @@ uint32_t parse_from (Parser *p, int root)
 	advance(p);
 	uint32_t node = new_node(p, NODE_FROM_DEC, kw.line, kw.col);
 
+	Token name_tok = p->curr;
 	uint16_t name_len = 0;
 	char *name = parse_module_name(p, "expected a module name string after 'from'", &name_len);
 
 	p->ast.nodes[node].str = name;
 	p->ast.nodes[node].len = name_len;
+	p->ast.nodes[node].line = name_tok.line;
+	p->ast.nodes[node].col = name_tok.col;
 	consume(p, TOK_IMPORT, "expected 'import' after the module name");
 	uint32_t last = NO_NODE;
 	int paren = p->curr.type == TOK_LPAREN;

@@ -196,7 +196,7 @@ static void process_header (CImpRun *r, uint32_t node)
 {
 	ASTNode *n = r->ast->nodes + node;
 
-	r->loc = (ErrorLoc){ n->line, n->col, n->len };
+	r->loc = error_string_loc(&r->c->err, (ErrorLoc){ n->line, n->col, n->len });
 	const char *path = find_header(r, n->str, n->len);
 
 	if (!path) {
@@ -387,8 +387,11 @@ static int run_directive (Compiler *c, const CompilerOpts *opts, CXIndex index, 
 	r.ast = &c->parser.ast;
 	r.quiet = (uint8_t)opts->c_quiet;
 	r.root_last = root_last_child(r.ast);
-	r.loc = (ErrorLoc){ r.ast->nodes[node].line, r.ast->nodes[node].col,
-			r.ast->nodes[node].len };
+
+	ErrorLoc el = {
+		r.ast->nodes[node].line, r.ast->nodes[node].col, r.ast->nodes[node].len
+	};
+	r.loc = error_string_loc(&c->err, el);
 	r.index = index;
 	char *ns = directive_ns(&r, node, &r.ns_len);
 

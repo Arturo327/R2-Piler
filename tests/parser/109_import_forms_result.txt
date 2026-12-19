@@ -1,13 +1,13 @@
 NODE_ROOT [0:0]
-  NODE_IMPORT_DEC [1:1] name="a"
-  NODE_IMPORT_DEC [1:1] name="b"
+  NODE_IMPORT_DEC [1:8] name="a"
+  NODE_IMPORT_DEC [1:13] name="b"
     NODE_ID [1:20] str="b2"
-  NODE_FROM_DEC [2:1] name="m"
+  NODE_FROM_DEC [2:6] name="m"
     NODE_ID [3:5] str="*"
     NODE_ID [4:5] str="a"
     NODE_ID [5:5] str="b"
       NODE_ID [5:10] str="c"
-  NODE_FROM_DEC [7:1] name="m"
+  NODE_FROM_DEC [7:6] name="m"
     NODE_ID [7:17] str="plain"
   NODE_MODULE_DEC [8:1] name="ctx109"
   NODE_TYPE_DEC [9:10] name="T" pub type=i64

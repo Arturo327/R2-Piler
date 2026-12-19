@@ -96,6 +96,25 @@ static int error_line_len (const char *line_start)
 	return (int)(c - line_start);
 }
 
+ErrorLoc error_string_loc (ErrorReporter *er, ErrorLoc loc)
+{
+	if (er->src == NULL) return loc;
+	if (er->line_starts == NULL) index_lines(er);
+	char *line = error_get_line_start(er, loc.line);
+	int line_len = error_line_len(line);
+	int start = loc.col - 1;
+
+	if (start < 0 || start >= line_len || line[start] != '"') return loc;
+	int i = start + 1;
+	while (i < line_len && line[i] != '"') {
+		if (line[i] == '\\' && i + 1 < line_len) i++;
+		i++;
+	}
+	if (i < line_len) i++;
+	loc.len = i - start;
+	return loc;
+}
+
 static int char_vis_width (char c, int vis)
 {
 	if (c == '\t')

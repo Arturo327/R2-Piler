@@ -21,8 +21,9 @@ static uint32_t first_c_import (Compiler *c)
 static void report_load_error (Compiler *c, uint32_t node, const char *what)
 {
 	const char *msg = dlerror();
+	ErrorLoc loc = error_string_loc(&c->err, node_loc(c->parser.ast.nodes + node));
 
-	error_report(&c->err, ERR_ERROR, node_loc(c->parser.ast.nodes + node),
+	error_report(&c->err, ERR_ERROR, loc,
 			"%s %s: %s", what, CIMPORT_LIB, msg ? msg : "unknown error");
 }
 

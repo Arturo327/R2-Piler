@@ -6,37 +6,37 @@ fn C::renew [7:5] depth=0 type=ptr C
 fn by_value [10:4] depth=0 type=i64
 fn by_ptr [15:4] depth=0 type=i64
 fn main [20:8] depth=0 type=i64
-fn malloc [1:1] depth=0 type=ptr void
-fn calloc [1:1] depth=0 type=ptr void
-fn realloc [1:1] depth=0 type=ptr void
-fn reallocarray [1:1] depth=0 type=ptr void
-fn free [1:1] depth=0 type=void
-fn strdup [1:1] depth=0 type=ptr i8
-fn strndup [1:1] depth=0 type=ptr i8
-fn getline [1:1] depth=0 type=i64
-fn asprintf [1:1] depth=0 type=i32
-fn atoi [1:1] depth=0 type=i32
-fn atol [1:1] depth=0 type=i64
-fn strtol [1:1] depth=0 type=i64
-fn strtoul [1:1] depth=0 type=u64
-fn strtoll [1:1] depth=0 type=i64
-fn strtoull [1:1] depth=0 type=u64
-fn strtod [1:1] depth=0 type=f64
-fn strtof [1:1] depth=0 type=f32
-fn getenv [1:1] depth=0 type=ptr i8
-fn setenv [1:1] depth=0 type=i32
-fn unsetenv [1:1] depth=0 type=i32
-fn qsort [1:1] depth=0 type=void
-fn bsearch [1:1] depth=0 type=ptr void
-fn __errno_location [1:1] depth=0 type=ptr i32
-fn strerror [1:1] depth=0 type=ptr i8
-fn _r2_pf_4core_4last_0 [1:1] depth=0 type=i32
-fn _r2_pf_4core_5clear_0 [1:1] depth=0 type=void
-fn _r2_pf_4core_7message_1i32 [1:1] depth=0 type=ptr i8
-fn atexit [1:1] depth=0 type=i32
-fn system [1:1] depth=0 type=i32
-fn exit [1:1] depth=0 type=void
-fn abort [1:1] depth=0 type=void
+fn malloc [1:6] depth=0 type=ptr void
+fn calloc [1:6] depth=0 type=ptr void
+fn realloc [1:6] depth=0 type=ptr void
+fn reallocarray [1:6] depth=0 type=ptr void
+fn free [1:6] depth=0 type=void
+fn strdup [1:6] depth=0 type=ptr i8
+fn strndup [1:6] depth=0 type=ptr i8
+fn getline [1:6] depth=0 type=i64
+fn asprintf [1:6] depth=0 type=i32
+fn atoi [1:6] depth=0 type=i32
+fn atol [1:6] depth=0 type=i64
+fn strtol [1:6] depth=0 type=i64
+fn strtoul [1:6] depth=0 type=u64
+fn strtoll [1:6] depth=0 type=i64
+fn strtoull [1:6] depth=0 type=u64
+fn strtod [1:6] depth=0 type=f64
+fn strtof [1:6] depth=0 type=f32
+fn getenv [1:6] depth=0 type=ptr i8
+fn setenv [1:6] depth=0 type=i32
+fn unsetenv [1:6] depth=0 type=i32
+fn qsort [1:6] depth=0 type=void
+fn bsearch [1:6] depth=0 type=ptr void
+fn __errno_location [1:6] depth=0 type=ptr i32
+fn strerror [1:6] depth=0 type=ptr i8
+fn _r2_pf_4core_4last_0 [1:6] depth=0 type=i32
+fn _r2_pf_4core_5clear_0 [1:6] depth=0 type=void
+fn _r2_pf_4core_7message_1i32 [1:6] depth=0 type=ptr i8
+fn atexit [1:6] depth=0 type=i32
+fn system [1:6] depth=0 type=i32
+fn exit [1:6] depth=0 type=void
+fn abort [1:6] depth=0 type=void
 param self [5:8] depth=1 type=ptr C
 param x [5:14] depth=1 type=i64
 param self [6:11] depth=1 type=ptr C

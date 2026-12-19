@@ -92,7 +92,9 @@ ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len)
 
 static inline ErrorLoc use_loc (ImportLoader *l, uint32_t node)
 {
-	return node_loc(l->c->parser.ast.nodes + node);
+	ErrorLoc loc = node_loc(l->c->parser.ast.nodes + node);
+
+	return error_string_loc(&l->c->err, loc);
 }
 
 static char *source_dir (Arena *a, const char *path)

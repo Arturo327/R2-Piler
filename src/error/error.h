@@ -28,5 +28,6 @@ typedef struct ErrorReporter {
 void error_init (ErrorReporter *er, const char *file, char *src, Arena *arena);
 void error_source_stats (const char *src, size_t *lines, size_t *longest);
 void error_report (ErrorReporter *er, ErrorLevel level, ErrorLoc loc, const char *fmt, ...);
+ErrorLoc error_string_loc (ErrorReporter *er, ErrorLoc loc);
 
 #endif
