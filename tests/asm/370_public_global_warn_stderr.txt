@@ -1,7 +1,0 @@
-tests/asm/370_public_global_warn_src.r2:11:9: WARNING: public global 'g' is not const; it is not destroyed at module exit
-     11 | pub var g : ptr Caja;
-        |         ^
-tests/asm/370_public_global_warn_src.r2:15:4: WARNING: 'g' escapes in 'main' and will not be released automatically; free it before it escapes or annotate the destination 'borrow'/'consume'/'own(...)'
-     15 |         g = new Caja(3);
-        |           ^
-0 errors, 2 warnings

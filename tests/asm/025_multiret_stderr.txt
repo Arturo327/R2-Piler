@@ -1,0 +1,4 @@
+tests/asm/025_multiret_src.r2:100:29: WARNING: unused field 'z' of struct 'f122_Q'
+    100 | struct f122_Q { p : f122_P; z : i64; }
+        |                             ^
+0 errors, 1 warning

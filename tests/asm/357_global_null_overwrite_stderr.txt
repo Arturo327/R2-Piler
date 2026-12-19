@@ -1,4 +1,0 @@
-tests/asm/357_global_null_overwrite_src.r2:11:5: WARNING: unused variable 'g'
-     11 | var g : ptr Caja;
-        |     ^
-0 errors, 1 warning

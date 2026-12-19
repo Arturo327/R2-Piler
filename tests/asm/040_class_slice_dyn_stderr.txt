@@ -1,0 +1,4 @@
+tests/asm/040_class_slice_dyn_src.r2:12:6: WARNING: 's' in 'main' holds class elements built through a dynamic index; their destructors are not inserted automatically; destroy the elements explicitly before deleting the slice
+     12 |         var s : P[] = new P[2];
+        |             ^
+0 errors, 1 warning

@@ -1,4 +1,0 @@
-tests/asm/366_defer_param_ret_tmp_src.r2:17:6: WARNING: unused variable 'q'
-     17 |         var q : ptr Caja = passthru(new Caja(5));
-        |             ^
-0 errors, 1 warning

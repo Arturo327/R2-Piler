@@ -18,13 +18,6 @@ for src in "$dir"/*_src.r2; do
 	[ -e "$src" ] || { echo "No tests found in $dir"; exit 1; }
 	base=${src%_src.r2}
 	grep -qE '\bdefer\b|\bclass\b' "$src" || { skipped=$((skipped + 1)); continue; }
-	case "$src" in
-	*/316_defer_body_escape_src.r2)
-		# Reads @saved after p's last use, before the plain defer that
-		# -X degrades it to would assign it at scope exit: a NULL deref
-		# by -X design, not a destruction bug.
-		skipped=$((skipped + 1)); continue ;;
-	esac
 	set --
 	if [ -f "${base}_args.txt" ]; then
 		while IFS= read -r arg; do set -- "$@" "$arg"; done < "${base}_args.txt"

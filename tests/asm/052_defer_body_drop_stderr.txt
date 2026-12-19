@@ -1,0 +1,4 @@
+tests/asm/052_defer_body_drop_src.r2:40:2: WARNING: passing a pointer to a global or static variable to 'free', which releases it; the memory does not come from the allocator
+     40 |         core::free(f316_saved);
+        |         ^
+0 errors, 1 warning

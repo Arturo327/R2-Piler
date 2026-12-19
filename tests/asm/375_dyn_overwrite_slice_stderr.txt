@@ -1,7 +1,0 @@
-tests/asm/375_dyn_overwrite_slice_src.r2:10:7: WARNING: owned value allocated here escapes in 'main' and will not be released automatically; free it before it escapes or annotate the destination 'borrow'/'consume'/'own(...)'
-     10 |         s[i] = new Caja(5);
-        |              ^
-tests/asm/375_dyn_overwrite_slice_src.r2:12:7: WARNING: owned value allocated here escapes in 'main' and will not be released automatically; free it before it escapes or annotate the destination 'borrow'/'consume'/'own(...)'
-     12 |         s[i] = new Caja(7);
-        |              ^
-0 errors, 2 warnings

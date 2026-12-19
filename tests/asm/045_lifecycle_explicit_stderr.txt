@@ -1,0 +1,7 @@
+tests/asm/045_lifecycle_explicit_src.r2:47:11: WARNING: unused parameter 'self'
+     47 |         destroy (self) { }
+        |                  ^~~~
+tests/asm/045_lifecycle_explicit_src.r2:70:6: WARNING: 'p' was dropped by 'f185_C::destroy'; use after dropping
+     70 |         var px : i64 = p.x;
+        |             ^
+0 errors, 2 warnings

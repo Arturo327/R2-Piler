@@ -1,0 +1,4 @@
+tests/asm/037_class_copy_src.r2:40:49: WARNING: value assigned to field 'c' of 'h' is not used
+     40 | pub fn f343_main () : i64 { var h : f343_H; h.c = f343_Caja(1); h.c = f343_Caja(2); f343_sink(h.c.x); return f343_hits; }
+        |                                                 ^
+0 errors, 1 warning

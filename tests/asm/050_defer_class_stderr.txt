@@ -1,0 +1,4 @@
+tests/asm/050_defer_class_src.r2:221:33: WARNING: unused variable 'q'
+    221 | pub fn f337_main () : i64 { var q : f337_Caja = f337_make(); return f337_hits; }
+        |                                 ^
+0 errors, 1 warning

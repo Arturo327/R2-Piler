@@ -1,0 +1,4 @@
+tests/asm/004_misc_ops_src.r2:139:6: WARNING: value assigned to 'v' is not used
+    139 |         var v : i64 = 0;
+        |             ^
+0 errors, 1 warning

@@ -1,4 +1,0 @@
-tests/asm/381_global_struct_overwrite_src.r2:4:26: WARNING: unused field 'q' of struct 'H'
-      4 | struct H { p : ptr Caja; q : i64; }
-        |                          ^
-0 errors, 1 warning

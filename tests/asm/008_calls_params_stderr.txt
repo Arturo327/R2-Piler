@@ -1,0 +1,7 @@
+tests/asm/008_calls_params_src.r2:91:14: WARNING: unused parameter 'a'
+     91 | fn f061_keep(a : i64, b : i64, c : i64, d : i64) : i64 {
+        |              ^
+tests/asm/008_calls_params_src.r2:91:32: WARNING: unused parameter 'c'
+     91 | fn f061_keep(a : i64, b : i64, c : i64, d : i64) : i64 {
+        |                                ^
+0 errors, 2 warnings

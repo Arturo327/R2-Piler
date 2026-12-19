@@ -1,0 +1,4 @@
+tests/asm/026_const_optional_src.r2:1:21: WARNING: unused variant 'A' of enum 'f132_E'
+      1 | enum f132_E : i32 { A = 10, B = 20 }
+        |                     ^
+0 errors, 1 warning

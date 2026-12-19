@@ -22,77 +22,93 @@ fn make(2 params, 20 regs) : u64
     ret.u64 r17
     ret
 
-fn main(0 params, 243 regs) : i64
+fn main(0 params, 240 regs) : i64
     r2 = const.u32 573785095
     str_local.u32 r0, r2
     r5 = const.u8 17
     str_local.u8 r0, r5 +4
     r11 = const.u8 1
     r14 = const.u32 2
-    r26 = const.u32 5
-    r27 = const.u32 18446744073709551608
-    r28 = and.u32 r207, r27
-    r207 = or.u32 r28, r26
-    r39 = const.u32 8184
-    r40 = const.u32 18446744069414584327
-    r41 = and.u32 r207, r40
-    r207 = or.u32 r41, r39
-    r55 = const.u16 4095
-    r56 = const.u16 18446744073709547520
-    r57 = and.u16 r209, r56
-    r209 = or.u16 r57, r55
-    r68 = const.u16 36864
-    r69 = const.u16 18446744073709490175
-    r70 = and.u16 r209, r69
-    r209 = or.u16 r70, r68
-    str_local.u8 r85, r11
-    str_local.u32 r85, r14 +1
-    r104 = ld_local.u8 r0
-    str_local.u8 r85, r104 +5
-    r107 = ld_local.u32 r0 +1
-    str_local.u32 r85, r107 +6
-    r113 = const.u32 66051
-    str_local.u32 r0, r113 +1
-    r120 = const.u32 3
-    r121 = const.u32 18446744073709551608
-    r122 = and.u32 r207, r121
-    r207 = or.u32 r122, r120
-    r130 = const.u16 4095
-    r131 = and.u16 r209, r130
-    r132 = const.u16 1
-    r133 = add.u16 r131, r132
-    r135 = const.u16 4095
-    r136 = and.u16 r133, r135
-    r137 = const.u16 18446744073709547520
-    r138 = and.u16 r209, r137
-    r209 = or.u16 r138, r136
-    r236 = extend.i64 r104
-    r241 = const.i64 66051
-    r157 = add.i64 r236, r241
-    r162 = const.u32 7
-    r163 = and.u32 r207, r162
-    r164 = extend.i64 r163
-    r165 = add.i64 r157, r164
-    r170 = const.u32 3
-    r171 = rshift.u32 r207, r170
-    r172 = const.u32 536870911
-    r173 = and.u32 r171, r172
-    r174 = extend.i64 r173
-    r175 = add.i64 r165, r174
-    r180 = const.u16 4095
-    r181 = and.u16 r209, r180
-    r182 = extend.i64 r181
-    r183 = add.i64 r175, r182
-    r188 = const.u16 12
-    r189 = rshift.u16 r209, r188
-    r190 = const.u16 15
-    r191 = and.u16 r189, r190
-    r192 = extend.i64 r191
-    r193 = add.i64 r183, r192
-    r196 = const.i64 9
-    r197 = add.i64 r193, r196
-    r202 = const.i64 4
-    r203 = add.i64 r197, r202
-    ret.i64 r203
+    r20 = const.u64 0
+    str_local.u64 r18, r20
+    r21 = const.u8 1
+    str_local.u8 r18, r21
+    r25 = ld_local.u32 r18 +1
+    r27 = const.u32 5
+    r28 = const.u32 18446744073709551608
+    r29 = and.u32 r25, r28
+    r30 = or.u32 r29, r27
+    str_local.u32 r18, r30 +1
+    r40 = const.u32 8184
+    r41 = const.u32 18446744069414584327
+    r42 = and.u32 r30, r41
+    r43 = or.u32 r42, r40
+    str_local.u32 r18, r43 +1
+    r50 = const.u8 2
+    str_local.u8 r18, r50 +5
+    r54 = ld_local.u16 r18 +6
+    r56 = const.u16 4095
+    r57 = const.u16 18446744073709547520
+    r58 = and.u16 r54, r57
+    r59 = or.u16 r58, r56
+    str_local.u16 r18, r59 +6
+    r69 = const.u16 36864
+    r70 = const.u16 18446744073709490175
+    r71 = and.u16 r59, r70
+    r72 = or.u16 r71, r69
+    str_local.u16 r18, r72 +6
+    str_local.u8 r86, r11
+    str_local.u32 r86, r14 +1
+    r105 = ld_local.u8 r0
+    str_local.u8 r86, r105 +5
+    r108 = ld_local.u32 r0 +1
+    str_local.u32 r86, r108 +6
+    r114 = const.u32 66051
+    str_local.u32 r0, r114 +1
+    r121 = const.u32 3
+    r122 = const.u32 18446744073709551608
+    r123 = and.u32 r43, r122
+    r124 = or.u32 r123, r121
+    str_local.u32 r18, r124 +1
+    r131 = const.u16 4095
+    r132 = and.u16 r72, r131
+    r133 = const.u16 1
+    r134 = add.u16 r132, r133
+    r136 = const.u16 4095
+    r137 = and.u16 r134, r136
+    r138 = const.u16 18446744073709547520
+    r139 = and.u16 r72, r138
+    r140 = or.u16 r139, r137
+    str_local.u16 r18, r140 +6
+    r146 = const.u8 2
+    str_local.u8 r18, r146
+    r233 = extend.i64 r105
+    r238 = const.i64 66051
+    r158 = add.i64 r233, r238
+    r163 = const.u32 7
+    r164 = and.u32 r124, r163
+    r165 = extend.i64 r164
+    r166 = add.i64 r158, r165
+    r171 = const.u32 3
+    r172 = rshift.u32 r124, r171
+    r173 = const.u32 536870911
+    r174 = and.u32 r172, r173
+    r175 = extend.i64 r174
+    r176 = add.i64 r166, r175
+    r181 = const.u16 4095
+    r182 = and.u16 r140, r181
+    r183 = extend.i64 r182
+    r184 = add.i64 r176, r183
+    r189 = const.u16 12
+    r190 = rshift.u16 r140, r189
+    r191 = const.u16 15
+    r192 = and.u16 r190, r191
+    r193 = extend.i64 r192
+    r194 = add.i64 r184, r193
+    r197 = const.i64 9
+    r198 = add.i64 r194, r197
+    r203 = const.i64 4
+    r204 = add.i64 r198, r203
+    ret.i64 r204
     ret
 

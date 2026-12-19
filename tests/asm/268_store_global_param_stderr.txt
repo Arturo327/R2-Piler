@@ -1,4 +1,0 @@
-tests/asm/268_store_global_param_src.r2:5:6: WARNING: 'p' escapes in 'main' and will not be released automatically; free it before it escapes or annotate the destination 'borrow'/'consume'/'own(...)'
-      5 |         var p : ptr i64 = malloc(8) as ptr i64;
-        |             ^
-0 errors, 1 warning

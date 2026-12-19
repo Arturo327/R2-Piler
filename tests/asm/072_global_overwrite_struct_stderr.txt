@@ -1,0 +1,4 @@
+tests/asm/072_global_overwrite_struct_src.r2:4:26: WARNING: unused field 'q' of struct 'H'
+      4 | struct H { p : ptr Caja; q : i64; }
+        |                          ^
+0 errors, 1 warning

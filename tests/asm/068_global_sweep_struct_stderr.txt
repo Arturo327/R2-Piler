@@ -1,0 +1,4 @@
+tests/asm/068_global_sweep_struct_src.r2:13:5: WARNING: unused variable 'g'
+     13 | var g : S = {.c = Caja(5)};
+        |     ^
+0 errors, 1 warning

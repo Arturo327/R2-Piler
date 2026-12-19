@@ -375,19 +375,17 @@ int fold_pure_calls (IR *ir, Arena *a)
 {
 	ArenaMark mark = arena_mark(a);
 	uint32_t max_regs = 1;
-	uint32_t max_instrs = 1;
 	Pure p = { .ir = ir, .a = a, .steps = PURE_STEPS };
 	int changed = 0;
 
-	for (uint32_t i = 0; i < ir->fn_count; i++) {
+	for (uint32_t i = 0; i < ir->fn_count; i++)
 		if (ir->fns[i].reg_count > max_regs) max_regs = ir->fns[i].reg_count;
-		if (ir->fns[i].count > max_instrs) max_instrs = ir->fns[i].count;
-	}
+
 	p.pure = arena_alloc(a, ir->fn_count);
 	p.lpos = arena_alloc(a, ((size_t)ir->label_count + 1) * sizeof(uint32_t));
 	p.defs = arena_alloc(a, (size_t)max_regs * sizeof(uint32_t));
 	p.def_at = arena_alloc(a, (size_t)max_regs * sizeof(uint32_t));
-	p.blk = arena_alloc(a, (size_t)max_instrs * sizeof(uint32_t));
+	p.blk = arena_alloc(a, (size_t)ir->instr_count * sizeof(uint32_t));
 	p.vals = arena_alloc(a, (size_t)max_regs * sizeof(uint64_t));
 	p.memo = arena_alloc(a, PURE_MEMO_MAX * sizeof(PMemo));
 	p.memo_n = 0;

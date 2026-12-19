@@ -1,4 +1,0 @@
-tests/asm/358_global_conditional_store_src.r2:12:5: WARNING: unused variable 'g'
-     12 | var g : ptr Caja;
-        |     ^
-0 errors, 1 warning

@@ -1,0 +1,7 @@
+tests/asm/054_defer_returns_src.r2:112:6: WARNING: unused variable 'q'
+    112 |         var q : ptr f366_Caja = f366_passthru(new f366_Caja(5));
+        |             ^
+tests/asm/054_defer_returns_src.r2:26:2: WARNING: 'defer (p)' on borrowed parameter 'p' runs when the local handle dies; the value itself is not released automatically by the compiler
+     26 |         defer (p) f303_d += 10;
+        |         ^
+0 errors, 2 warnings

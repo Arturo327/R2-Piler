@@ -216,6 +216,9 @@ static int init_needs_zero (IR *ir, uint32_t idx, TypeId type)
 
 	if (type_kind(type) == TK_ARRAY) return arr_needs_zero(ir, n, type);
 	if (!type_is_struct_like(type) || n->type != NODE_STRUCT_INIT) return 0;
+	if (t->is_union) return 1;
+	for (uint32_t k = 0; k < t->field_count; k++)
+		if (t->fields[k].bits) return 1;
 
 	for (uint32_t k = 0; k < t->field_count; k++) {
 		const StructField *f = t->fields + k;

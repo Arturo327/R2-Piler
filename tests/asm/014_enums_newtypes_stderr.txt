@@ -1,0 +1,7 @@
+tests/asm/014_enums_newtypes_src.r2:25:5: WARNING: unused variant 'None' of enum 'f075_Flags'
+     25 |     None = 0,
+        |     ^~~~
+tests/asm/014_enums_newtypes_src.r2:34:5: WARNING: unused variant 'Zero' of enum 'f075_Small'
+     34 |     Zero = 0,
+        |     ^~~~
+0 errors, 2 warnings

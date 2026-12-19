@@ -1,0 +1,4 @@
+tests/asm/016_refs_untyped_src.r2:25:14: WARNING: unused parameter 'dst'
+     25 | fn f144_copy(dst : &f144_P, src : &f144_P) {
+        |              ^~~
+0 errors, 1 warning

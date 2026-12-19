@@ -1,4 +1,0 @@
-tests/asm/343_struct_field_overwrite_src.r2:6:39: WARNING: value assigned to field 'c' of 'h' is not used
-      6 | pub fn main () : i64 { var h : H; h.c = Caja(1); h.c = Caja(2); sink(h.c.x); return hits; }
-        |                                       ^
-0 errors, 1 warning
