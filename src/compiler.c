@@ -215,6 +215,7 @@ static int compile_ir (Compiler *c, CompilerOpts *opts)
 	Destroyer d;
 	init_destroyer(&d, &c->ir, &c->sema);
 	d.leak_report = opts->leak_report;
+	d.dump_destroy = opts->dump_destroy;
 	d.skip_summaries = !opts->r2i && !opts->header && !opts->leak_report && !opts->dump_destroy;
 	if (opts->no_destroy) clean_defer(&d);
 	else if (opts->dump_ir) {

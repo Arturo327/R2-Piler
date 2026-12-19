@@ -149,7 +149,10 @@ typedef struct Destroyer {
 	int diag_globals;
 	int skip_record;
 	int leak_report;
+	int dump_destroy;
 	int skip_summaries;
+	int effects_computed;
+	int slim_effects;
 	int wl_cap_warned;
 	int ident_cap_warned;
 	int insert_cap_warned;
@@ -192,6 +195,7 @@ void dump_destroy (Destroyer *d);
 const char *defer_release_name (Destroyer *d, uint32_t idx);
 char *defer_syn_name (Destroyer *d, uint32_t idx, IRDefer *df);
 void compute_effects (Destroyer *d);
+int any_param_annotated (Destroyer *d);
 void summarize_effects (Destroyer *d);
 void alloc_ident_table (Destroyer *d);
 uint32_t class_destroy_sym (Destroyer *d, TypeId cls);

@@ -466,7 +466,9 @@ void compute_effects (Destroyer *d)
 {
 	IR *ir = d->ir;
 
-	fx_sort(d);
+	if (d->effects_computed) return;
+	d->effects_computed = 1;
+	if (!d->slim_effects) fx_sort(d);
 	for (uint32_t f = 0; f < ir->fn_count; f++) {
 		IRFn *fn = ir->fns + f;
 
@@ -476,9 +478,9 @@ void compute_effects (Destroyer *d)
 		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
 		if (n->type == NODE_FN_DEC && (n->flags & NODE_FLAG_METHOD))
 			set_self_effect(d, fn, n);
-		apply_decl_effects(d, fn);
+		if (!d->slim_effects) apply_decl_effects(d, fn);
 	}
-	apply_family_effects(d);
+	if (!d->slim_effects) apply_family_effects(d);
 	extern_vararg_defaults(d);
 	set_allocator_roles(d);
 	resolve_global_releases(d);
@@ -502,7 +504,7 @@ int summarizable (Destroyer *d, uint32_t f)
 	return 1;
 }
 
-static int any_param_annotated (Destroyer *d)
+int any_param_annotated (Destroyer *d)
 {
 	IR *ir = d->ir;
 
