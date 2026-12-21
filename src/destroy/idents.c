@@ -14,12 +14,10 @@ void make_heap_ident (FnState *st, uint32_t reg, uint32_t k)
 
 static void root_stack_prev_death (FnState *st, uint32_t root, int32_t old, uint32_t k)
 {
-	RowSpec dth;
-
 	if (old < 0 || st->d->idents[old].dropped || st->d->idents[old].escaped
 			|| alias_exit_pending(st, old, k) || !st->record)
 		return;
-	dth = (RowSpec){
+	RowSpec dth = (RowSpec){
 		.id = old, .reg = root, .off = 0, .use_k = k, .point = k,
 		.cell = 0, .before = 1, .owns = 1, .space = 0, .force = 0
 	};
@@ -208,6 +206,28 @@ void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 	sret_track_construct(st, root, off, id);
 }
 
+static int whole_base_construct (FnState *st, Repr *r, TypeId rt, uint32_t sym)
+{
+	if (sym == NO_SYMBOL || sym >= st->ir->symtab->count) return 0;
+	uint32_t root = (uint32_t)r->alias;
+
+	if (param_slot_of(st, root) >= 0 || st->root_init[root] >= 0) return 0;
+	TypeId owner = st->ir->symtab->symbols[sym].owner;
+	uint32_t off = 0;
+
+	if (!type_class_offset(rt, owner, &off) || off != (uint32_t)r->alias_off)
+		return 0;
+	uint32_t dsym = class_sym_of(st->d, rt);
+
+	return dsym != NO_SYMBOL && dsym != sym;
+}
+
+static uint32_t whole_construct_sym (FnState *st, Repr *r, TypeId rt, uint32_t sym)
+{
+	if (whole_base_construct(st, r, rt, sym)) return class_sym_of(st->d, rt);
+	return sym;
+}
+
 void make_stack_ident (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 {
 	if (!(reg < st->nn)) return;
@@ -230,7 +250,10 @@ void make_stack_ident (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 	TypeId rt = st->fn->reg_types[root];
 
 	if (type_kind(rt) == TK_CLASS) {
-		if (r->alias_off == 0) root_stack_ident(st, root, sym, k);
+		uint32_t rsym = whole_construct_sym(st, r, rt, sym);
+
+		if (r->alias_off == 0) root_stack_ident(st, root, rsym, k);
+		else if (rsym != sym) root_stack_ident(st, root, rsym, k);
 		else if (param_slot_of(st, root) < 0 || st->summary)
 			make_field_ident(st, &(CellRef){ .root = root, .off = r->alias_off, .k = k }, sym);
 	} else if (type_kind(rt) == TK_ARRAY)

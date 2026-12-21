@@ -6,11 +6,11 @@ static int defer_slot_cell (FnState *st, CellRef *c, uint32_t s, int32_t src_id)
 	int64_t off = c->off;
 	uint8_t space = c->space;
 	uint32_t k = c->k;
-	int32_t at;
 
 	if (!df->cell_target) return 0;
 	if (df->var_off != off || df->var_space != space) return 1;
-	at = find_cell(st, (uint32_t)root, off, space);
+	int32_t at = find_cell(st, (uint32_t)root, off, space);
+
 	if (at < 0 || (int32_t)st->cells[at].ident != st->snap_ident[s])
 		return 1;
 	if (src_id == st->snap_ident[s]) return 1;
@@ -88,19 +88,18 @@ static TypeId slice_elem_type (FnState *st, int32_t root)
 static TypeId slice_field_type (FnState *st, int32_t root, int64_t off)
 {
 	TypeId t = type_repr(st->fn->reg_types[root]);
-	TypeId ft;
 
 	if (type_kind(t) != TK_STRUCT) return slice_elem_type(st, root);
-	ft = field_type_at(st, (uint32_t)root, off);
+	TypeId ft = field_type_at(st, (uint32_t)root, off);
+
 	return ft == TYPE_ERROR ? t : type_repr(ft);
 }
 
 static int32_t slice_elem_root (FnState *st, IRInstr *in, int32_t root, uint8_t *space)
 {
-	uint32_t reg;
-
 	if (root >= 0) return root;
-	reg = in->src1;
+	uint32_t reg = in->src1;
+
 	for (uint32_t hop = 0; hop < 8 && reg < st->nn; hop++) {
 		Repr *a = st->regs + reg;
 
@@ -191,7 +190,6 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 {
 	Ident *p = st->d->idents + id;
 	CellRef cell = { .root = (uint32_t)cp->root, .off = cp->eoff, .id = id };
-	int32_t at;
 	uint16_t nlen = 0;
 
 	p->owned = 1;
@@ -208,7 +206,8 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 	cell.k = cp->k;
 	cell.space = cp->space;
 	put_cell(st, &cell);
-	at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
+	int32_t at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
+
 	if (at >= 0) st->cells[at].src_root = (uint32_t)cp->sroot;
 	touch_ident(st, id, cp->k);
 	if (!local_name(st, (uint32_t)cp->sroot, &nlen)) {
@@ -299,19 +298,17 @@ static int32_t dyn_slot_root (FnState *st, IRInstr *in, int32_t root);
 
 static int store_dyn_class_copy (FnState *st, IRInstr *in, CellRef *c)
 {
-	int32_t tid = -1;
-	int32_t aroot;
-	Ident *tp;
-
 	if (in->src1 >= st->nn || in->src2 >= st->nn
 			|| !st->regs[in->src1].dyn_off) return 0;
-	aroot = array_root_of(st, in->src1);
+	int32_t tid = -1;
+	int32_t aroot = array_root_of(st, in->src1);
+
 	if (aroot < 0) return 0;
 	if (st->regs[in->src2].load_root >= 0)
 		tid = st->root_init[st->regs[in->src2].load_root];
 	if (tid < 0) tid = value_ident(st, in->src2);
 	if (tid < 0) return 0;
-	tp = st->d->idents + tid;
+	Ident *tp = st->d->idents + tid;
 	if (!tp->inited || tp->destroy_sym == NO_SYMBOL) return 0;
 	if (dyn_mark_class(st, aroot, tid, c->k)) return 1;
 	if (st->record
@@ -383,14 +380,12 @@ static int store_class_copy (FnState *st, IRInstr *in, CellRef *c)
 
 static void store_reassign_root (FnState *st, int32_t root, uint32_t k)
 {
-	Ident *op;
-	int32_t old;
-
 	if (root < 0) return;
 	if (st->record) kill_grown_cells(st, root, k);
 	if (st->root_init[root] < 0) return;
-	old = st->root_init[root];
-	op = st->d->idents + old;
+	int32_t old = st->root_init[root];
+	Ident *op = st->d->idents + old;
+
 	if (st->record && !op->dropped && !op->escaped && !op->exit_scheduled
 			&& !alias_exit_pending(st, old, k)) {
 		RowSpec dth = {
@@ -504,23 +499,24 @@ static void store_kill_cell (FnState *st, IRInstr *in, CellRef *c)
 static int32_t src_param_slot (FnState *st, IRInstr *in)
 {
 	uint32_t reg = in->src2;
-	Repr *r;
-	int32_t at;
-	int32_t slot;
 
 	if (reg >= st->nn) return -1;
-	slot = param_slot_of(st, reg);
+	int32_t slot = param_slot_of(st, reg);
+
 	if (reg != st->fn->sret && slot >= 0) return slot;
-	r = st->regs + reg;
+	Repr *r = st->regs + reg;
+
 	if (r->load_root >= 0) {
-		at = find_cell(st, (uint32_t)r->load_root, r->load_off, 0);
+		int32_t at = find_cell(st, (uint32_t)r->load_root, r->load_off, 0);
+
 		if (at >= 0 && st->cells[at].borrowed_slot >= 0)
 			return st->cells[at].borrowed_slot;
 	}
 	if (r->origin >= 0 && (uint32_t)r->origin != reg
 			&& (uint32_t)r->origin != st->fn->sret) {
-		slot = param_slot_of(st, (uint32_t)r->origin);
-		if (slot >= 0) return slot;
+		int32_t slot2 = param_slot_of(st, (uint32_t)r->origin);
+
+		if (slot2 >= 0) return slot2;
 	}
 	for (int hop = 0, j = r->prov; hop < 64 && j >= 0; hop++) {
 		Ident *p = st->d->idents + j;
@@ -559,10 +555,10 @@ static int store_hits_global (FnState *st, uint32_t root, uint32_t addr_reg)
 static void mark_param_derived (FnState *st, IRInstr *in, CellRef *c)
 {
 	int32_t pslot = src_param_slot(st, in);
-	int32_t dat;
 
 	if (pslot < 0) return;
-	dat = find_cell(st, c->root, c->off, c->space);
+	int32_t dat = find_cell(st, c->root, c->off, c->space);
+
 	if (dat >= 0) {
 		st->cells[dat].borrowed = 1;
 		st->cells[dat].borrowed_slot = pslot;
@@ -575,19 +571,18 @@ static void mark_param_derived (FnState *st, IRInstr *in, CellRef *c)
 
 static int reg_is_slice_addr (FnState *st, uint32_t reg)
 {
-	TypeId t;
-	int32_t gref;
-	uint32_t gi;
-
 	if (reg >= st->nn) return 0;
 	if (st->regs[reg].addr_global && st->regs[reg].gref >= 0) {
-		gref = st->regs[reg].gref;
+		int32_t gref = st->regs[reg].gref;
+
 		if ((uint32_t)gref >= st->d->ident_count) return 0;
-		gi = st->d->idents[gref].root;
+		uint32_t gi = st->d->idents[gref].root;
+
 		if (gi >= st->ir->global_count) return 0;
 		return type_kind(type_repr(st->ir->globals[gi].type)) == TK_SLICE;
 	}
-	t = type_repr(st->fn->reg_types[reg]);
+	TypeId t = type_repr(st->fn->reg_types[reg]);
+
 	if (type_kind(t) == TK_SLICE) return 1;
 	if (type_kind(t) != TK_PTR) return 0;
 	return type_kind(type_repr(types[t].base)) == TK_SLICE;
@@ -809,8 +804,8 @@ static int dyn_scan_invalid (FnState *st, uint32_t from, uint32_t k, uint32_t g)
 
 static void dyn_slot_kill_prev (FnState *st, IRInstr *in, uint32_t root_enc, int32_t id, uint32_t k)
 {
-	uint32_t kreg;
-	uint32_t kdef;
+	uint32_t kreg = NO_REG;
+	uint32_t kdef = NO_REG;
 
 	if (!dyn_idx_key(st, in, k, &kreg, &kdef)) return;
 	DynKey key = { .root = root_enc, .key_reg = kreg, .key_def = kdef };
@@ -1024,7 +1019,6 @@ static int store_whole_root (FnState *st, IRInstr *in, CellRef *c)
 	int64_t off = c->off;
 	uint8_t space = c->space;
 	uint32_t k = c->k;
-	int32_t srcroot;
 	int64_t soff = -1;
 
 	if (space != 0 || off != 0 || root < 0) return 0;
@@ -1032,7 +1026,8 @@ static int store_whole_root (FnState *st, IRInstr *in, CellRef *c)
 	if (type_kind(st->fn->reg_types[root]) == TK_SLICE) return 1;
 	if (type_kind(st->fn->reg_types[root]) != TK_CLASS) return 0;
 	if (!(in->src2 < st->nn)) return 0;
-	srcroot = st->regs[in->src2].load_root;
+	int32_t srcroot = st->regs[in->src2].load_root;
+
 	if (srcroot < 0) {
 		srcroot = load_source_root(st, in->src2, k, &soff);
 		if (soff != 0) return 0;
@@ -1112,8 +1107,8 @@ static void dyn_slot_store (FnState *st, IRInstr *in, CellRef *cref, int32_t id,
 
 static void dyn_store_invalidate (FnState *st, IRInstr *in, int32_t root, int32_t id, uint32_t k)
 {
-	uint32_t kreg;
-	uint32_t kdef;
+	uint32_t kreg = NO_REG;
+	uint32_t kdef = NO_REG;
 	int cand = id >= 0 && in->src2 < st->nn
 		&& type_kind(type_repr(st->fn->reg_types[in->src2])) == TK_PTR
 		&& dyn_idx_key(st, in, k, &kreg, &kdef)

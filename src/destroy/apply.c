@@ -22,13 +22,11 @@ static const char *bad_release_slice (FnState *st, Repr *r, uint32_t k)
 
 static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
 {
-	Repr *r;
-	const char *what = NULL;
-	IRInstr *in;
-
 	if (!st->record || !(reg < st->nn) || !callee) return;
-	r = st->regs + reg;
-	in = st->ir->instrs + st->start + k;
+	Repr *r = st->regs + reg;
+	IRInstr *in = st->ir->instrs + st->start + k;
+	const char *what = NULL;
+
 	if (!in->line) return;
 	if (r->gref == -2) what = "a string literal";
 	else if (r->gref >= 0) {

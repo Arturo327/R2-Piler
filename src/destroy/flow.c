@@ -20,26 +20,25 @@ static void defer_propagate_origin (FnState *st, IRDefer *df, int32_t id)
 
 static int32_t defer_snapshot_ident (FnState *st, IRDefer *df, uint32_t k)
 {
-	Repr *xr;
-	int32_t id;
-
 	if (df->var_reg >= st->nn) return -1;
-	xr = st->regs + df->var_reg;
-	id = -1;
+	Repr *xr = st->regs + df->var_reg;
+
 	if (df->cell_target) {
 		int32_t at = find_cell(st, df->var_reg, df->var_off, df->var_space);
 
 		if (at >= 0) return (int32_t)st->cells[at].ident;
 	} else {
-		id = xr->prov >= 0 ? xr->prov : xr->derived;
+		int32_t id = xr->prov >= 0 ? xr->prov : xr->derived;
+
 		if (id < 0 && st->root_init[df->var_reg] >= 0)
 			id = st->root_init[df->var_reg];
 		if (id < 0 && xr->alias >= 0 && (uint32_t)xr->alias < st->nn)
 			id = st->root_init[xr->alias];
+		if (id >= 0) return id;
 	}
-	if (id >= 0) return id;
 	if (xr->dead) return -1;
-	id = st->defer_id_at[k];
+	int32_t id = st->defer_id_at[k];
+
 	if (id < 0) {
 		id = new_ident(st, IDENT_STACK, k, df->var_reg);
 		if (id < 0) return -1;
@@ -395,9 +394,9 @@ static uint32_t container_delay_use (FnState *st, int32_t id, uint32_t use)
 static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 {
 	if (exit_ident_guard(st, b, id, force)) return;
-	uint32_t use;
 	CellRef cref = { .reg = NO_REG };
 
+	uint32_t use;
 	exit_ident_pick(st, id, &cref, &use);
 	if (!cref.cell && cref.reg != NO_REG) cref.reg = agg_root_reg(st, id, cref.reg);
 	if (!cref.cell && cref.reg != NO_REG
@@ -528,14 +527,13 @@ static int root_has_live_child (FnState *st, uint32_t r, int32_t id)
 static int root_copy_parent_live (FnState *st, uint32_t b, int32_t id)
 {
 	Ident *cur = st->d->idents + id;
-	Ident *par;
-	int par_live;
 
 	if (cur->alias_of < 0) return 0;
-	par = st->d->idents + cur->alias_of;
-	par_live = has_holder(st, cur->alias_of)
+	Ident *par = st->d->idents + cur->alias_of;
+	int par_live = has_holder(st, cur->alias_of)
 			|| (par->root < st->nn && reg_live_out(st, b, par->root)
 				&& st->root_init[par->root] == cur->alias_of);
+
 	if (par_live) cur->dropped = 1;
 	return par_live;
 }
@@ -624,11 +622,11 @@ int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
 int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before)
 {
 	CfgBlock *blk = st->cfg.blocks + p;
-	IRInstr *last;
 
 	*before = 1;
 	if (!blk->count) return 0;
-	last = st->ir->instrs + blk->start + blk->count - 1;
+	IRInstr *last = st->ir->instrs + blk->start + blk->count - 1;
+
 	if (last->op == IR_JMP)
 		return cfg_label_block(st->ir, &st->cfg, last->target) == b;
 	if (last->op == IR_JZ || last->op == IR_JNZ) {
@@ -1027,15 +1025,15 @@ static void entry_ident (FnState *st, uint32_t b, int32_t id)
 static void entry_ident_root (FnState *st, uint32_t b, int32_t id, uint32_t r)
 {
 	CellRef cref = { .reg = r };
-	RowSpec dth;
 
 	if (entry_ident_guard(st, b, id)) return;
 	cref.reg = agg_root_reg(st, id, cref.reg);
 	if (st->record || param_slot_of(st, cref.reg) < 0)
 		destroy_mark_dead(st, id);
 	st->regs[cref.reg].may_dead = 1;
-	dth = (RowSpec){ .id = id, .reg = cref.reg, .off = cref.off,
+	RowSpec dth = (RowSpec){ .id = id, .reg = cref.reg, .off = cref.off,
 			.cell = cref.cell, .space = cref.space };
+
 	entry_ident_insert(st, b, &dth);
 }
 

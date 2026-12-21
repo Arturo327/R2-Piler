@@ -483,11 +483,11 @@ int summarizable (Destroyer *d, uint32_t f)
 {
 	IR *ir = d->ir;
 	IRFn *fn = ir->fns + f;
-	ASTNode *n;
 
 	if (fn->is_extern || f == ir->init_fn || f == ir->destroy_fn) return 0;
 	if (fn->count < 2 || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return 0;
-	n = ir->ast->nodes + fn->decl;
+	ASTNode *n = ir->ast->nodes + fn->decl;
+
 	if (n->type != NODE_FN_DEC || (n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
 		return 0;
 	if (d->defer_mode == DESTROY_BLOCK)

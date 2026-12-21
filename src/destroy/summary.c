@@ -165,7 +165,6 @@ static int infer_param_cell_write (IRFn *fn, uint32_t slot, Ident *p, TypeId poi
 {
 	uint8_t kind = 0;
 	const char *rel = NULL;
-	int changed;
 
 	if (p->released) kind = 1;
 	else if (p->dropped) kind = 4;
@@ -173,7 +172,7 @@ static int infer_param_cell_write (IRFn *fn, uint32_t slot, Ident *p, TypeId poi
 		kind = 2;
 		rel = p->release_sym;
 	} else return 0;
-	changed = fn->param_cell[slot] != kind;
+	int changed = fn->param_cell[slot] != kind;
 	fn->param_cell[slot] = kind;
 	if (kind == 2) {
 		if (fn->param_cell_type[slot] != pointee) {
@@ -193,20 +192,20 @@ static int infer_param_cell_slot (FnState *st, uint32_t slot)
 	IRFn *fn = st->fn;
 	int32_t id = st->sum.param_pointee_ids[slot];
 	uint32_t reg = st->param_regs[slot];
-	TypeId t;
-	TypeId pointee;
-	Ident *p;
-	uint8_t written;
 
 	if (id < 0 || reg >= st->nn) return 0;
-	t = fn->reg_types[reg];
+	TypeId t = fn->reg_types[reg];
+
 	if (type_kind(t) != TK_PTR) return 0;
-	pointee = types[t].base;
+	TypeId pointee = types[t].base;
+
 	if (!pointee_ptr_like(pointee) && type_kind(type_repr(pointee)) != TK_CLASS)
 		return 0;
-	p = st->d->idents + id;
+	Ident *p = st->d->idents + id;
+
 	ensure_param_cells_inf(st, fn);
-	written = p->owned && !p->escaped && !p->dropped && !p->released;
+	uint8_t written = p->owned && !p->escaped && !p->dropped && !p->released;
+
 	if (fn->param_pointee_written[slot] != written) {
 		fn->param_pointee_written[slot] = written;
 		return 1;
@@ -459,7 +458,7 @@ static void check_contract_cell (FnState *st, ASTNode *pn, uint32_t slot)
 	if (!((annot & IR_PARAM_CELL) || ref_borrow)) return;
 	if (annot & IR_PARAM_WARNED2) return;
 	if (cell_kind != 1 && cell_kind != 3) return;
-	uint8_t eff;
+	uint8_t eff = 0;
 
 	if (!param_pointee_eff(st, slot, &eff)) {
 		if (cell_kind != 1) return;
@@ -551,12 +550,12 @@ static void check_contract_defer (FnState *st, uint32_t idx)
 static void check_contracts (FnState *st)
 {
 	IRFn *fn = st->fn;
-	ASTNode *args;
 	uint32_t slot = 0;
 
 	if (fn->decl == NO_NODE || fn->decl >= st->ir->ast->count)
 		return;
-	args = st->ir->ast->nodes + st->ir->ast->nodes[fn->decl].child;
+	ASTNode *args = st->ir->ast->nodes + st->ir->ast->nodes[fn->decl].child;
+
 	for (uint32_t p = args->child; p != NO_NODE; p = st->ir->ast->nodes[p].next_bro) {
 		ASTNode *pn = st->ir->ast->nodes + p;
 		uint32_t eight = struct_eightbytes(pn->data_type);
@@ -586,9 +585,9 @@ static void setup_contract_defers (FnState *st)
 
 static void check_one_contracts (Destroyer *d, uint32_t f)
 {
-	FnState st;
 	IRFn *fn = d->ir->fns + f;
 
+	FnState st;
 	memset(&st, 0, sizeof(st));
 	st.d = d;
 	st.ir = d->ir;
@@ -775,7 +774,7 @@ static void write_vararg_effect (FnState *st)
 
 	if (slot < 0 || (uint32_t)slot >= fn->param_count) return;
 	if (!(fn->param_annot[slot] & (IR_PARAM_ANNOTATED | IR_PARAM_CELL))) return;
-	uint8_t eff;
+	uint8_t eff = 0;
 
 	if (!param_pointee_eff(st, (uint32_t)slot, &eff)) return;
 	fn->vararg_effect = eff;
@@ -815,10 +814,9 @@ static void seed_body_block (FnState *st, uint32_t slot, uint32_t b)
 
 static void defer_body_capture (FnState *st, IRDefer *df, uint32_t slot)
 {
-	Ident *p;
-
 	if (st->snap_ident[slot] < 0) return;
-	p = st->d->idents + st->snap_ident[slot];
+	Ident *p = st->d->idents + st->snap_ident[slot];
+
 	df->body_releases = p->released;
 	df->body_drops = p->dropped;
 	df->body_escapes = p->escaped;
@@ -889,10 +887,9 @@ static void analyze_defer_body (FnState *st, uint32_t slot)
 
 static void analyze_defer_bodies (FnState *st)
 {
-	int saved;
-
 	if (!st->defer_n || st->d->defer_mode == DESTROY_BLOCK) return;
-	saved = st->record;
+	int saved = st->record;
+
 	st->record = 0;
 	st->in_defer_body = 1;
 	for (uint32_t s = 0; s < st->defer_n; s++) analyze_defer_body(st, s);
@@ -964,9 +961,8 @@ static int analyze_run (FnState *st, int summary)
 int analyze_body (Destroyer *d, uint32_t f, int summary)
 {
 	IRFn *fn = d->ir->fns + f;
-	FnState st;
-	int result;
 
+	FnState st;
 	memset(&st, 0, sizeof(st));
 	st.d = d;
 	st.ir = d->ir;
@@ -981,6 +977,8 @@ int analyze_body (Destroyer *d, uint32_t f, int summary)
 	arena_init(&st.scratch);
 	d->ir->arena = &st.scratch;
 	setup_cfg_blocks(&st);
+	int result;
+
 	if (!alloc_states(&st)) {
 		analyze_cap_warn(d, f, fn);
 		result = 0;

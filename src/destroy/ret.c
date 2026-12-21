@@ -40,10 +40,9 @@ static void mark_returned (FnState *st, uint32_t reg)
 
 static int ret_transfers (FnState *st, uint32_t reg)
 {
-	TypeId t;
-
 	if (!(reg < st->nn)) return 0;
-	t = type_repr(st->fn->reg_types[reg]);
+	TypeId t = type_repr(st->fn->reg_types[reg]);
+
 	return type_kind(t) == TK_PTR || type_kind(t) == TK_CLASS
 			|| type_is_aggregate(t);
 }
@@ -479,16 +478,16 @@ static void ret_struct_field (FnState *st, RetCtx *cx, RetField *rf)
 	TypeId cls = TYPE_VOID;
 	TypeId ft = type_repr(types[rf->t].fields[rf->f].type);
 	int is_ptr = 0;
-	uint32_t sym;
-	int32_t id;
-	Ident *p;
 
 	if (!ret_field_is_class(ft, &cls, &is_ptr)) return;
-	sym = class_destroy_sym(st->d, cls);
+	uint32_t sym = class_destroy_sym(st->d, cls);
+
 	if (sym == NO_SYMBOL) return;
-	id = new_ident(st, IDENT_HEAP, cx->k, rf->root);
+	int32_t id = new_ident(st, IDENT_HEAP, cx->k, rf->root);
+
 	if (id < 0) return;
-	p = st->d->idents + id;
+	Ident *p = st->d->idents + id;
+
 	p->owned = (uint8_t)is_ptr;
 	p->inited = 1;
 	p->destroy_sym = sym;
@@ -547,13 +546,12 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 	uint32_t sret_reg = cx->sret_reg;
 	uint8_t eff = cx->fn->ret_count > 1 ? cx->fn->ret_effects[cx->i]
 			: cx->fn->ret_effect;
-	Repr *r;
-	uint32_t root;
 
 	if (sret_reg >= st->nn) return;
-	r = st->regs + sret_reg;
+	Repr *r = st->regs + sret_reg;
+
 	if (r->alias < 0 || r->alias_off != 0) return;
-	root = (uint32_t)r->alias;
+	uint32_t root = (uint32_t)r->alias;
 	if (eff == IR_RET_DROP) {
 		int64_t off = ret_off(st->ir, cx->ret, cx->i);
 

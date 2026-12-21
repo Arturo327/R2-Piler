@@ -185,7 +185,6 @@ static void apply_one_param (Destroyer *d, IRFn *fn, ASTNode *pn, uint32_t slot)
 	uint32_t node = (uint32_t)(pn - d->ir->ast->nodes);
 	TypeFx *fx = fx_at(d, node, 0);
 	TypeFx *cell = fx_at(d, node, 1);
-	uint8_t eff;
 
 	if (pn->flags & NODE_FLAG_SELF) return;
 	if (bad_level(d, node))
@@ -196,7 +195,7 @@ static void apply_one_param (Destroyer *d, IRFn *fn, ASTNode *pn, uint32_t slot)
 		cell = fx;
 		fx = NULL;
 	}
-	eff = param_effect_of(d, fn, pn, fx, slot);
+	uint8_t eff = param_effect_of(d, fn, pn, fx, slot);
 	if (fx && !type_ptr_like(pn->data_type) && !type_is_struct_like(type_repr(pn->data_type)))
 		error_report(d->sema->err, ERR_ERROR, (ErrorLoc){ pn->line, pn->col, 1 },
 				"ownership marker on non-pointer parameter '%.*s'",

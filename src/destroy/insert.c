@@ -1240,8 +1240,8 @@ void insert_destroyers (Destroyer *d)
 
 	if (!d->insert_count) return;
 	uint32_t pos = 0;
-	IRBuf b;
 
+	IRBuf b;
 	buf_init(ir, &b, ir->instr_count + d->insert_count * 4 + 16);
 	for (uint32_t f = 0; f < ir->fn_count; f++) rebuild_fn(d, &b, f, &pos);
 	ir->instrs = b.instrs;

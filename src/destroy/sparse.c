@@ -26,11 +26,10 @@ static void slot_rehash (FnState *st, SlotMap *m, uint32_t new_cap)
 
 static SlotMapEntry *slot_entry (FnState *st, SlotMap *m, uint32_t key)
 {
-	uint32_t at;
-
 	if (!m->cap || (m->n + 1) * 2 > m->cap)
 		slot_rehash(st, m, m->cap ? m->cap * 2 : 16);
-	at = slot_hash(key, m->cap);
+	uint32_t at = slot_hash(key, m->cap);
+
 	while (m->tab[at].key) {
 		if (m->tab[at].key == key + 1) return m->tab + at;
 		at = (at + 1) & (m->cap - 1);
@@ -44,10 +43,9 @@ static SlotMapEntry *slot_entry (FnState *st, SlotMap *m, uint32_t key)
 
 int32_t slotmap_get (SlotMap *m, uint32_t key, uint32_t slot)
 {
-	uint32_t at;
-
 	if (!m->cap) return -1;
-	at = slot_hash(key, m->cap);
+	uint32_t at = slot_hash(key, m->cap);
+
 	while (m->tab[at].key) {
 		if (m->tab[at].key == key + 1)
 			return slot < m->tab[at].cap ? m->tab[at].vals[slot] : -1;
@@ -59,16 +57,16 @@ int32_t slotmap_get (SlotMap *m, uint32_t key, uint32_t slot)
 void slotmap_set (FnState *st, SlotMap *m, uint32_t key, uint32_t slot, int32_t val)
 {
 	SlotMapEntry *e = slot_entry(st, m, key);
-	uint32_t new_cap;
-	int32_t *grown;
 
 	if (slot < e->cap) {
 		e->vals[slot] = val;
 		return;
 	}
-	new_cap = e->cap ? e->cap * 2 : 4;
+	uint32_t new_cap = e->cap ? e->cap * 2 : 4;
+
 	if (new_cap <= slot) new_cap = slot + 1;
-	grown = alloc_minus1(st->ir, new_cap);
+	int32_t *grown = alloc_minus1(st->ir, new_cap);
+
 	if (e->vals) memcpy(grown, e->vals, sizeof(int32_t) * e->cap);
 	e->vals = grown;
 	e->cap = new_cap;

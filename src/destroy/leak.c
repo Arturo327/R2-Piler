@@ -529,10 +529,9 @@ static int rel_site_block (Destroyer *d, int32_t id, uint32_t block)
 
 static int rel_block_is_exit (IR *ir, CfgBlock *blk)
 {
-	IRInstr *last;
-
 	if (!blk->count) return 1;
-	last = ir->instrs + blk->start + blk->count - 1;
+	IRInstr *last = ir->instrs + blk->start + blk->count - 1;
+
 	return last->op == IR_RET || last->op == IR_RETHI || !blk->succ_count;
 }
 
@@ -579,9 +578,9 @@ static int cond_release_path (Destroyer *d, Ident *p, int32_t id)
 {
 	IR *ir = d->ir;
 	IRFn *fn = ir->fns + p->fn;
-	Cfg cfg;
 
 	if (!ident_has_rel_site(d, id)) return 0;
+	Cfg cfg;
 	cond_build_cfg(d, fn, &cfg);
 	uint8_t *seen = alloc_bytes(ir, cfg.block_count ? cfg.block_count : 1);
 	uint32_t *queue = arena_alloc(ir->arena, sizeof(uint32_t) * (cfg.block_count ? cfg.block_count : 1));

@@ -10,7 +10,6 @@ uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint3
 	uint32_t count = ir->jtables[in->target].count;
 	uint32_t *labels = ir->jtables[in->target].labels;
 	uint32_t id = ir->jtable_count++;
-	uint32_t lab;
 
 	if (id >= ir->jtable_cap) {
 		uint32_t old = ir->jtable_cap;
@@ -23,7 +22,8 @@ uint32_t clone_jump_table (IR *ir, const IRInstr *in, const uint32_t *map, uint3
 	ir->jtables[id].labels = arena_alloc(ir->arena,
 			sizeof(uint32_t) * (count ? count : 1));
 	for (uint32_t k = 0; k < count; k++) {
-		lab = labels[k];
+		uint32_t lab = labels[k];
+
 		if (lab < map_count && map[lab] != NO_LABEL) lab = map[lab];
 		ir->jtables[id].labels[k] = lab;
 	}
@@ -172,9 +172,9 @@ void expand_defer_anchors (IR *ir, int tracked)
 
 static uint32_t tramp_scan (IR *ir, IRFn *fn, int32_t *newlab)
 {
-	Cfg cfg;
 	uint32_t marked = 0;
 
+	Cfg cfg;
 	cfg_label_span(ir, fn, &cfg.lbase, &cfg.lcount);
 	uint32_t labels = cfg.lcount ? cfg.lcount : 1;
 

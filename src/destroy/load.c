@@ -158,6 +158,19 @@ static void load_apply_cell (FnState *st, IRInstr *in, CellRef *c, int32_t at, u
 	touch_ident(st, (int32_t)st->cells[at].ident, k);
 }
 
+static int load_is_vptr (FnState *st, uint32_t root, int64_t off, TypeId t)
+{
+	TypeId cls = type_canon(st->fn->reg_types[root]);
+	TypeId rt = type_repr(t);
+
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
+	if (!types[cls].has_vtable || off < 0 || off % 8) return 0;
+	if (!off && type_kind(rt) == TK_PTR && types[rt].base == TYPE_VOID) return 1;
+	if ((uint32_t)(off / 8) >= types[cls].vtable_count) return 0;
+	return type_kind(rt) == TK_FN
+		|| (type_kind(rt) == TK_PTR && type_kind(types[rt].base) == TK_FN);
+}
+
 static int load_no_cell (FnState *st, IRInstr *in, CellRef *c, uint32_t k)
 {
 	int32_t root = (int32_t)c->root;
@@ -178,6 +191,7 @@ static int load_no_cell (FnState *st, IRInstr *in, CellRef *c, uint32_t k)
 		st->regs[in->dst].load_root = root;
 		st->regs[in->dst].load_off = off;
 		if ((type_kind(t) == TK_PTR || type_is_aggregate(t))
+				&& !load_is_vptr(st, (uint32_t)root, off, t)
 				&& !destroy_releases_field(st, st->fn->reg_types[root], off))
 			st->d->idents[st->root_init[root]].escaped = 1;
 	} else if (in->dst < st->nn && (type_is_aggregate(st->fn->reg_types[root])
@@ -317,23 +331,22 @@ static int32_t dyn_base (FnState *st, int32_t root)
 
 static int dyn_elem_ptr (FnState *st, int32_t base)
 {
-	TypeId t;
-	TypeId elem;
-
 	if (base < 0 || (uint32_t)base >= st->nn) return 0;
-	t = st->fn->reg_types[base];
+	TypeId t = st->fn->reg_types[base];
+
 	if (type_kind(t) != TK_ARRAY) return 0;
-	elem = type_repr(types[t].base);
+	TypeId elem = type_repr(types[t].base);
+
 	return type_kind(elem) == TK_PTR;
 }
 
 int dyn_mark (FnState *st, int32_t root, int32_t id, uint32_t k)
 {
 	int32_t base = dyn_base(st, root);
-	Ident *v;
 
 	if (!dyn_elem_ptr(st, base)) return 0;
-	v = st->d->idents + id;
+	Ident *v = st->d->idents + id;
+
 	if (!v->owned) {
 		st->dyn_state[base] = 2;
 		return 0;
@@ -365,11 +378,10 @@ int dyn_mark (FnState *st, int32_t root, int32_t id, uint32_t k)
 
 static int dyn_elem_class (FnState *st, int32_t base)
 {
-	TypeId leaf;
-
 	if (base < 0 || (uint32_t)base >= st->nn) return 0;
 	if (type_kind(type_repr(st->fn->reg_types[base])) != TK_ARRAY) return 0;
-	leaf = type_repr(type_flat_element(st->fn->reg_types[base]));
+	TypeId leaf = type_repr(type_flat_element(st->fn->reg_types[base]));
+
 	return type_kind(leaf) == TK_CLASS
 		&& class_destroy_sym(st->d, leaf) != NO_SYMBOL;
 }
@@ -387,10 +399,8 @@ static uint32_t dyn_leaf_count (TypeId t)
 
 static int dyn_class_container (FnState *st, int32_t root, Ident *v, uint32_t k)
 {
-	uint32_t leaves;
-
 	if (!st->elem_any || (uint32_t)root >= st->nn) return 0;
-	leaves = dyn_leaf_count(type_repr(st->fn->reg_types[root]));
+	uint32_t leaves = dyn_leaf_count(type_repr(st->fn->reg_types[root]));
 
 	for (uint32_t i = 0; i < leaves; i++) {
 		int32_t eid = slotmap_get(&st->elem_ids, (uint32_t)root, i);
@@ -562,10 +572,10 @@ void handle_store_ident (FnState *st, CellRef *c)
 int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 {
 	int32_t di = last_def_before(st, reg, k);
-	IRInstr *d;
 
 	if (di < 0) return -1;
-	d = st->ir->instrs + st->start + (uint32_t)di;
+	IRInstr *d = st->ir->instrs + st->start + (uint32_t)di;
+
 	if (d->op != IR_LD_PTR && d->op != IR_LD_LOCAL) return -1;
 	if (!(d->src1 < st->nn) || st->regs[d->src1].alias < 0) return -1;
 	*off = st->regs[d->src1].alias_off + d->imm64;
@@ -576,13 +586,12 @@ static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
 {
 	TypeId ft = field_type_at(st, (uint32_t)root, off);
 	int32_t tid = st->root_init[srcroot];
-	int32_t at;
-	uint32_t sym;
 
 	if (ft == TYPE_ERROR || type_kind(ft) != TK_CLASS) return 0;
 	if (type_canon(ft) != type_canon(st->fn->reg_types[srcroot])) return 0;
-	at = find_cell(st, (uint32_t)root, off, 0);
-	sym = st->d->idents[tid].destroy_sym;
+	int32_t at = find_cell(st, (uint32_t)root, off, 0);
+	uint32_t sym = st->d->idents[tid].destroy_sym;
+
 	if (at >= 0 && (int32_t)st->cells[at].ident != tid) {
 		kill_cell(st, (uint32_t)root, off, k, 0);
 		field_forget(st, (uint32_t)root, off);
@@ -601,10 +610,9 @@ static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
 
 void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off)
 {
-	int32_t srcroot;
-
 	if (root < 0 || !(in->src2 < st->nn)) return;
-	srcroot = st->regs[in->src2].load_root;
+	int32_t srcroot = st->regs[in->src2].load_root;
+
 	if (srcroot < 0) {
 		int64_t soff = -1;
 

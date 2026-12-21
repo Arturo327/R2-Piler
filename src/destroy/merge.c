@@ -296,10 +296,9 @@ static void merge_pred_join (FnState *st, uint32_t p, uint32_t r)
 	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
 	int32_t keep = merge_pred_keep(st, p, r);
 
-	int skip_xid;
-
 	if (keep == -2) return;
-	skip_xid = pid < 0 && merge_pred_loop_copy(st, p, xid);
+	int skip_xid = pid < 0 && merge_pred_loop_copy(st, p, xid);
+
 	escape_repr(st, a, st->root_init);
 	if (!skip_xid) escape_repr(st, x, ps->out_root);
 	repr_clear(a);
@@ -547,12 +546,10 @@ static void may_dead_scan_pair (FnState *st, uint32_t r, uint32_t first, uint32_
 {
 	Repr *base = (st->bs + first)->exit_regs;
 	Repr *other = (st->bs + p)->exit_regs;
-	int32_t id1;
-	int32_t id2;
 
 	if (!base || !other) return;
-	id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
-	id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
+	int32_t id1 = base[r].prov >= 0 ? base[r].prov : base[r].derived;
+	int32_t id2 = other[r].prov >= 0 ? other[r].prov : other[r].derived;
 
 	if (id1 >= 0 && id1 == id2 && base[r].dead != other[r].dead)
 		may_dead_merge(st, r, id1);

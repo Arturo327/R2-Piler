@@ -190,24 +190,20 @@ static void ident_cap_warn (FnState *st, uint32_t k)
 
 static int child_local_ok (FnState *st, int32_t id)
 {
-	uint32_t off;
-
 	if (id < (int32_t)st->ident_mark) return 0;
-	off = (uint32_t)(id - (int32_t)st->ident_mark);
+	uint32_t off = (uint32_t)(id - (int32_t)st->ident_mark);
+
 	return off < st->child_cap;
 }
 
 static void child_grow (FnState *st, uint32_t need)
 {
 	uint32_t new_cap = st->child_cap ? st->child_cap : 16;
-	int32_t *head;
-	int32_t *next;
-	int32_t *prev;
 
 	while (new_cap < need) new_cap *= 2;
-	head = alloc_minus1(st->ir, new_cap);
-	next = alloc_minus1(st->ir, new_cap);
-	prev = alloc_minus1(st->ir, new_cap);
+	int32_t *head = alloc_minus1(st->ir, new_cap);
+	int32_t *next = alloc_minus1(st->ir, new_cap);
+	int32_t *prev = alloc_minus1(st->ir, new_cap);
 	if (st->child_cap) {
 		memcpy(head, st->child_head, sizeof(int32_t) * st->child_cap);
 		memcpy(next, st->child_next, sizeof(int32_t) * st->child_cap);
@@ -221,10 +217,9 @@ static void child_grow (FnState *st, uint32_t need)
 
 static void child_ensure (FnState *st, int32_t id)
 {
-	uint32_t need;
-
 	if (id < (int32_t)st->ident_mark) return;
-	need = (uint32_t)(id - (int32_t)st->ident_mark) + 1;
+	uint32_t need = (uint32_t)(id - (int32_t)st->ident_mark) + 1;
+
 	if (need > st->child_cap) child_grow(st, need);
 }
 
@@ -232,14 +227,12 @@ static void child_unlink (FnState *st, int32_t id)
 {
 	Ident *p = st->d->idents + id;
 	int32_t old = p->alias_of;
-	int32_t off;
-	int32_t prev;
-	int32_t next;
 
 	if (old < 0 || !child_local_ok(st, id)) return;
-	off = id - (int32_t)st->ident_mark;
-	prev = st->child_prev[off];
-	next = st->child_next[off];
+	int32_t off = id - (int32_t)st->ident_mark;
+	int32_t prev = st->child_prev[off];
+	int32_t next = st->child_next[off];
+
 	if (prev >= 0 && child_local_ok(st, prev))
 		st->child_next[prev - (int32_t)st->ident_mark] = next;
 	else if (child_local_ok(st, old))
@@ -252,15 +245,12 @@ static void child_unlink (FnState *st, int32_t id)
 
 static void child_link (FnState *st, int32_t id, int32_t parent)
 {
-	int32_t off;
-	int32_t poff;
-	int32_t head;
-
 	if (parent < 0 || !child_local_ok(st, id) || !child_local_ok(st, parent))
 		return;
-	off = id - (int32_t)st->ident_mark;
-	poff = parent - (int32_t)st->ident_mark;
-	head = st->child_head[poff];
+	int32_t off = id - (int32_t)st->ident_mark;
+	int32_t poff = parent - (int32_t)st->ident_mark;
+	int32_t head = st->child_head[poff];
+
 	st->child_prev[off] = -1;
 	st->child_next[off] = head;
 	if (head >= 0 && child_local_ok(st, head))
@@ -270,12 +260,11 @@ static void child_link (FnState *st, int32_t id, int32_t parent)
 
 void set_alias_of (FnState *st, int32_t id, int32_t parent)
 {
-	Ident *p;
-
 	if (id < 0) return;
 	child_ensure(st, id);
 	if (parent >= 0) child_ensure(st, parent);
-	p = st->d->idents + id;
+	Ident *p = st->d->idents + id;
+
 	if (p->alias_of == parent) return;
 	child_unlink(st, id);
 	p->alias_of = parent;
@@ -439,10 +428,9 @@ void escape_root (FnState *st, uint32_t root)
 
 void escape_ident (Destroyer *d, int32_t id, uint8_t why)
 {
-	Ident *p;
-
 	if (id < 0) return;
-	p = d->idents + id;
+	Ident *p = d->idents + id;
+
 	if (!p->escape_why) p->escape_why = why;
 	p->escaped = 1;
 }
@@ -916,11 +904,10 @@ static void row_hash_rebuild (FnState *st)
 
 static int row_hash_has (FnState *st, RowKey *key)
 {
-	uint32_t i;
-
 	if (st->row_hash_dirty) row_hash_rebuild(st);
 	if (!st->row_hash) return 0;
-	i = row_hash_of(key) & (st->row_hash_cap - 1);
+	uint32_t i = row_hash_of(key) & (st->row_hash_cap - 1);
+
 	while (st->row_hash[i].used) {
 		if (row_key_eq(st->row_hash + i, key)) return 1;
 		i = (i + 1) & (st->row_hash_cap - 1);
@@ -1021,10 +1008,9 @@ static int ident_referenced (FnState *st, int32_t id)
 
 static int alias_ref_child (FnState *st, int32_t id, int32_t excl, int32_t j)
 {
-	Ident *c;
-
 	if (j < (int32_t)st->ident_mark || j == excl) return 0;
-	c = st->d->idents + j;
+	Ident *c = st->d->idents + j;
+
 	return c->fn == st->fidx && c->alias_of == id
 			&& !c->dropped && !c->exit_scheduled;
 }
@@ -1329,13 +1315,13 @@ TypeId field_type_at (FnState *st, uint32_t root, int64_t off)
 void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id)
 {
 	int32_t slot = param_slot_of(st, root);
-	TypeId ft;
-	Ident *p;
 
 	if (slot < 0 || id < 0) return;
-	ft = field_type_at(st, root, off);
+	TypeId ft = field_type_at(st, root, off);
+
 	if (ft == TYPE_ERROR) return;
-	p = st->d->idents + id;
+	Ident *p = st->d->idents + id;
+
 	if (!p->owned && !(p->kind == IDENT_STACK && p->inited
 			&& p->destroy_sym != NO_SYMBOL))
 		return;
@@ -1425,12 +1411,12 @@ static int32_t release_param_slot (FnState *st, uint32_t root, int64_t off)
 {
 	int32_t slot = param_slot_of(st, root);
 	Repr *r = st->regs + root;
-	int32_t at;
 
 	if (slot < 0 && r->origin >= 0 && (uint32_t)r->origin != st->fn->sret)
 		slot = param_slot_of(st, (uint32_t)r->origin);
 	if (slot < 0) {
-		at = find_cell(st, root, off, 0);
+		int32_t at = find_cell(st, root, off, 0);
+
 		if (at >= 0 && st->cells[at].borrowed_slot >= 0)
 			slot = st->cells[at].borrowed_slot;
 	}
@@ -1479,16 +1465,16 @@ int32_t record_pre_release (FnState *st, int32_t id, const char *sym)
 void record_release (FnState *st, uint32_t reg, uint32_t k)
 {
 	int64_t off = 0;
-	int32_t root;
-	int32_t slot;
-	TypeId ft;
 
 	if (!st->summary || !(reg < st->nn)) return;
-	root = release_root_of(st, reg, k, &off);
+	int32_t root = release_root_of(st, reg, k, &off);
+
 	if (root < 0 || (uint32_t)root >= st->nn) return;
-	slot = release_param_slot(st, (uint32_t)root, off);
+	int32_t slot = release_param_slot(st, (uint32_t)root, off);
+
 	if (slot < 0) return;
-	ft = field_type_at(st, (uint32_t)root, off);
+	TypeId ft = field_type_at(st, (uint32_t)root, off);
+
 	if (ft == TYPE_ERROR) ft = st->fn->reg_types[reg];
 	FieldRecSpec rs = { .kind = FREC_RELEASE, .slot = (uint32_t)slot,
 			.off = off, .type = ft };
@@ -1499,11 +1485,11 @@ void record_release (FnState *st, uint32_t reg, uint32_t k)
 int destroy_releases_field (FnState *st, TypeId root_type, int64_t off)
 {
 	TypeId cls = type_canon(root_type);
-	uint32_t sym;
 
 	if (type_kind(cls) == TK_PTR) cls = type_canon(types[cls].base);
 	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
-	sym = class_destroy_sym(st->d, cls);
+	uint32_t sym = class_destroy_sym(st->d, cls);
+
 	if (sym == NO_SYMBOL) return 0;
 	for (uint32_t f = 0; f < st->ir->fn_count; f++) {
 		IRFn *dfn = st->ir->fns + f;
@@ -1522,12 +1508,10 @@ int destroy_releases_field (FnState *st, TypeId root_type, int64_t off)
 
 int32_t pointee_root (FnState *st, uint32_t reg, int64_t *off)
 {
-	Repr *r;
-	TypeKind kind;
-
 	if (!(reg < st->nn)) return -1;
-	r = st->regs + reg;
-	kind = type_kind(st->fn->reg_types[reg]);
+	Repr *r = st->regs + reg;
+	TypeKind kind = type_kind(st->fn->reg_types[reg]);
+
 	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
 			&& (kind == TK_PTR
 				|| (kind == TK_INT && types[st->fn->reg_types[reg]].size == 8))) {

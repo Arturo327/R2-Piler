@@ -59,6 +59,102 @@ static void reg_mark_opaque (FnState *st, uint32_t reg, int *changed)
 	}
 }
 
+static TypeId receiver_class_of (FnState *st, IRInstr *in)
+{
+	TypeId t = type_repr(st->fn->reg_types[in->dst]);
+	TypeId fn = type_kind(t) == TK_PTR ? type_repr(types[t].base) : t;
+
+	if (type_kind(fn) != TK_FN || !types[fn].param_count) return TYPE_ERROR;
+	TypeId self = type_repr(types[fn].params[0]);
+
+	if (type_kind(self) == TK_PTR) self = type_repr(types[self].base);
+	self = type_canon(type_unconst_of(self));
+	if (self >= type_count || type_kind(self) != TK_CLASS) return TYPE_ERROR;
+	return self;
+}
+
+static int class_is_a (TypeId derived, TypeId base)
+{
+	for (int depth = 0; depth < type_count && derived != TYPE_ERROR; depth++) {
+		derived = type_canon(type_unconst_of(derived));
+		if (derived == base) return 1;
+		if (derived >= type_count || type_kind(derived) != TK_CLASS) return 0;
+		derived = types[derived].parent;
+	}
+	return 0;
+}
+
+static int fn_value_type (FnState *st, uint32_t reg)
+{
+	TypeId t = type_repr(st->fn->reg_types[reg]);
+
+	if (type_kind(t) == TK_FN) return 1;
+	return type_kind(t) == TK_PTR && type_kind(types[t].base) == TK_FN;
+}
+
+static int slot_source_of (FnState *st, IRInstr *slot, uint32_t at, uint32_t *vreg, int64_t *off)
+{
+	if (slot->op == IR_LD_PTR) { *vreg = slot->src1; *off = slot->imm64; return 1; }
+	if (slot->op != IR_ADD || !(slot->src2 < st->nn)) return 0;
+	int32_t cd = last_def_before(st, slot->src2, at);
+
+	if (cd < 0) return 0;
+	IRInstr *c = st->ir->instrs + st->start + (uint32_t)cd;
+
+	if (c->op != IR_CONST) return 0;
+	*vreg = slot->src1;
+	*off = c->imm64;
+	return 1;
+}
+
+static int vtable_one (FnState *st, IRInstr *in, TypeId cls, uint32_t slot, int *changed)
+{
+	uint32_t g = cls < st->ir->type_vt_cap ? st->ir->type_vt[cls] : NO_REG;
+
+	if (g == NO_REG || g >= st->ir->global_count) return 1;
+	IRGlobal *gl = st->ir->globals + g;
+
+	if (gl->is_extern || !gl->table || slot >= gl->table_count) return 1;
+	if (gl->table[slot] != NO_REG) reg_add(st, in->dst, gl->table[slot], changed);
+	return 0;
+}
+
+static int vtable_step (FnState *st, IRInstr *in, uint32_t k, int *changed)
+{
+	if (!(in->dst < st->nn) || !fn_value_type(st, in->dst)) return 0;
+	int32_t d = last_def_before(st, in->src1, k);
+
+	if (d < 0) return 0;
+	IRInstr *slot = st->ir->instrs + st->start + (uint32_t)d;
+	uint32_t vreg = NO_REG;
+	int64_t off = 0;
+
+	if (!slot_source_of(st, slot, (uint32_t)d, &vreg, &off)) return 0;
+	if (off < 0 || off % 8) return 0;
+	int32_t vd = slot->op == IR_LD_PTR ? d : last_def_before(st, vreg, (uint32_t)d);
+
+	if (vd < 0) return 0;
+	IRInstr *vin = st->ir->instrs + st->start + (uint32_t)vd;
+
+	if (vin->op != IR_LD_PTR || vin->imm64) return 0;
+	TypeId vt = type_repr(st->fn->reg_types[vin->dst]);
+
+	if (type_kind(vt) != TK_PTR || types[vt].base != TYPE_VOID) return 0;
+	TypeId cls = receiver_class_of(st, in);
+
+	if (cls == TYPE_ERROR || !types[cls].has_vtable) return 0;
+	if ((uint32_t)(off / 8) >= types[cls].vtable_count) return 0;
+	int opaque = 0;
+
+	for (TypeId t = 0; t < type_count; t++) {
+		if (type_kind(t) != TK_CLASS || !types[t].has_vtable) continue;
+		if (class_is_a(t, cls))
+			opaque |= vtable_one(st, in, t, (uint32_t)(off / 8), changed);
+	}
+	if (opaque || !st->reg_n[in->dst]) reg_mark_opaque(st, in->dst, changed);
+	return 1;
+}
+
 static void fnptrs_copy (FnState *st, IRInstr *in, int *changed, int from_slot)
 {
 	if (!(in->dst < st->nn) || !(in->src1 < st->nn)) return;
@@ -82,10 +178,14 @@ static void fnptr_select_src2 (FnState *st, IRInstr *in, int *changed)
 		reg_mark_opaque(st, in->dst, changed);
 }
 
-static void fnptrs_step (FnState *st, IRInstr *in, int *changed)
+static void fnptrs_step (FnState *st, IRInstr *in, uint32_t k, int *changed)
 {
 	switch (in->op)
 	{
+	case IR_LD_PTR:
+		if (!vtable_step(st, in, k, changed) && in->dst < st->nn && in->dst != NO_REG)
+			reg_mark_opaque(st, in->dst, changed);
+		return;
 	case IR_FN_ADDR:
 		if (in->dst < st->nn) reg_add(st, in->dst, in->target, changed);
 		return;
@@ -125,7 +225,7 @@ static void scan_fixpoint (FnState *st)
 		int changed = 0;
 
 		for (uint32_t k = 0; k < st->count; k++)
-			fnptrs_step(st, st->ir->instrs + st->start + k, &changed);
+			fnptrs_step(st, st->ir->instrs + st->start + k, k, &changed);
 		if (!changed) {
 			st->call_ready = 1;
 			return;
@@ -135,23 +235,21 @@ static void scan_fixpoint (FnState *st)
 
 static int callee_supported (FnState *st, IRFn *cf)
 {
-	ASTNode *n;
-
 	if (cf->ret_count > 1) return 0;
 	if (type_is_aggregate(cf->ret_type)) return 0;
 	if (cf->decl == NO_NODE || cf->decl >= st->ir->ast->count) return 1;
-	n = st->ir->ast->nodes + cf->decl;
-	if (n->flags & (NODE_FLAG_DESTROY | NODE_FLAG_INIT | NODE_FLAG_METHOD)) return 0;
+	ASTNode *n = st->ir->ast->nodes + cf->decl;
+
+	if (n->flags & (NODE_FLAG_DESTROY | NODE_FLAG_INIT)) return 0;
 	return 1;
 }
 
 static uint32_t *ind_set_of (FnState *st, IRInstr *in)
 {
-	uint32_t *set;
-
 	if (in->op != IR_CALL_IND || !(in->src1 < st->nn)) return NULL;
 	if (st->reg_opaque[in->src1] || !st->reg_n[in->src1]) return NULL;
-	set = st->reg_set + in->src1 * INDIRECT_CAP;
+	uint32_t *set = st->reg_set + in->src1 * INDIRECT_CAP;
+
 	for (uint32_t i = 0; i < st->reg_n[in->src1]; i++)
 		if (!callee_supported(st, st->ir->fns + set[i])) return NULL;
 	return set;
@@ -172,16 +270,16 @@ static void snapshot_count (FnState *st, uint32_t *entries, uint32_t *pooln)
 
 static void scan_snapshot (FnState *st)
 {
-	uint32_t ec;
-	uint32_t pc;
-	uint32_t used = 0;
-	uint32_t ei = 0;
+	uint32_t ec = 0;
+	uint32_t pc = 0;
 
 	snapshot_count(st, &ec, &pc);
 	if (!ec) return;
 	IRCallSnap *entries = arena_alloc(st->root_arena, sizeof(IRCallSnap) * ec);
 	uint32_t *pool = arena_alloc(st->root_arena,
 			sizeof(uint32_t) * (pc ? pc : 1));
+	uint32_t used = 0;
+	uint32_t ei = 0;
 
 	for (uint32_t k = 0; k < st->count; k++) {
 		IRInstr *in = st->ir->instrs + st->start + k;
@@ -424,10 +522,9 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 
 static void ind_mark_arg (FnState *st, uint32_t val)
 {
-	Repr *r;
-
 	if (!(val < st->nn)) return;
-	r = st->regs + val;
+	Repr *r = st->regs + val;
+
 	escape_ident(st->d, r->prov, ESC_WHY_INDIRECT);
 	escape_ident(st->d, r->derived, ESC_WHY_INDIRECT);
 }
@@ -486,12 +583,12 @@ static uint32_t param_slot_next (ASTNode *pn)
 
 static int32_t typed_vararg_start (IR *ir, IRFn *fn)
 {
-	ASTNode *args;
 	uint32_t slot = 0;
 	uint32_t start = 0;
 
 	if (!fn || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return -1;
-	args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
+	ASTNode *args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
+
 	if (!(args->flags & NODE_FLAG_VARARG_TYPED)) return -1;
 	for (uint32_t p = args->child; p != NO_NODE;
 			p = ir->ast->nodes[p].next_bro) {
@@ -503,11 +600,10 @@ static int32_t typed_vararg_start (IR *ir, IRFn *fn)
 
 static int slice_param_at (IR *ir, IRFn *fn, uint32_t slot)
 {
-	ASTNode *args;
 	uint32_t cur = 0;
 
 	if (!fn || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return 0;
-	args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
+	ASTNode *args = ir->ast->nodes + ir->ast->nodes[fn->decl].child;
 	for (uint32_t p = args->child; p != NO_NODE;
 			p = ir->ast->nodes[p].next_bro) {
 		ASTNode *pn = ir->ast->nodes + p;
@@ -565,15 +661,13 @@ static uint32_t elem_collect (FnState *st, uint32_t *roots, int nroot, uint32_t 
 
 static int elem_apply (FnState *st, uint32_t reg, int what, uint32_t k)
 {
-	Repr *r;
+	if (reg >= st->nn) return 0;
+	Repr *r = st->regs + reg;
 	uint32_t roots[4];
-	int nroot;
 	uint32_t ids[CELL_CAP];
 	int found = 0;
 
-	if (reg >= st->nn) return 0;
-	r = st->regs + reg;
-	nroot = elem_roots(st, reg, roots);
+	int nroot = elem_roots(st, reg, roots);
 	uint32_t nid = elem_collect(st, roots, nroot, ids);
 	for (uint32_t i = 0; i < nid; i++) {
 		Ident *p = st->d->idents + ids[i];
@@ -841,10 +935,10 @@ static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *
 		return;
 	}
 	int32_t id = new_ident(st, IDENT_HEAP, c->k, c->root);
-	Ident *p;
 
 	if (id < 0) return;
-	p = st->d->idents + id;
+	Ident *p = st->d->idents + id;
+
 	p->owned = 1;
 	p->inited = fn->field_rec_destroy[i] != NO_SYMBOL;
 	p->release_sym = fn->field_rec_release[i];
@@ -862,9 +956,9 @@ static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)
 	for (uint32_t a = 0; a < st->arg_n; a++)
 		if (st->args[a].slot == fn->field_rec_slot[i]) reg = st->args[a].val;
 	if (!(reg < st->nn)) return;
+	uint8_t space = 0;
 	int64_t off;
 	uint32_t root;
-	uint8_t space = 0;
 
 	if (st->regs[reg].alias >= 0) {
 		root = (uint32_t)st->regs[reg].alias;
@@ -942,11 +1036,10 @@ static void apply_release_records (FnState *st, IRFn *fn, uint32_t k)
 
 static void track_assign_init (FnState *st, IRFn *fn, CallCtx *cx, uint32_t k)
 {
-	Repr *ar;
-
 	if (!fn || fn->len < 9 || cx->first_arg >= st->nn) return;
 	if (memcmp(fn->name + fn->len - 9, "op$assign", 9) != 0) return;
-	ar = st->regs + cx->first_arg;
+	Repr *ar = st->regs + cx->first_arg;
+
 	if (ar->alias < 0 || ar->alias_off != 0) return;
 	if (st->root_init[ar->alias] >= 0) return;
 	root_stack_ident(st, (uint32_t)ar->alias,
@@ -958,13 +1051,13 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	dyn_invalidate_call(st);
 	int ind = in->op == IR_CALL_IND;
 	IRFn *fn = ind ? NULL : st->ir->fns + in->target;
-	CallCtx cx;
 
 	if (ind && in->src1 < st->nn && st->regs[in->src1].fn_of >= 0
 			&& (uint32_t)st->regs[in->src1].fn_of < st->ir->fn_count) {
 		fn = st->ir->fns + st->regs[in->src1].fn_of;
 		ind = 0;
 	}
+	CallCtx cx;
 	memset(&cx, 0, sizeof(cx));
 	cx.st = st;
 	cx.in = in;
