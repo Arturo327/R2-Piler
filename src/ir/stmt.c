@@ -153,6 +153,8 @@ static uint32_t defer_new_slot (IR *ir, ASTNode *n)
 	d->cell_target = 0;
 	d->var_space = 0;
 	d->var_off = 0;
+	d->conditional = 0;
+	d->count_reg = NO_REG;
 	return id;
 }
 
@@ -817,6 +819,7 @@ static void gen_drop (IR *ir, ASTNode *n)
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + n->child);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
+	if (ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) return;
 	ptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
@@ -829,7 +832,8 @@ static void gen_reset (IR *ir, ASTNode *n)
 	uint32_t ptr = gen_expr(ir, target);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
-	if (n->sym != NO_SYMBOL) {
+	if (n->sym != NO_SYMBOL
+			&& !ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) {
 		uint32_t dptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
 
 		make_arg(ir, dptr, 0);
@@ -1062,6 +1066,24 @@ static void reset_fn_state (IR *ir, uint32_t fn_idx, uint32_t ret_node)
 	ir->fns[fn_idx].start = ir->instr_count;
 }
 
+static void gen_vptr_prologue (IR *ir, ASTNode *n)
+{
+	if (!(n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY))) return;
+	if (n->sym == NO_SYMBOL) return;
+	Symbol *fs = ir->symtab->symbols + n->sym;
+	TypeId owner = fs->owner;
+
+	if (owner >= type_count || type_kind(owner) != TK_CLASS
+			|| !types[owner].has_vtable) return;
+	uint32_t first = ir->ast->nodes[n->child].child;
+
+	if (first == NO_NODE || !(ir->ast->nodes[first].flags & NODE_FLAG_SELF))
+		return;
+	Symbol *sp = ir->symtab->symbols + ir->ast->nodes[first].sym;
+
+	ir_store_vptr(ir, sp->ir_id, owner);
+}
+
 static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 {
 	uint32_t args = n->child;
@@ -1079,6 +1101,7 @@ static void gen_fn (IR *ir, ASTNode *n, uint32_t fn_idx)
 		make_arg_dec(ir, ir->sret, 0, ptr);
 	}
 	gen_args_dec(ir, args);
+	gen_vptr_prologue(ir, n);
 	ir->nrvo = find_nrvo(ir, ret, body);
 	if (ir->dwarf) ir->cur_scope = debug_open_fn(ir, fn_idx);
 	gen_block_body(ir, ir->ast->nodes + body);

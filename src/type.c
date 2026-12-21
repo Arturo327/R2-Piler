@@ -874,6 +874,16 @@ TypeId type_ptr_repr (TypeId id)
 	return result;
 }
 
+uint32_t type_vptr_offset (TypeId cls)
+{
+	cls = type_canon(type_unconst_of(cls));
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
+	for (uint16_t i = 0; i < types[cls].field_count; i++)
+		if (types[cls].fields[i].hidden && types[cls].fields[i].len == 9)
+			return types[cls].fields[i].offset;
+	return 0;
+}
+
 int type_class_offset (TypeId derived, TypeId base, uint32_t *off)
 {
 	TypeId cur = type_canon(type_unconst_of(derived));
@@ -890,7 +900,6 @@ int type_class_offset (TypeId derived, TypeId base, uint32_t *off)
 
 		if (parent == cur || parent >= type_count
 				|| type_kind(parent) != TK_CLASS) return 0;
-		if (types[cur].has_vtable && !types[parent].has_vtable) total += 8;
 		cur = parent;
 	}
 	return 0;

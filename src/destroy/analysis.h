@@ -96,6 +96,7 @@ typedef struct RowSpec {
 
 typedef struct EdgePoint {
 	uint32_t hi;
+	uint32_t point;
 	uint8_t before;
 } EdgePoint;
 
@@ -134,6 +135,7 @@ typedef struct RetSpec {
 	const char *release;
 	int init;
 	uint8_t may_null;
+	uint8_t concrete;
 	TypeId type;
 } RetSpec;
 
@@ -147,6 +149,7 @@ typedef struct RetCtx {
 	uint32_t sym;
 	const char *release;
 	int init;
+	uint8_t concrete;
 	TypeId type;
 } RetCtx;
 
@@ -218,6 +221,8 @@ typedef struct SummaryState {
 	int64_t *ret_plist;
 	uint32_t ret_plist_n;
 	uint32_t ret_plist_cap;
+	uint32_t *ret_dsym;
+	uint8_t *ret_dsym_state;
 	uint32_t *ret_offs;
 	uint32_t ret_n;
 	int32_t last_ret_class;
@@ -374,6 +379,8 @@ int is_cell_root (FnState *st, uint32_t root);
 int reg_agg_addr (FnState *st, uint32_t root);
 int cell_space (FnState *st, uint32_t root, int local);
 uint32_t class_sym_of (Destroyer *d, TypeId t);
+int type_ptr_compat (TypeId a, TypeId b);
+uint32_t construct_sym (Destroyer *d, TypeId dest, uint32_t sym);
 int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space);
 void add_row (FnState *st, RowSpec *r);
 void set_alias_of (FnState *st, int32_t id, int32_t parent);
@@ -468,7 +475,10 @@ int reach_use (FnState *st, uint32_t b, uint32_t skip, uint32_t root);
 void block_exit (FnState *st, uint32_t b);
 int holder_live_in (FnState *st, uint32_t b, int32_t id);
 int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi);
-int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before);
+int pred_row_covers (FnState *st, int32_t id, uint32_t lo, uint32_t hi);
+int defer_reg_dominates (FnState *st, IRDefer *df, uint32_t point, uint8_t before);
+int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before,
+		uint32_t *point);
 void entry_deaths (FnState *st, uint32_t b);
 void ensure_block (FnState *st, uint32_t b);
 int save_out (FnState *st, uint32_t b);

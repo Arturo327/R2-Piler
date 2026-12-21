@@ -54,6 +54,16 @@ static void defer_register_point (FnState *st, uint32_t slot, uint32_t k)
 {
 	IRDefer *df = st->ir->defers + st->defer_list[slot];
 
+	if (df->smart) {
+		if (df->cell_target) {
+			int32_t at = find_cell(st, df->var_reg, df->var_off, df->var_space);
+
+			if (at >= 0) {
+				st->cells[at].use_k = k;
+				touch_ident(st, (int32_t)st->cells[at].ident, k);
+			}
+		} else if (df->var_reg < st->nn) touch_reg(st, df->var_reg, k);
+	}
 	st->snap_ident[slot] = df->smart ? defer_snapshot_ident(st, df, k) : -1;
 	if (!st->summary) {
 		df->snap_seen = 1;
@@ -106,7 +116,7 @@ int32_t defer_snap_by_reg (FnState *st, uint32_t reg)
 static int defer_reg_is_value (FnState *st, IRDefer *df, int32_t snap, uint32_t reg)
 {
 	if (reg >= st->nn || st->regs[reg].dead || snap < 0) return 0;
-	if (type_repr(st->fn->reg_types[reg]) != type_repr(df->var_type)) return 0;
+	if (!type_ptr_compat(st->fn->reg_types[reg], df->var_type)) return 0;
 	Repr *r = st->regs + reg;
 	if (r->prov == snap || r->derived == snap) return 1;
 	if (reg == df->var_reg && st->root_init[reg] == snap) return 1;
@@ -302,7 +312,9 @@ static int exit_ident_guard (FnState *st, uint32_t b, int32_t id, int force)
 {
 	if (st->d->idents[id].hoisted && st->d->idents[id].hoist_pred == b)
 		return 1;
-	if (cell_param_rooted(st, id)) {
+	if (cell_param_rooted(st, id)
+			&& !(st->d->idents[id].owned
+				&& st->d->idents[id].kind == IDENT_PARAM)) {
 		destroy_mark_dead(st, id);
 		if (!st->summary) st->d->idents[id].escaped = 1;
 		return 1;
@@ -461,6 +473,8 @@ static void exit_deaths (FnState *st, uint32_t b)
 
 		if (rp->dead || rp->prov < 0 || reg_live_out(st, b, r)) continue;
 		if (reg_traces_to_param(st, r)
+				&& !(st->d->idents[rp->prov].owned
+					&& st->d->idents[rp->prov].kind == IDENT_PARAM)
 				&& !defer_snap_id(st, rp->prov)) continue;
 		if (field_manually_released(st, rp->prov)) {
 			exit_mark_borrowed(st, rp->prov);
@@ -472,7 +486,9 @@ static void exit_deaths (FnState *st, uint32_t b)
 		Cell *c = st->cells + i;
 
 		if (c->dead || ident_cell_alive(st, b, (int32_t)c->ident)) continue;
-		if (c->param || reg_traces_to_param(st, c->root)) continue;
+		if ((c->param || reg_traces_to_param(st, c->root))
+				&& !(st->d->idents[c->ident].owned
+					&& st->d->idents[c->ident].kind == IDENT_PARAM)) continue;
 		if (field_manually_released(st, (int32_t)c->ident)) {
 			exit_mark_borrowed(st, (int32_t)c->ident);
 			continue;
@@ -496,9 +512,17 @@ static void exit_deaths (FnState *st, uint32_t b)
 
 static int root_alias_live (FnState *st, uint32_t root)
 {
-	for (uint32_t r = 0; r < st->nn; r++)
-		if (st->regs[r].alias == (int32_t)root
-				|| st->regs[r].load_root == (int32_t)root) return 1;
+	for (uint32_t r = 0; r < st->nn; r++) {
+		Repr *rp = st->regs + r;
+
+		if (rp->dead) continue;
+		if (rp->alias == (int32_t)root) return 1;
+		if (rp->load_root == (int32_t)root
+				&& (rp->prov >= 0 || rp->derived >= 0
+					|| type_is_aggregate(st->fn->reg_types[r])
+					|| type_kind(st->fn->reg_types[r]) == TK_PTR))
+			return 1;
+	}
 	for (uint32_t i = 0; i < st->ncell; i++)
 		if (st->cells[i].root == root) return 1;
 	return 0;
@@ -619,19 +643,79 @@ int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
 	return 0;
 }
 
-int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before)
+int defer_reg_dominates (FnState *st, IRDefer *df, uint32_t point, uint8_t before)
+{
+	if (!st->block_of || !st->block_n || df->body_start <= st->start) return 1;
+	uint32_t reg_k = df->body_start - 1u - st->start;
+
+	if (reg_k >= st->count) return 1;
+	uint32_t reg_b = st->block_of[reg_k];
+	uint32_t p = point < st->count ? point : st->count - 1;
+	uint32_t death_b = st->block_of[p];
+
+	if (reg_b == death_b) {
+		if (point > reg_k) return 1;
+		if (point == reg_k) return !before;
+		return 0;
+	}
+	if (reg_b == 0) return 1;
+	memset(st->seen, 0, st->block_n);
+	uint32_t sp = 0;
+
+	st->seen[0] = 1;
+	st->stk[sp++] = 0;
+	while (sp) {
+		uint32_t x = st->stk[--sp];
+
+		if (x == death_b) return 0;
+		CfgBlock *blk = st->cfg.blocks + x;
+
+		for (uint32_t i = 0; i < blk->succ_count; i++) {
+			uint32_t s = blk->succ[i];
+
+			if (s == reg_b || st->seen[s]) continue;
+			st->seen[s] = 1;
+			st->stk[sp++] = s;
+		}
+	}
+	return 1;
+}
+
+int pred_row_covers (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
+{
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn != st->fidx || (int32_t)in->ident != id) continue;
+		if (in->point < lo || in->point >= hi) continue;
+		if (in->edge && in->point == hi - 1 && !in->before) continue;
+		return 1;
+	}
+	return 0;
+}
+
+int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before,
+		uint32_t *point)
 {
 	CfgBlock *blk = st->cfg.blocks + p;
+	uint32_t lo = blk->start - st->start;
 
 	*before = 1;
+	*point = lo + blk->count - 1;
 	if (!blk->count) return 0;
 	IRInstr *last = st->ir->instrs + blk->start + blk->count - 1;
 
 	if (last->op == IR_JMP)
 		return cfg_label_block(st->ir, &st->cfg, last->target) == b;
 	if (last->op == IR_JZ || last->op == IR_JNZ) {
-		if (st->cfg.blocks[b].start != blk->start + blk->count) return 0;
-		*before = 0;
+		if (st->cfg.blocks[b].start == blk->start + blk->count) {
+			*before = 0;
+			return 1;
+		}
+		if (cfg_label_block(st->ir, &st->cfg, last->target) != b) return 0;
+		if (st->pred_start[b + 1] - st->pred_start[b] != 1) return 0;
+		*point = st->cfg.blocks[b].start - st->start;
+		*before = st->ir->instrs[st->start + *point].op == IR_LABEL ? 0 : 1;
 		return 1;
 	}
 	if (last->op == IR_RET || last->op == IR_RETHI) return 0;
@@ -671,7 +755,7 @@ static int edge_inserts_regs (FnState *st, BlockState *ps, uint32_t b, int32_t i
 
 			if (defer_ident_redefined(st, id, pt->hi, r)) return 0;
 			RowSpec rs = { .id = id, .reg = areg,
-					.point = pt->hi - 1, .before = pt->before };
+					.point = pt->point, .before = pt->before };
 
 			return edge_place_rows(st, &rs);
 		}
@@ -692,7 +776,7 @@ static int edge_inserts_cells (FnState *st, BlockState *ps, uint32_t b, int32_t 
 			continue;
 		if (!defer_ident_redefined(st, id, pt->hi, c->root)) {
 			RowSpec rs = { .id = id, .reg = c->root, .cell = 1, .off = c->off,
-					.point = pt->hi - 1, .before = pt->before, .space = c->space };
+					.point = pt->point, .before = pt->before, .space = c->space };
 
 			return edge_place_rows(st, &rs);
 		}
@@ -724,7 +808,7 @@ static int edge_inserts_root_pred (FnState *st, BlockState *ps, uint32_t b, int3
 		if (defer_ident_redefined(st, id, pt->hi, r)) return 0;
 		areg = agg_root_reg(st, id, r);
 		rs = (RowSpec){ .id = id, .reg = areg,
-				.point = pt->hi - 1, .before = pt->before };
+				.point = pt->point, .before = pt->before };
 		return edge_place_rows(st, &rs);
 	}
 	return -1;
@@ -734,6 +818,7 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 {
 	int added = 0;
 
+	if (st->d->idents[id].escaped && !st->d->idents[id].may_released) return 0;
 	if (cell_param_rooted(st, id)) return 0;
 	if (entry_row_exists(st, b, id)) return 0;
 	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
@@ -742,11 +827,11 @@ static int edge_inserts (FnState *st, uint32_t b, int32_t id)
 		uint32_t lo = blk->start - st->start;
 		uint32_t hi = lo + blk->count;
 		BlockState *ps = st->bs + p;
-		EdgePoint pt = { .hi = hi, .before = 1 };
+		EdgePoint pt = { .hi = hi, .point = hi - 1, .before = 1 };
 		int got;
 
-		if (!blk->reachable || pred_row_exists(st, id, lo, hi)) continue;
-		if (!edge_place_ok(st, p, b, &pt.before)) continue;
+		if (!blk->reachable || pred_row_covers(st, id, lo, hi)) continue;
+		if (!edge_place_ok(st, p, b, &pt.before, &pt.point)) continue;
 		got = edge_inserts_regs(st, ps, b, id, &pt);
 		if (got >= 0) {
 			added += got;
@@ -767,17 +852,18 @@ static int edge_inserts_roots (FnState *st, uint32_t b, int32_t id)
 {
 	int added = 0;
 
+	if (st->d->idents[id].escaped && !st->d->idents[id].may_released) return 0;
 	if (cell_param_rooted(st, id) || entry_row_exists(st, b, id)) return 0;
 	for (uint32_t pi = st->pred_start[b]; pi < st->pred_start[b + 1]; pi++) {
 		uint32_t p = st->preds[pi];
 		CfgBlock *blk = st->cfg.blocks + p;
 		uint32_t lo = blk->start - st->start;
 		uint32_t hi = lo + blk->count;
-		EdgePoint pt = { .hi = hi, .before = 1 };
+		EdgePoint pt = { .hi = hi, .point = hi - 1, .before = 1 };
 		int got;
 
-		if (!blk->reachable || pred_row_exists(st, id, lo, hi)) continue;
-		if (!edge_place_ok(st, p, b, &pt.before)) continue;
+		if (!blk->reachable || pred_row_covers(st, id, lo, hi)) continue;
+		if (!edge_place_ok(st, p, b, &pt.before, &pt.point)) continue;
 		got = edge_inserts_root_pred(st, st->bs + p, b, id, &pt);
 		if (got >= 0) added += got;
 	}

@@ -236,8 +236,9 @@ static uint32_t gen_virtual_call (IR *ir, ASTNode *n, uint32_t dest)
 	TypeId fn_type = fn->fn_type;
 	TypeId sig = types[fn_type].base;
 	TypeId vptr_t = type_ptr_to(TYPE_VOID);
-	uint32_t vptr = make_ld_ptr(ir, receiver, vptr_t);
-	uint32_t slot = add_offset(ir, vptr, (uint64_t)(n->vslot - 1u) * 8u);
+	uint32_t voff = type_vptr_offset((TypeId)fn->owner);
+	uint32_t vptr = make_ld_ptr_off(ir, receiver, voff, vptr_t);
+	uint32_t slot = add_offset(ir, vptr, (uint64_t)n->vslot * 8u);
 	uint32_t callee = make_ld_ptr(ir, slot, fn_type);
 
 	if (ir->ast->nodes[params].flags & NODE_FLAG_VARARG_TYPED) {
@@ -267,6 +268,32 @@ static uint32_t gen_virtual_call (IR *ir, ASTNode *n, uint32_t dest)
 	return make_call_ind(ir, callee, sig, (uint16_t)k, call_ret_abi(ir, n));
 }
 
+static TypeId cur_init_owner (IR *ir)
+{
+	if (ir->cur_fn >= ir->fn_count) return TYPE_ERROR;
+	uint32_t decl = ir->fns[ir->cur_fn].decl;
+
+	if (decl == NO_NODE || decl >= ir->ast->count) return TYPE_ERROR;
+	ASTNode *cf = ir->ast->nodes + decl;
+
+	if (!(cf->flags & NODE_FLAG_INIT) || cf->sym == NO_SYMBOL)
+		return TYPE_ERROR;
+	return (TypeId)ir->symtab->symbols[cf->sym].owner;
+}
+
+static TypeId super_restore_owner (IR *ir, Symbol *fn)
+{
+	if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) return TYPE_ERROR;
+	if (!(ir->ast->nodes[fn->decl].flags & NODE_FLAG_INIT)) return TYPE_ERROR;
+	TypeId cur = cur_init_owner(ir);
+
+	if (cur == TYPE_ERROR || cur == (TypeId)fn->owner
+			|| cur >= type_count || type_kind(cur) != TK_CLASS
+			|| !types[cur].has_vtable)
+		return TYPE_ERROR;
+	return cur;
+}
+
 uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 {
 	if (n->vslot) return gen_virtual_call(ir, n, dest);
@@ -283,6 +310,9 @@ uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 	uint32_t param = ir->ast->nodes[params].child;
 	uint32_t arg = n->child;
 	uint32_t k = 0;
+	TypeId restore = super_restore_owner(ir, fn);
+	int has_self = param != NO_NODE
+			&& (ir->ast->nodes[param].flags & NODE_FLAG_SELF);
 
 	if (sret) regs[k++] = dest != NO_REG ? dest : new_struct_temp(ir, ret_buf_type(ir, ret));
 	if (ir->ast->nodes[params].flags & NODE_FLAG_VARARG_TYPED) {
@@ -294,17 +324,24 @@ uint32_t gen_call (IR *ir, ASTNode *n, uint32_t dest)
 			if (param != NO_NODE) param = ir->ast->nodes[param].next_bro;
 		}
 	}
+	uint32_t self_reg = has_self && k > 0 ? regs[0] : NO_REG;
 
 	for (uint32_t i = 0; i < k; i++)
 		make_arg(ir, regs[i], i);
 
 	if (sret) {
 		make_call(ir, fn->ir_id, (uint16_t)k, TYPE_VOID);
+		if (restore != TYPE_ERROR && self_reg != NO_REG)
+			ir_store_vptr(ir, self_reg, restore);
 		return regs[0];
 	}
 	if (struct_eightbytes(rtype))
 		return call_struct_regs(ir, fn->ir_id, k, rtype, dest);
-	return make_call(ir, fn->ir_id, (uint16_t)k, ir->fns[fn->ir_id].ret_type);
+	uint32_t r = make_call(ir, fn->ir_id, (uint16_t)k, ir->fns[fn->ir_id].ret_type);
+
+	if (restore != TYPE_ERROR && self_reg != NO_REG)
+		ir_store_vptr(ir, self_reg, restore);
+	return r;
 }
 
 static TypeId ctor_target_class (ASTNode *n, Symbol *fn)
@@ -360,6 +397,7 @@ uint32_t gen_ctor_call (IR *ir, ASTNode *n, uint32_t dst)
 	for (uint32_t i = 0; i < k; i++)
 		make_arg(ir, regs[i], i);
 	make_call(ir, fn->ir_id, (uint16_t)k, TYPE_VOID);
+	if (cls != TYPE_ERROR && types[cls].has_vtable) ir_store_vptr(ir, dst, cls);
 	return dst;
 }
 

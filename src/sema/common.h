@@ -115,6 +115,7 @@ uint32_t make_self_id (Sema *s, uint32_t use);
 TypeId check_super_expr (Sema *s, uint32_t idx);
 TypeId check_super_call (Sema *s, uint32_t idx);
 void maybe_inject_base_init (Sema *s, uint32_t fn_idx);
+int stmt_guarantees_super (Sema *s, uint32_t idx);
 void check_destroy_self (Sema *s, uint32_t fn_idx, TypeId owner);
 
 TypeId sema_op_call (Sema *s, uint32_t idx, uint32_t receiver, uint32_t args, uint32_t method);

@@ -60,6 +60,7 @@ typedef struct Ident {
 	uint16_t birth_line;
 	uint16_t birth_col;
 	uint8_t pointee_owned;
+	uint8_t concrete;
 	uint8_t borrowed;
 	uint8_t returned;
 	uint8_t may_released;

@@ -280,12 +280,14 @@ static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 
 	if ((sym == NO_SYMBOL || sym == 0) && reg < st->nn)
 		sym = class_sym_of(st->d, st->fn->reg_types[reg]);
+	if (reg < st->nn) sym = construct_sym(st->d, st->fn->reg_types[reg], sym);
 
 	if (id >= 0) {
 		Ident *p = st->d->idents + id;
 
 		p->inited = 1;
 		p->dropped = 0;
+		if (p->kind == IDENT_HEAP) p->concrete = 1;
 		if (sym != NO_SYMBOL) p->destroy_sym = sym;
 		mark_live(st, id);
 		purge_inserts(st, id);
@@ -296,6 +298,8 @@ static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 
 		p->inited = 1;
 		p->dropped = 0;
+		if (sym != NO_SYMBOL && p->root < st->ir->global_count)
+			sym = construct_sym(st->d, st->ir->globals[p->root].type, sym);
 		if (sym != NO_SYMBOL) p->destroy_sym = sym;
 		mark_live(st, r->gref);
 		purge_inserts(st, r->gref);

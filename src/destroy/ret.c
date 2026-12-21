@@ -52,7 +52,7 @@ static int ret_load_is_whole (FnState *st, IRDefer *df, uint32_t reg)
 	TypeId rt = type_repr(fn_ret_type_at(st->ir, st->fn, 0));
 	TypeId vt = type_repr(df->var_type);
 
-	if (rt != vt && !(rt == TYPE_u64 && types[vt].size <= 8
+	if (!type_ptr_compat(rt, vt) && !(rt == TYPE_u64 && types[vt].size <= 8
 			&& (type_kind(vt) == TK_CLASS || type_kind(vt) == TK_STRUCT)))
 		return 0;
 	Repr *r = st->regs + reg;
@@ -217,8 +217,9 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 	touch_reg(st, in->src2, k);
 	int32_t did = ret_whole_snap(st, in);
 	if (st->summary) {
-		int32_t id = in->src1 < st->nn && st->regs[in->src1].prov >= 0
-				? st->regs[in->src1].prov : RET_NONE;
+		int32_t id = in->src1 < st->nn ? value_ident(st, in->src1) : RET_NONE;
+
+		if (id < 0) id = RET_NONE;
 
 		if (did >= 0 && id == RET_NONE) id = did;
 		if (in->src1 != NO_REG) {
@@ -321,6 +322,7 @@ void ret_heap (FnState *st, RetSpec *r)
 	if (!init) return;
 	p->inited = 1;
 	if (sym != NO_SYMBOL) p->destroy_sym = sym;
+	if (r->concrete) p->concrete = 1;
 }
 
 void ret_cell (FnState *st, RetSpec *r)
@@ -349,6 +351,7 @@ void ret_cell (FnState *st, RetSpec *r)
 	if (init) {
 		p->inited = 1;
 		if (sym != NO_SYMBOL) p->destroy_sym = sym;
+		if (r->concrete) p->concrete = 1;
 	}
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 }
@@ -566,6 +569,7 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 		RetSpec rs = { .root = root, .off = ret_off(st->ir, cx->ret, cx->i),
 				.k = cx->k, .idx = cx->i, .sym = cx->sym,
 				.release = cx->release, .init = cx->init, .type = cx->type,
+				.concrete = cx->concrete,
 				.may_null = cx->fn->ret_may_null ? cx->fn->ret_may_null[cx->i] : 0 };
 
 		ret_cell(st, &rs);
@@ -603,6 +607,14 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 	uint8_t eff = fn->ret_count > 1 ? fn->ret_effects[i] : fn->ret_effect;
 	TypeId t = fn_ret_type_at(st->ir, fn, i);
 	uint32_t sym = class_sym_of(st->d, t);
+	uint8_t concrete = 0;
+
+	if (fn->ret_destroy_syms && fn->ret_destroy_syms[i] != NO_SYMBOL
+			&& fn->ret_destroy_syms[i]) {
+		sym = fn->ret_destroy_syms[i];
+		concrete = 1;
+	}
+
 	const char *release = (eff == IR_RET_RELEASE || eff == IR_RET_DELETE)
 			? fn_ret_release(fn, i) : NULL;
 	int init = eff == IR_RET_DELETE || eff == IR_RET_DROP;
@@ -614,7 +626,7 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 			st->sum.last_ret_class = (int32_t)sym;
 		} else {
 			RetSpec rs = { .root = in->dst, .k = k, .sym = sym,
-					.release = release, .init = init,
+					.release = release, .init = init, .concrete = concrete,
 					.may_null = fn->ret_may_null ? fn->ret_may_null[i] : 0 };
 
 			ret_heap(st, &rs);
@@ -625,6 +637,7 @@ static void apply_ret_value (FnState *st, RetCtx *cx)
 	cx->sym = sym;
 	cx->release = release;
 	cx->init = init;
+	cx->concrete = concrete;
 	cx->type = t;
 	apply_ret_sret(st, cx);
 }

@@ -156,5 +156,6 @@ TypeId type_canon (TypeId id);
 TypeId type_repr (TypeId id);
 TypeId type_ptr_repr (TypeId id);
 int type_class_offset (TypeId derived, TypeId base, uint32_t *off);
+uint32_t type_vptr_offset (TypeId cls);
 
 #endif

@@ -85,6 +85,8 @@ static void setup_ret (FnState *st)
 	st->sum.ret_borrowed = alloc_bytes(st->ir, n ? n : 1);
 	st->sum.ret_may_null = alloc_bytes(st->ir, n ? n : 1);
 	st->sum.ret_pointee_ids = alloc_minus1(st->ir, n ? n : 1);
+	st->sum.ret_dsym = alloc_bytes(st->ir, sizeof(uint32_t) * (n ? n : 1));
+	st->sum.ret_dsym_state = alloc_bytes(st->ir, n ? n : 1);
 	st->sum.ret_offs = alloc_bytes(st->ir, sizeof(uint32_t) * (n ? n : 1));
 	for (uint32_t i = 0; i < n; i++)
 		st->sum.ret_offs[i] = ret_off(st->ir, ret, i);
@@ -349,6 +351,22 @@ static int write_ret_effects (FnState *st)
 		int inferred_cell = ret_cell_infer(st, i, t, pid, &changed);
 
 		eff = ret_slot_effect(st, i, t, inferred_cell, &release);
+		if (st->sum.ret_dsym_state && st->sum.ret_dsym_state[i] != 0) {
+			if (!fn->ret_destroy_syms) {
+				uint32_t n = st->sum.ret_n ? st->sum.ret_n : 1;
+
+				fn->ret_destroy_syms = arena_alloc(st->root_arena,
+						sizeof(uint32_t) * n);
+				for (uint32_t j = 0; j < n; j++)
+					fn->ret_destroy_syms[j] = NO_SYMBOL;
+			}
+			uint32_t want = st->sum.ret_dsym_state[i] == 1
+					? st->sum.ret_dsym[i] : NO_SYMBOL;
+			if (fn->ret_destroy_syms[i] != want) {
+				fn->ret_destroy_syms[i] = want;
+				changed = 1;
+			}
+		}
 		if (st->sum.ret_n == 1) {
 			if (fn->ret_effect != eff) {
 				fn->ret_effect = eff;

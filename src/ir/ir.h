@@ -14,7 +14,8 @@
 enum {
 	IR_ORIGIN_NONE = 0,
 	IR_ORIGIN_DEFER_ANCHOR,
-	IR_ORIGIN_DEFER_CLONE
+	IR_ORIGIN_DEFER_CLONE,
+	IR_ORIGIN_DYN_DESTROY
 };
 
 enum {
@@ -132,6 +133,7 @@ typedef struct IRFn {
 	const char **field_rec_release;
 	uint32_t *field_rec_destroy;
 	uint8_t *ret_effects;
+	uint32_t *ret_destroy_syms;
 	uint8_t *ret_may_null;
 	uint8_t ret_effect;
 	uint16_t ret_alias_arg;
@@ -319,7 +321,9 @@ typedef struct IRDefer {
 	uint8_t warned;
 	uint8_t fired;
 	uint8_t snap_seen;
+	uint8_t conditional;
 	uint32_t snap_id;
+	uint32_t count_reg;
 } IRDefer;
 
 typedef struct IR {

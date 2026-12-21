@@ -229,13 +229,13 @@ static void add_inherited_field (StructLayout *l, const StructField *src, uint64
 	l->count++;
 }
 
-static void add_vptr_field (StructLayout *l, TypeId owner)
+static void add_vptr_field (StructLayout *l, TypeId owner, uint32_t offset)
 {
 	StructField *f = l->out + l->count;
 
 	f->name = "__r2_vptr";
 	f->len = 9;
-	f->offset = 0;
+	f->offset = offset;
 	f->decl = types[owner].decl;
 	f->type = type_ptr_to(TYPE_VOID);
 	f->grp = 0;
@@ -403,14 +403,17 @@ static void layout_seed_parent (Sema *s, TypeId id, TypeId parent, StructLayout 
 	uint64_t off = 0;
 	uint32_t align = 1;
 
+	for (uint16_t i = 0; i < pt->field_count; i++)
+		add_inherited_field(l, pt->fields + i, 0);
 	if (t->has_vtable && !pt->has_vtable) {
-		add_vptr_field(l, id);
-		off = 8;
+		uint64_t voff = ALIGN(pt->size, 8);
+
+		add_vptr_field(l, id, (uint32_t)voff);
+		off = voff + 8;
 		align = 8;
 	}
-	for (uint16_t i = 0; i < pt->field_count; i++)
-		add_inherited_field(l, pt->fields + i, off);
-	if (off + pt->size > l->seed_off) l->seed_off = off + pt->size;
+	if (off > l->seed_off) l->seed_off = off;
+	if (pt->size > l->seed_off) l->seed_off = pt->size;
 	if (pt->align > l->seed_align) l->seed_align = pt->align;
 	if (align > l->seed_align) l->seed_align = align;
 	(void)s;
@@ -446,7 +449,7 @@ static int layout_struct (Sema *s, TypeId id)
 	};
 	if (parent) layout_seed_parent(s, id, parent, &l);
 	else if (t->has_vtable) {
-		add_vptr_field(&l, id);
+		add_vptr_field(&l, id, 0);
 		l.seed_off = 8;
 		l.seed_align = 8;
 	}

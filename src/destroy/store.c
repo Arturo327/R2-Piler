@@ -198,7 +198,7 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 	p->released = 0;
 	p->dropped = 0;
 	p->returned = 0;
-	p->destroy_sym = cp->tp->destroy_sym;
+	p->destroy_sym = construct_sym(st->d, cp->leaf, cp->tp->destroy_sym);
 	set_alias_of(st, id, cp->tid);
 	p->alias_gen = cp->sroot >= 0 && (uint32_t)cp->sroot < st->nn
 			? st->root_gen[cp->sroot] : 0;
@@ -335,6 +335,12 @@ static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
 		return 1;
 	}
 	if (type_kind(st->fn->reg_types[root]) == TK_CLASS && off > 0) {
+		TypeId ft = field_type_at(st, (uint32_t)root, off);
+		uint32_t fsym;
+
+		if (ft == TYPE_ERROR || type_kind(type_repr(ft)) != TK_CLASS) return 1;
+		fsym = class_sym_of(st->d, ft);
+		if (fsym == NO_SYMBOL) return 1;
 		if (param_slot_of(st, (uint32_t)root) >= 0 && !st->summary)
 			return 1;
 		int32_t at = find_cell(st, (uint32_t)root, off, 0);
@@ -342,8 +348,7 @@ static int store_class_ret (FnState *st, IRInstr *in, int32_t root, int64_t off,
 		if (at >= 0) kill_cell(st, (uint32_t)root, off, k, 0);
 		field_forget(st, (uint32_t)root, off);
 		make_field_ident(st, &(CellRef){ .root = (uint32_t)root,
-				.off = off, .k = k },
-				(uint32_t)st->regs[in->src2].class_ret);
+				.off = off, .k = k }, fsym);
 		return 1;
 	}
 	if (type_kind(st->fn->reg_types[root]) == TK_ARRAY) {
@@ -964,6 +969,7 @@ static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t 
 		p->in_container = 1;
 		gp->owned |= p->owned;
 		gp->inited |= p->inited;
+		gp->concrete = p->concrete;
 		if (p->destroy_sym != NO_SYMBOL) gp->destroy_sym = p->destroy_sym;
 		if (p->release_sym) gp->release_sym = p->release_sym;
 		global_elem_kill(st, in, c, gid);

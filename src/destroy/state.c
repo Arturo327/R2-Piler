@@ -611,6 +611,27 @@ int cell_space (FnState *st, uint32_t root, int local)
 			|| type_is_aggregate(elem);
 }
 
+int type_ptr_compat (TypeId a, TypeId b)
+{
+	uint32_t off;
+
+	a = type_repr(a);
+	b = type_repr(b);
+	if (a == b) return 1;
+	if (type_kind(a) == TK_PTR && type_kind(b) == TK_PTR) {
+		TypeId ca = type_repr(types[a].base);
+		TypeId cb = type_repr(types[b].base);
+
+		if (type_kind(ca) != TK_CLASS || type_kind(cb) != TK_CLASS) return 0;
+		return type_class_offset(ca, cb, &off)
+				|| type_class_offset(cb, ca, &off);
+	}
+	if (type_kind(a) == TK_CLASS && type_kind(b) == TK_CLASS)
+		return type_class_offset(a, b, &off)
+				|| type_class_offset(b, a, &off);
+	return 0;
+}
+
 uint32_t class_sym_of (Destroyer *d, TypeId t)
 {
 	if (type_kind(t) == TK_PTR) t = types[t].base;
@@ -1082,6 +1103,8 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 
 	if (!df->smart) return 0;
 	if (st->snap_ident[s] != cx->id && st->snap_ident[s] != cx->aid) return 0;
+	if (!defer_reg_dominates(st, df, cx->r->point, cx->r->before))
+		df->conditional = 1;
 	if (cx->aid == cx->id && st->snap_ident[s] == cx->id
 			&& has_live_alias(st, cx->id))
 		return 0;
@@ -1094,9 +1117,6 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 			&& st->snap_gen[s] != st->root_gen[df->var_reg]) {
 		return 0;
 	}
-	if (cx->aid == cx->id && cx->r->cell && cx->r->space != 2
-			&& type_kind(type_repr(df->var_type)) == TK_CLASS)
-		return 0;
 	if (defer_row_exists(st, idx, cx->id, cx->r->point, cx->r->before))
 		return 0;
 	add_row(st, cx->r);

@@ -160,9 +160,21 @@ int destroy_has_self (IR *ir, uint32_t sym)
 			&& (ir->ast->nodes[first].flags & NODE_FLAG_SELF) != 0;
 }
 
-static void gen_destroy_call (IR *ir, uint32_t sym, uint32_t ptr)
+static TypeId class_of_ptr_node (ASTNode *n)
+{
+	TypeId pr = type_ptr_repr(n->data_type);
+
+	if (pr == TYPE_ERROR || type_kind(pr) != TK_PTR) return TYPE_ERROR;
+	TypeId cls = type_canon(type_unconst_of(types[pr].base));
+
+	if (cls >= type_count || type_kind(cls) != TK_CLASS) return TYPE_ERROR;
+	return cls;
+}
+
+static void gen_destroy_call (IR *ir, uint32_t sym, uint32_t ptr, TypeId cls)
 {
 	if (sym == NO_SYMBOL) return;
+	if (ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) return;
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->symtab->symbols[sym].ir_id, 1, TYPE_VOID);
 }
@@ -190,15 +202,18 @@ void gen_delete (IR *ir, ASTNode *n)
 
 		child = ir->ast->nodes[child].next_bro;
 		uint32_t ptr = gen_expr(ir, ir->ast->nodes + child);
+		ASTNode *operand = ir->ast->nodes + child;
 
-		gen_destroy_call(ir, n->sym, destructor_ptr(ir, ir->ast->nodes + child, ptr, n->sym));
+		gen_destroy_call(ir, n->sym, destructor_ptr(ir, operand, ptr, n->sym),
+				class_of_ptr_node(operand));
 		make_arg(ir, ptr, 0);
 		make_call_ind(ir, callee, sig, 1, TYPE_VOID);
 		return;
 	}
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + child);
+	ASTNode *operand = ir->ast->nodes + child;
 
-	gen_destroy_call(ir, n->sym, destructor_ptr(ir, ir->ast->nodes + child, ptr, n->sym));
+	gen_destroy_call(ir, n->sym, destructor_ptr(ir, operand, ptr, n->sym), class_of_ptr_node(operand));
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->dealloc_fn != NO_REG ? ir->dealloc_fn : ir_libc_fn(ir, 1), 1, TYPE_VOID);
 }

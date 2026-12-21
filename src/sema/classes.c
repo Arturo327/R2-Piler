@@ -571,7 +571,13 @@ void maybe_inject_base_init (Sema *s, uint32_t fn_idx)
 	uint32_t body = s->ast->nodes[ret].next_bro;
 
 	if (body == NO_NODE || s->ast->nodes[body].type != NODE_BLOCK) return;
-	if (body_has_super_call(s, s->ast->nodes[body].child)) return;
+	if (stmt_guarantees_super(s, body)) return;
+	if (body_has_super_call(s, body)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn),
+				"the initializer of class '%s' must call 'super(...)' on every path",
+				types[s->curr_class].name);
+		return;
+	}
 	ASTNode raw = {0};
 
 	raw.type = NODE_FN_CALL;

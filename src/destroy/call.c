@@ -136,14 +136,15 @@ static int vtable_step (FnState *st, IRInstr *in, uint32_t k, int *changed)
 	if (vd < 0) return 0;
 	IRInstr *vin = st->ir->instrs + st->start + (uint32_t)vd;
 
-	if (vin->op != IR_LD_PTR || vin->imm64) return 0;
+	if (vin->op != IR_LD_PTR) return 0;
 	TypeId vt = type_repr(st->fn->reg_types[vin->dst]);
 
 	if (type_kind(vt) != TK_PTR || types[vt].base != TYPE_VOID) return 0;
 	TypeId cls = receiver_class_of(st, in);
 
 	if (cls == TYPE_ERROR || !types[cls].has_vtable) return 0;
-	if ((uint32_t)(off / 8) >= types[cls].vtable_count) return 0;
+	if (vin->imm64 != (int64_t)type_vptr_offset(cls)) return 0;
+	if ((uint32_t)(off / 8) > types[cls].vtable_count) return 0;
 	int opaque = 0;
 
 	for (TypeId t = 0; t < type_count; t++) {
@@ -572,6 +573,7 @@ typedef struct CallCtx {
 	uint32_t n_args;
 	int32_t vararg_start;
 	int sret;
+	uint8_t dyn_destroy;
 } CallCtx;
 
 static uint32_t param_slot_next (ASTNode *pn)
@@ -768,7 +770,9 @@ static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 			&& (uint32_t)st->regs[p->val].alias < st->nn)
 		st->regs[st->regs[p->val].alias].fn_of = -1;
 	if (i == 0) cx->first_arg = p->val;
-	if (fn && fn->has_effects && fn->param_effects && p->slot < fn->effect_count)
+	if (cx->dyn_destroy && p->slot == 0)
+		eff = IR_EFFECT_DROPPED;
+	else if (fn && fn->has_effects && fn->param_effects && p->slot < fn->effect_count)
 		eff = fn->param_effects[p->slot];
 	else if (fn && fn->has_vararg_effect && p->slot >= fn->param_count)
 		eff = fn->vararg_effect;
@@ -801,22 +805,37 @@ static void call_apply_args (CallCtx *cx)
 		call_apply_arg(cx, st->args + i, i);
 }
 
-static void call_destroy_nop (CallCtx *cx)
+static int fn_is_class_destroy (FnState *st, IRFn *fn)
+{
+	if (!fn || fn->decl == NO_NODE || fn->decl >= st->ir->ast->count) return 0;
+	return (st->ir->ast->nodes[fn->decl].flags & NODE_FLAG_DESTROY) != 0;
+}
+
+static void retarget_destroy_call (FnState *st, IRFn *fn, IRInstr *in)
+{
+	if (!fn_is_class_destroy(st, fn)) return;
+	for (uint32_t i = 0; i < st->arg_n; i++) {
+		uint32_t reg = st->args[i].val;
+		int32_t id;
+
+		if (st->args[i].slot != 0) continue;
+		id = value_ident(st, reg);
+		if (id < 0 || !st->d->idents[id].concrete) return;
+		uint32_t sym = st->d->idents[id].destroy_sym;
+
+		if (sym == NO_SYMBOL || sym >= st->ir->symtab->count) return;
+		uint32_t dst = st->ir->symtab->symbols[sym].ir_id;
+
+		if (dst < st->ir->fn_count && dst != in->target) in->target = dst;
+		return;
+	}
+}
+
+static void nop_destroy_call (CallCtx *cx)
 {
 	FnState *st = cx->st;
-	IRFn *fn = cx->fn;
 	IRInstr *in = cx->in;
 
-	if (!(fn && fn->decl != NO_NODE && fn->decl < st->ir->ast->count
-			&& (st->ir->ast->nodes[fn->decl].flags & NODE_FLAG_DESTROY)
-			&& cx->first_arg != NO_REG && cx->first_arg < st->nn))
-		return;
-	Repr *r = st->regs + cx->first_arg;
-	int32_t id = r->prov >= 0 ? r->prov : r->derived;
-
-	if (!(id >= 0 && st->d->idents[id].kind == IDENT_HEAP
-			&& !st->d->idents[id].inited))
-		return;
 	in->op = IR_NOP;
 	in->dst = NO_REG;
 	in->src1 = NO_REG;
@@ -828,6 +847,34 @@ static void call_destroy_nop (CallCtx *cx)
 			ai->op = IR_NOP;
 			ai->src1 = NO_REG;
 		}
+}
+
+static void call_destroy_nop (CallCtx *cx)
+{
+	FnState *st = cx->st;
+	IRFn *fn = cx->fn;
+
+	if (cx->dyn_destroy) {
+		if (cx->first_arg == NO_REG || cx->first_arg >= st->nn) return;
+		Repr *r = st->regs + cx->first_arg;
+		int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+		if (id >= 0 && st->d->idents[id].kind == IDENT_HEAP
+				&& !st->d->idents[id].inited)
+			nop_destroy_call(cx);
+		return;
+	}
+	if (!(fn && fn->decl != NO_NODE && fn->decl < st->ir->ast->count
+			&& (st->ir->ast->nodes[fn->decl].flags & NODE_FLAG_DESTROY)
+			&& cx->first_arg != NO_REG && cx->first_arg < st->nn))
+		return;
+	Repr *r = st->regs + cx->first_arg;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+	if (!(id >= 0 && st->d->idents[id].kind == IDENT_HEAP
+			&& !st->d->idents[id].inited))
+		return;
+	nop_destroy_call(cx);
 }
 
 static int is_syn_release (FnState *st, const char *rel)
@@ -1072,13 +1119,16 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	uint32_t rnode = fn ? fn_ret_node(st->ir, fn) : NO_NODE;
 
 	cx.sret = rnode != NO_NODE && fn_uses_sret(st->ir, rnode);
+	cx.dyn_destroy = ind
+			&& st->ir->origins[st->start + k] == IR_ORIGIN_DYN_DESTROY;
 	if (ind) touch_reg(st, in->src1, k);
+	retarget_destroy_call(st, fn, in);
 	st->in_args = 1;
 	call_apply_args(&cx);
 	track_assign_init(st, fn, &cx, k);
 	if (fn) apply_field_transfers(st, fn, k);
 	if (fn) apply_release_records(st, fn, k);
-	if (ind && !cx.joined)
+	if (ind && !cx.joined && !cx.dyn_destroy)
 		for (uint32_t i = 0; i < st->arg_n; i++)
 			ind_mark_arg(st, st->args[i].val);
 	st->in_args = 0;

@@ -6,6 +6,7 @@
 
 static void check_statement (Sema *s, uint32_t idx);
 static int stmt_returns (Sema *s, uint32_t idx);
+static int stmt_guarantees (Sema *s, uint32_t idx, int super_mode);
 static int stmt_terminates (Sema *s, uint32_t idx);
 static int jump_exits_loop (Sema *s, uint32_t idx, uint32_t depth);
 
@@ -699,36 +700,47 @@ static void check_return (Sema *s, uint32_t idx)
 	check_multi_return(s, idx, list, count);
 }
 
-static int block_returns (Sema *s, uint32_t idx)
+static int is_super_call_stmt (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	return n->type == NODE_FN_CALL && !(n->flags & NODE_FLAG_INDIRECT)
+			&& n->str && n->len == 5 && memcmp(n->str, "super", 5) == 0;
+}
+
+static int block_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	uint32_t stmt = s->ast->nodes[idx].child;
 	while (stmt != NO_NODE) {
-		if (stmt_returns(s, stmt)) return 1;
+		if (stmt_guarantees(s, stmt, super_mode)) return 1;
+		if (super_mode && stmt_terminates(s, stmt)) return 0;
 		stmt = s->ast->nodes[stmt].next_bro;
 	}
 	return 0;
 }
 
-static int if_returns (Sema *s, uint32_t idx)
+static int if_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	uint32_t then_body = s->ast->nodes[s->ast->nodes[idx].child].next_bro;
 	uint32_t branch = s->ast->nodes[then_body].next_bro;
 	int has_else = 0;
 
-	if (!stmt_returns(s, then_body)) return 0;
+	if (super_mode && const_cond_value(s, s->ast->nodes[idx].child) == 1)
+		return stmt_guarantees(s, then_body, super_mode);
+	if (!stmt_guarantees(s, then_body, super_mode)) return 0;
 
 	while (branch != NO_NODE) {
 		ASTNode *b = s->ast->nodes + branch;
 		uint32_t body = (b->type == NODE_ELIF)
 				? s->ast->nodes[b->child].next_bro : b->child;
-		if (!stmt_returns(s, body)) return 0;
+		if (!stmt_guarantees(s, body, super_mode)) return 0;
 		if (b->type == NODE_ELSE) has_else = 1;
 		branch = b->next_bro;
 	}
 	return has_else;
 }
 
-static int switch_returns (Sema *s, uint32_t idx)
+static int switch_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	uint32_t cond = s->ast->nodes[idx].child;
 	uint32_t clause = s->ast->nodes[cond].next_bro;
@@ -738,7 +750,7 @@ static int switch_returns (Sema *s, uint32_t idx)
 		ASTNode *c = s->ast->nodes + clause;
 		uint32_t body = c->type == NODE_DEFAULT ? c->child : case_body(s, clause);
 
-		if (!stmt_returns(s, body)) return 0;
+		if (!stmt_guarantees(s, body, super_mode)) return 0;
 		if (c->type == NODE_DEFAULT) has_default = 1;
 		clause = c->next_bro;
 	}
@@ -776,44 +788,92 @@ static int jump_exits_loop (Sema *s, uint32_t idx, uint32_t depth)
 	return 0;
 }
 
-static int loop_else_returns (Sema *s, uint32_t idx)
+static int loop_else_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	uint32_t body = loop_body_index(s, idx);
 	uint32_t els = s->ast->nodes[body].next_bro;
 
-	return els != NO_NODE && stmt_returns(s, s->ast->nodes[els].child);
+	return els != NO_NODE && stmt_guarantees(s, s->ast->nodes[els].child, super_mode);
 }
 
-static int stmt_returns (Sema *s, uint32_t idx)
+static int while_guarantees_super (Sema *s, uint32_t idx)
+{
+	uint32_t body = loop_body_index(s, idx);
+
+	if (const_cond_value(s, s->ast->nodes[idx].child) == 1
+			&& stmt_guarantees(s, body, 1)) return 1;
+	return !jump_exits_loop(s, body, 1) && loop_else_guarantees(s, idx, 1);
+}
+
+static int for_guarantees_super (Sema *s, uint32_t idx)
+{
+	uint32_t cond = s->ast->nodes[s->ast->nodes[idx].child].next_bro;
+	uint32_t body = loop_body_index(s, idx);
+
+	if ((s->ast->nodes[cond].type == NODE_EMPTY
+			|| const_cond_value(s, cond) == 1)
+			&& stmt_guarantees(s, body, 1)) return 1;
+	return !jump_exits_loop(s, body, 1) && loop_else_guarantees(s, idx, 1);
+}
+
+static int stmt_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t cond;
 
+	if (super_mode) {
+		switch (n->type)
+		{
+		case NODE_BLOCK: return block_guarantees(s, idx, 1);
+		case NODE_IF: return if_guarantees(s, idx, 1);
+		case NODE_SWITCH: return switch_guarantees(s, idx, 1);
+		case NODE_WHILE: return while_guarantees_super(s, idx);
+		case NODE_DO_WHILE: {
+			uint32_t body = loop_body_index(s, idx);
+			return stmt_guarantees(s, body, 1)
+					|| (!jump_exits_loop(s, body, 1)
+					&& loop_else_guarantees(s, idx, 1));
+		}
+		case NODE_FOR: return for_guarantees_super(s, idx);
+		default: return is_super_call_stmt(s, idx);
+		}
+	}
+
 	switch (n->type)
 	{
 	case NODE_RET: return 1;
-	case NODE_BLOCK: return block_returns(s, idx);
-	case NODE_IF: return if_returns(s, idx);
-	case NODE_SWITCH: return switch_returns(s, idx);
+	case NODE_BLOCK: return block_guarantees(s, idx, 0);
+	case NODE_IF: return if_guarantees(s, idx, 0);
+	case NODE_SWITCH: return switch_guarantees(s, idx, 0);
 	case NODE_WHILE:
 		return !jump_exits_loop(s, loop_body_index(s, idx), 1)
 				&& (const_cond_value(s, n->child) == 1
-				|| loop_else_returns(s, idx));
+				|| loop_else_guarantees(s, idx, 0));
 	case NODE_DO_WHILE: {
 		uint32_t body = loop_body_index(s, idx);
 		return !jump_exits_loop(s, body, 1)
-				&& (stmt_returns(s, body)
+				&& (stmt_guarantees(s, body, 0)
 				|| const_cond_value(s, n->child) == 1
-				|| loop_else_returns(s, idx));
+				|| loop_else_guarantees(s, idx, 0));
 	}
 	case NODE_FOR:
 		cond = s->ast->nodes[n->child].next_bro;
 		return !jump_exits_loop(s, loop_body_index(s, idx), 1)
 				&& (s->ast->nodes[cond].type == NODE_EMPTY
 				|| const_cond_value(s, cond) == 1
-				|| loop_else_returns(s, idx));
+				|| loop_else_guarantees(s, idx, 0));
 	default: return 0;
 	}
+}
+
+static inline int stmt_returns (Sema *s, uint32_t idx)
+{
+	return stmt_guarantees(s, idx, 0);
+}
+
+int stmt_guarantees_super (Sema *s, uint32_t idx)
+{
+	return stmt_guarantees(s, idx, 1);
 }
 
 static int stmt_terminates (Sema *s, uint32_t idx)

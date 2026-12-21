@@ -165,8 +165,11 @@ static int load_is_vptr (FnState *st, uint32_t root, int64_t off, TypeId t)
 
 	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
 	if (!types[cls].has_vtable || off < 0 || off % 8) return 0;
-	if (!off && type_kind(rt) == TK_PTR && types[rt].base == TYPE_VOID) return 1;
-	if ((uint32_t)(off / 8) >= types[cls].vtable_count) return 0;
+	if ((uint64_t)off == type_vptr_offset(cls))
+		return (type_kind(rt) == TK_PTR && types[rt].base == TYPE_VOID)
+			|| type_kind(rt) == TK_FN
+			|| (type_kind(rt) == TK_PTR && type_kind(types[rt].base) == TK_FN);
+	if ((uint32_t)(off / 8) > types[cls].vtable_count) return 0;
 	return type_kind(rt) == TK_FN
 		|| (type_kind(rt) == TK_PTR && type_kind(types[rt].base) == TK_FN);
 }
@@ -253,7 +256,7 @@ static void class_copy_install (FnState *st, int32_t srcroot, int32_t src_id, Ce
 
 	set_alias_of(st, cell->id, src_id);
 	cp->alias_gen = st->root_gen[srcroot];
-	cp->destroy_sym = sp->destroy_sym;
+	cp->destroy_sym = construct_sym(st->d, st->fn->reg_types[root], sp->destroy_sym);
 	cp->inited = 1;
 	cp->dropped = 0;
 	cp->escaped = 0;
@@ -655,6 +658,17 @@ void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 	if (i >= st->sum.ret_n) return;
 	if (st->sum.ret_ids[i] == RET_UNSET) st->sum.ret_ids[i] = id;
 	else if (st->sum.ret_ids[i] != id) st->sum.ret_ids[i] = RET_CONFLICT;
+	if (id >= 0 && st->sum.ret_dsym && st->d->idents[id].inited
+			&& st->d->idents[id].destroy_sym != NO_SYMBOL) {
+		uint32_t dsym = st->d->idents[id].destroy_sym;
+
+		if (st->sum.ret_dsym_state[i] == 0) {
+			st->sum.ret_dsym_state[i] = 1;
+			st->sum.ret_dsym[i] = dsym;
+		} else if (st->sum.ret_dsym_state[i] == 1
+				&& st->sum.ret_dsym[i] != dsym)
+			st->sum.ret_dsym_state[i] = 2;
+	}
 	ret_list_add(st, i, id, 0);
 	if (id < 0 || !is_value) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {

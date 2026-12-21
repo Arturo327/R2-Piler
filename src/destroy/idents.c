@@ -68,6 +68,21 @@ void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 }
 
 
+uint32_t construct_sym (Destroyer *d, TypeId dest, uint32_t sym)
+{
+	uint32_t off;
+
+	if (sym == NO_SYMBOL || !sym || sym >= d->ir->symtab->count) return sym;
+	dest = type_repr(dest);
+	if (type_kind(dest) == TK_PTR) dest = type_repr(types[dest].base);
+	if (type_kind(dest) != TK_CLASS) return sym;
+	if (!type_class_offset(dest, (TypeId)d->ir->symtab->symbols[sym].owner, &off))
+		return sym;
+	uint32_t dsym = class_sym_of(d, dest);
+
+	return dsym != NO_SYMBOL ? dsym : sym;
+}
+
 void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uint32_t k)
 {
 	TypeId leaf = st->fn->reg_types[root];
@@ -80,15 +95,24 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	uint64_t uidx = (uint64_t)root * st->elem_stride + (uint64_t)slot;
 
 	if (uidx >= (uint64_t)st->nn * st->elem_stride) return;
-	int32_t id = slotmap_get(&st->elem_ids, root, (uint32_t)slot);
+	int32_t id = k < st->count ? st->root_site[k] : -1;
 
 	if (id >= 0) {
 		int32_t at = find_cell(st, root, off, 0);
 
-		if (at >= 0) kill_cell(st, root, off, k, 0);
+		if (at >= 0 && (int32_t)st->cells[at].ident != id)
+			kill_cell(st, root, off, k, 0);
+	} else {
+		id = slotmap_get(&st->elem_ids, root, (uint32_t)slot);
+		if (id >= 0) {
+			int32_t at = find_cell(st, root, off, 0);
+
+			if (at >= 0) kill_cell(st, root, off, k, 0);
+		}
+		id = new_ident(st, IDENT_STACK, k, root);
+		if (id < 0) return;
+		if (k < st->count) st->root_site[k] = id;
 	}
-	id = new_ident(st, IDENT_STACK, k, root);
-	if (id < 0) return;
 	slotmap_set(st, &st->elem_ids, root, (uint32_t)slot, id);
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 	Ident *p = st->d->idents + id;
@@ -96,8 +120,14 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	p->inited = 1;
 	p->dropped = 0;
 	p->exit_scheduled = 0;
+	p->escaped = 0;
+	p->released = 0;
+	p->returned = 0;
+	p->unproven = 0;
+	p->may_released = 0;
+	p->may_null = 0;
 	set_alias_of(st, id, -1);
-	p->destroy_sym = sym;
+	p->destroy_sym = construct_sym(st->d, leaf, sym);
 	touch_ident(st, id, k);
 	int32_t at = find_cell(st, root, off, 0);
 
@@ -200,7 +230,7 @@ void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 	Ident *p = st->d->idents + id;
 
 	p->inited = 1;
-	p->destroy_sym = sym;
+	p->destroy_sym = construct_sym(st->d, field_type_at(st, root, off), sym);
 	p->dropped = 0;
 	if (at < 0) put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
 	sret_track_construct(st, root, off, id);

@@ -461,10 +461,11 @@ static int edge_death_skip (FnState *st, EdgeCtx *cx, int32_t id)
 {
 	return (st->d->idents[id].escaped && !st->d->idents[id].may_released)
 			|| st->d->idents[id].in_container
+			|| has_live_alias(st, id)
 			|| holder_live_in(st, cx->b, id)
 			|| entry_row_exists(st, cx->b, id)
 			|| snap_param_cell(st, cx->ps, id)
-			|| pred_row_exists(st, id, cx->lo, cx->hi);
+			|| pred_row_covers(st, id, cx->lo, cx->hi);
 }
 
 static int edge_death_place (FnState *st, EdgeCtx *cx)
@@ -474,7 +475,7 @@ static int edge_death_place (FnState *st, EdgeCtx *cx)
 	cx->point = cx->hi - 1;
 	cx->before = 1;
 	if (!blk->reachable || !blk->count) return 0;
-	if (edge_place_ok(st, cx->p, cx->b, &cx->before)) return 1;
+	if (edge_place_ok(st, cx->p, cx->b, &cx->before, &cx->point)) return 1;
 	if (st->pred_start[cx->b + 1] - st->pred_start[cx->b] != 1) return 0;
 	cx->point = st->cfg.blocks[cx->b].start - st->start;
 	cx->before = st->ir->instrs[st->start + cx->point].op == IR_LABEL ? 0 : 1;
@@ -1097,6 +1098,56 @@ void setup_cfg_blocks (FnState *st)
 	st->block_n = cfg->block_count;
 }
 
+static void defer_live_regs (FnState *st, int32_t *dregs)
+{
+	IR *ir = st->ir;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (df->fn != st->fidx || !df->smart || df->var_reg >= st->nn) continue;
+		if (df->body_start <= st->start) continue;
+		uint32_t k = df->body_start - 1u - st->start;
+
+		if (k < st->count) dregs[k] = (int32_t)df->var_reg;
+	}
+}
+
+static int live_solve_defer (FnState *st, uint64_t *live, uint64_t *tmp, uint32_t words, int32_t *dregs)
+{
+	Cfg *cfg = &st->cfg;
+	IR *ir = st->ir;
+	int again = 1;
+
+	memset(live, 0, (size_t)st->block_n * words * sizeof(uint64_t));
+	for (uint32_t b = 0; b < st->block_n; b++)
+		cfg->blocks[b].live_in = live + (size_t)b * words;
+
+	while (again) {
+		again = 0;
+		for (uint32_t b = st->block_n; b-- > 0;) {
+			CfgBlock *blk = cfg->blocks + b;
+
+			cfg_live_out(cfg, b, tmp, words);
+			for (uint32_t i = blk->count; i-- > 0;) {
+				uint32_t rel = (uint32_t)(blk->start + i - st->start);
+
+				cfg_live_step_full(ir->instrs + blk->start + i, tmp);
+				if (rel < st->count && dregs[rel] >= 0) {
+					uint32_t r = (uint32_t)dregs[rel];
+
+					tmp[r >> 6] |= 1ull << (r & 63);
+				}
+			}
+			for (uint32_t w = 0; w < words; w++) {
+				again |= tmp[w] != blk->live_in[w];
+				blk->live_in[w] = tmp[w];
+			}
+		}
+	}
+	return again;
+}
+
 void setup_live (FnState *st)
 {
 	Cfg *cfg = &st->cfg;
@@ -1104,7 +1155,10 @@ void setup_live (FnState *st)
 	uint32_t words = (st->nn + 63) / 64;
 	uint64_t *live = arena_alloc(ir->arena, sizeof(uint64_t) * st->block_n * words);
 	uint64_t *tmp = arena_alloc(ir->arena, sizeof(uint64_t) * words);
+	int32_t *dregs = alloc_minus1(ir, st->count ? st->count : 1);
 
-	cfg_live_solve_full(ir, cfg, live, tmp, words);
+	cfg->live_full = 1;
+	defer_live_regs(st, dregs);
+	live_solve_defer(st, live, tmp, words, dregs);
 }
 
