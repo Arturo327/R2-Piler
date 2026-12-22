@@ -38,7 +38,7 @@ en el punto 13.
   - [8.3 Sobrecarga de funciones y métodos](#83-sobrecarga-de-funciones-y-métodos)
   - [8.4 Importar headers C](#84-importar-headers-c)
 - [9. Globals](#9-globals)
-  - [9.1 Visibilidad (`pub` / `export`) y nombre de módulo](#91-visibilidad-pub-export-y-nombre-de-módulo)
+  - [9.1 Visibilidad (`pub` / `export`) y nombre de módulo](#91-visibilidad-pub--export-y-nombre-de-módulo)
   - [9.2 Módulos e importaciones](#92-módulos-e-importaciones)
 - [10. Condiciones](#10-condiciones)
 - [11. Entry point y salida](#11-entry-point-y-salida)
@@ -102,7 +102,7 @@ está la referencia completa.
 
 
 - Tipos primitivos: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, los flotantes `f32` y
-  `f64` (IEEE 754) y `void`. `char` es un alias de `i8`: en mensajes y volcados siempre aparece
+  `f64` (IEEE 754) y `void`. `char` es un alias de `i8`: en los mensajes siempre aparece
   `i8`.
 - Enums nominales definidos por el usuario (`enum Dias : u8 { Lunes, Martes }`), con un tipo subyacente entero (por defecto `u32`). Ver el punto 3.1.
 - Aliases de tipo transparentes (`type Index = u32`) y tipos nominales nuevos (`newtype Seconds = u32`). Ver el punto 3.2.
@@ -143,17 +143,18 @@ está la referencia completa.
   postfija normal (`cb(4, 5)`, `s.cb()`, `table[i](x)`), con la firma comprobada al asignar. Ver
   el punto 8.2.
 - Interoperabilidad con C vía declaraciones `extern fn` / `extern var`, que no llevan cuerpo ni
-  init y se emiten con su nombre C sin mangling; una `extern fn` puede terminar en `, ...` sin
-  tipo (`printf`). Ver el punto 8.1.
+  init y conservan su nombre C; una `extern fn` puede terminar en `, ...` sin tipo (`printf`).
+  Ver el punto 8.1.
 - Visibilidad top-level: privado por defecto (`pub` para exportar a nivel R2) y `export` para
   exponer un símbolo plano enlazable desde C, también en structs/uniones/enums/`type`/`newtype`.
   Un fichero puede renombrar su módulo con `module "nombre";`, que sustituye al nombre derivado
   de la ruta. Ver el punto 9.1.
 - Scopes de bloque con shadowing entre scopes.
 - Entry point: `pub fn main() : i64`, con argumentos opcionales (`argc`/`argv`, ver el punto 11).
-- La salida es assembly x86-64 AT&T; el binario se obtiene ensamblando (p. ej. `gcc prog.s -o prog`).
+- El compilador genera código para x86-64; el binario se obtiene enlazando con `gcc` (p. ej.
+  `gcc prog.s -o prog`).
 
-Un error en cualquier fase aborta la compilación antes de la siguiente; los warnings no.
+Un error de compilación detiene el proceso; los warnings no.
 
 ---
 
@@ -191,7 +192,7 @@ new  delete  drop  reset  class  const  defer
 - `op` tampoco es una keyword: es contextual dentro del cuerpo de una clase, seguido de un
   operador (el punto 3.7); fuera de ahí sigue siendo un identificador normal.
 - Igual de contextuales son `module`, `from`, `depends`, `type`, `newtype`, `pub`, `priv`,
-  `case` y `default`: solo lo son en la posición en que el parser los espera y en cualquier otra
+  `case` y `default`: solo lo son en la posición en que se esperan y en cualquier otra
   son identificadores normales (puedes declarar `var pub : i64;`, llamar a una función `case(x)`
   o tener un campo `priv : i64;`).
 - En concreto: `module`/`from`/`depends` solo lo son antepuestos a un string literal (`module
@@ -224,18 +225,18 @@ new  delete  drop  reset  class  const  defer
 - Escapes válidos: `\n` `\t` `\r` `\0` `\\` `\'` `\"` y `\xHH` (exactamente dos dígitos hexadecimales; `'\x41'` es `'A'`). Escapes desconocidos: error.
 - Un literal char tiene tipo `i8` (1 byte con signo, rango -128..127). La keyword `char` puede
   usarse en lugar de `i8` en declaraciones de tipos, parámetros, retornos y casts: es un alias
-  puro del frontend.
+  de `i8` sin tipo propio.
 
 ### 2.5 Literales float
 
 - Formas decimales con exponente opcional: `1.5`, `1e3`, `1.5e-3`, `.5`. El punto debe ir
   seguido de al menos un dígito; `1.` no es un literal float. Se admite `_` entre dígitos en la
   mantisa y el exponente (`1_000.5`).
-- Sin sufijo, un literal float tiene tipo `f64`. En un contexto `f32` (init, asignación,
-  argumento, `return` o el otro operando de un binario) adopta `f32` en silencio y **redondea al
-  más cercano**; si el redondeo desborda a infinito emite un warning (`literal does not fit in
-  type f32; it is rounded to infinity`). No hay sufijos `f`/`f32`/`f64`: escribe `1.5 as f32` si
-  necesitas forzar el tipo.
+- Sin sufijo, un literal float tiene tipo `f64`.
+  - En un contexto `f32` (init, asignación, argumento, `return` o el otro operando de un binario)
+    adopta `f32` en silencio y **redondea al más cercano**; si el redondeo desborda a infinito
+    emite un warning (`literal does not fit in type f32; it is rounded to infinity`).
+  - No hay sufijos `f`/`f32`/`f64`: escribe `1.5 as f32` si necesitas forzar el tipo.
 - Un literal float es **flexible** como los enteros: adopta el tipo flotante del contexto; si el
   contexto es entero, es error (no hay conversión implícita float→entero). Un exponente sin
   dígitos (`1e`), un sufijo (`1.5u`, `1.5f`) o un dígito pegado (`1.5x`) son error léxico.
@@ -292,15 +293,15 @@ new  delete  drop  reset  class  const  defer
 | `ptr fn(params) : R` | 8 bytes | Puntero a una firma de función (el punto 8.2). `fn(...)` sin `ptr` es el mismo tipo, así que `var cb : fn(a : i32) : i32` y `var cb : ptr fn(a : i32) : i32` son idénticos. Una firma **suelta** (sin `ptr`) nunca es un valor. |
 | `T[N]` | `N * sizeof(T)` | Array concreto de `N` elementos de tipo `T`, contiguo (row-major). Se declara con `arr` o con `var`; `N` es una constante entera > 0. |
 | `T[R][C]…` | `R*C*…*sizeof(leaf)` | Array concreto multidimensional row-major (la primera dimensión es la más externa); se indexa `m[i][j]…`. Con `arr` o `var`. |
-| `T[]` | 16 bytes (ABI) | Slice/vista de rango 1: puntero a los datos + longitud. Parámetros, locales y tipo de retorno. |
-| `T[][]` ... `T[]...[]` | `8 * (1 + N)` bytes (ABI) | Slice genérico de rango N: puntero al elemento hoja + una longitud `i64` por dimensión (rango 2 = 24 bytes, rango 3 = 32, ...). Parámetros, locales y tipo de retorno. |
+| `T[]` | 16 bytes | Slice/vista de rango 1: puntero a los datos + longitud. Parámetros, locales y tipo de retorno. |
+| `T[][]` ... `T[]...[]` | `8 * (1 + N)` bytes | Slice genérico de rango N: puntero al elemento hoja + una longitud `i64` por dimensión (rango 2 = 24 bytes, rango 3 = 32, ...). Parámetros, locales y tipo de retorno. |
 | `T[2][]`, `T[][3]`, ... | descriptor | Tipo mixto: dimensiones escritas (estáticas, en el tipo) y `[]` (longitudes runtime). `sizeof` es el del descriptor: `8 * (1 + dinámicas)` (el punto 3.3). |
 | `nil` (`NULL`) | 8 bytes | Tipo propio del único valor `NULL`. Se convierte en silencio a cualquier `ptr T`. |
 | `string` (`"..."`) | 8 bytes | Tipo propio del literal string. Se convierte en silencio a `ptr i8`. |
 | `void` | — | Solo como tipo de retorno de función. |
 
 `char` es un alias de `i8` aceptado solo donde se escribe un tipo (`var x : char`, `fn f(a :
-char) : char`, `x as char`). No existe como tipo propio: en mensajes y volcados aparece `i8`.
+char) : char`, `x as char`). No existe como tipo propio: en los mensajes aparece `i8`.
 
 Reglas de tipos (estrictas; los únicos implícitos son el ensanche que no puede perder valor —incluido `f32`→`f64`—, `NULL`, el literal string y `ptr void`):
 
@@ -377,8 +378,7 @@ Reglas de tipos (estrictas; los únicos implícitos son el ensanche que no puede
     verdadera; `0.0 == -0.0` es verdadero.
   - El resultado de una comparación es `i64` (0 o 1).
   - No valen como base de `enum`, `newtype`, bitfield ni como expresión de `switch`; sí como
-    campos de struct, elementos de array, punteros, `new` y parámetros/retornos (ABI SysV:
-    argumentos en `xmm0`-`xmm7` y retorno en `xmm0`).
+    campos de struct, elementos de array, punteros, `new` y parámetros/retornos.
 - **Conversiones float**: `f32`→`f64` es implícita. `f64`→`f32`, entero→float y float→entero
   exigen `expr as type`. Un cast float→entero trunca hacia cero; un valor fuera del rango del
   entero destino (o NaN) tiene comportamiento indefinido, como en C. Un entero sin signo de 64
@@ -394,8 +394,8 @@ Reglas de tipos (estrictas; los únicos implícitos son el ensanche que no puede
   - Con newtypes, el cast explícito está permitido entre un newtype y cualquier entero o enum, y
     entre un newtype de puntero y cualquier puntero, pero no entre dos newtypes distintos (ver
     el punto 3.2).
-  - `as void` no existe (error de parser: `expected type`).
-  - Castear un `void` (p. ej. `f() as i64` con `f : void`) es error de sema (`cannot cast a
+  - `as void` no existe (error: `expected type`).
+  - Castear un `void` (p. ej. `f() as i64` con `f : void`) es error (`cannot cast a
     value of type void`).
   - Castear un operando con error (no declarado, string, etc.) no añade un segundo error: el
     cast propaga `error`.
@@ -496,14 +496,15 @@ de un tipo no resoluble o no válido es error (`invalid pointer base type 'X'`).
     tipo `T[N]` o `T[]`.
   - Dos punteros **no** relacionados (`ptr i32` → `ptr i64`) siguen siendo error (`use an
     explicit cast with 'as'`), y las **comparaciones** siguen exigiendo el mismo tipo puntero
-    aunque uno sea `ptr void` (`p == q` con `p : ptr i64` y `q : ptr void` es error), porque un
-    binario con punteros se resuelve en `check_pointer_binary`, antes de la conversión
-    implícita.
+    aunque uno sea `ptr void` (`p == q` con `p : ptr i64` y `q : ptr void` es error): con
+    punteros no hay conversión implícita a `ptr void` en comparaciones.
 - **`ptr const void`** (el `const void *` de C, el punto 3.5) sigue las reglas de cualificación
-  de C: **a** `ptr const void` convierte en silencio cualquier puntero, const o no (`ptr i8`,
-  `ptr const i8`, `ptr void`); **desde** `ptr const void` se convierte en silencio a un pointee
-  const (`ptr const T`, `ptr const i8`, ...) y a `ptr const void`, pero perder el const (`ptr
-  const void` → `ptr void` o `ptr T`) exige `as`.
+  de C.
+  - **A** `ptr const void` convierte en silencio cualquier puntero, const o no (`ptr i8`, `ptr
+    const i8`, `ptr void`).
+  - **Desde** `ptr const void` se convierte en silencio a un pointee const (`ptr const T`,
+    `ptr const i8`, ...) y a `ptr const void`.
+  - Perder el const (`ptr const void` → `ptr void` o `ptr T`) exige `as`.
   - Igual que `ptr void`, no admite desreferencia, indexación ni aritmética (los mensajes dicen
     `ptr void`).
 - **Valores de verdad**: un puntero y `NULL` valen como condición y con `!`, `&&`, `||` (`NULL`
@@ -542,22 +543,24 @@ enum Dias : u8 {
   formas: `0`, `-1`, `1u`, `(300 as u8)`, `~0`. Cualquier otra expresión (`A + 1`, un
   identificador, una llamada) es error (`enum variant value must be a literal, optionally
   negated, complemented or cast`).
-- Los valores se evalúan con el plegado normal y se ajustan al tipo subyacente: `(300 as u8)`
-  vale `44`, `(-1 as u8)` vale `255`; `(200 as u8)` con base `i8` es error de rango. `~0` pliega
-  a `-1` (64 bits), así que vale para bases con signo y es error para unsigned; `~0u` da el
-  máximo unsigned. Los errores de rango se reportan con el nombre del enum (`literal 200 does
-  not fit in type Small`).
+- Los valores se evalúan con el plegado normal y se ajustan al tipo subyacente.
+  - `(300 as u8)` vale `44`, `(-1 as u8)` vale `255`; `(200 as u8)` con base `i8` es error de
+    rango.
+  - `~0` pliega a `-1` (64 bits), así que vale para bases con signo y es error para unsigned;
+    `~0u` da el máximo unsigned.
+  - Los errores de rango se reportan con el nombre del enum (`literal 200 does not fit in type
+    Small`).
 - Se permiten **valores duplicados** (alias estilo C), pero no **nombres de variante duplicados** (`duplicate enum variant 'Lunes'`).
 - Se aceptan una coma final y un `;` opcional tras `}`.
 - El nombre del enum es un nombre top-level normal: compite con variables/funciones en el
-  chequeo de duplicados, no puede empezar por `__r2_` ni `_r2_` y no puede ser `main` (`'main'
-  must be a function`).
+  chequeo de duplicados, no puede ser `main` (`'main' must be a function`) y sigue las reglas
+  de nombres reservados del punto 9.1.
 
 **Tipado nominal.** `Dias` es un tipo propio, no un alias de `u8`. Se puede usar en cualquier
 posición de tipo (`var`, parámetros, retorno y casts). `Dias.Lunes` es una **constante de
 compilación** de tipo `Dias` (no un field load) y se puede usar en cualquier expresión. El
-tamaño y el signo del enum son los de su tipo subyacente, y el codegen lo trata como un entero
-de ese ancho.
+tamaño y el signo del enum son los de su tipo subyacente; se comporta como un entero de ese
+ancho.
 
 - `var d : Dias = Dias.Lunes;` — sí.
 - `var d : Dias = 1;` — sí: un literal flexible adopta `Dias` si su valor cabe en el tipo subyacente.
@@ -598,8 +601,8 @@ newtype Stamp = Day;       // nominalmente distinto de Dias
 - Las declaraciones son **orden-independientes**: se puede usar un tipo antes de su declaración
   en el fichero, igual que los enums (`var x : Index = 1; type Index = u32;` compila).
 - El nombre es un nombre top-level normal: compite con variables/funciones/enums en el chequeo
-  de duplicados, no puede empezar por `__r2_` ni `_r2_` y no puede ser `main` (`'main' must be a
-  function`).
+  de duplicados, no puede ser `main` (`'main' must be a function`) y sigue las reglas de
+  nombres reservados del punto 9.1.
 
 **`type X = T` (alias transparente).** `X` no es un tipo nuevo: `X` es exactamente `T`. Mismo criterio que `char` → `i8`.
 
@@ -610,7 +613,7 @@ newtype Stamp = Day;       // nominalmente distinto de Dias
 
 **`newtype X = T` (tipo nominal).** `X` es un tipo distinto, con el mismo tamaño y signo que su
 representación física. Se comporta como un entero (o como un puntero, si la base es `ptr T`) de
-ese ancho para el codegen, pero mezclarlo con otros tipos sin `as` es error, igual que un enum.
+ese ancho, pero mezclarlo con otros tipos sin `as` es error, igual que un enum.
 
 - La base puede ser un entero concreto (`i8`…`u64`, `char`), un enum, un puntero (`ptr T`), un
   alias que acabe en uno de ellos, u otro newtype. `void`, los arrays, los slices, los structs y
@@ -703,7 +706,7 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
 
 | Forma | ¿Guarda los datos? | ¿Qué viaja en la variable o el parámetro? | `.len` |
 |---|---|---|---|
-| `arr a : T[N]` | Sí, en el stack o en memoria estática | — | constante, por dimensión |
+| `arr a : T[N]` | Sí, en memoria local o estática | — | constante, por dimensión |
 | `var s : T[]` (slice) | No | puntero a los datos + una longitud por dimensión | runtime |
 | `var v : T[N]...` local (vista) | No | puntero + longitud `i64` por cada dimensión `[]` | constante en las escritas, runtime en las `[]` |
 | parámetro `T[N]` | No viaja el array | solo el puntero plano al primer elemento hoja | constante, por dimensión |
@@ -726,7 +729,7 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
   - Los slices (`T[]`, `T[][]`, ...) se declaran con `var` y son descriptores normales, no
     vistas.
 - **Vistas**: `var v : T[N]...` con un tipo array (incluidas las formas mixtas `T[R][]`, ...)
-  declara una vista **local no propietaria**, como un parámetro de ese tipo: guarda en el stack
+  declara una vista **local no propietaria**, como un parámetro de ese tipo: guarda en memoria local
   un puntero y una longitud `i64` por cada dimensión `[]` (`8 * (1 + dinámicas)` bytes) y
   **nunca copia** datos.
   - Se inicializa o se asigna (`v = expr`) desde un array o slice del mismo rango y tipo hoja y
@@ -758,10 +761,10 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
   - No hay puntero-a-array: `ptr i32[2]` se interpreta como `ptr` a un array y se rechaza
     (`invalid pointer base type 'i32[2]'`); para un array de punteros se usan paréntesis, `(ptr
     i64)[2]`.
-  - El parser acepta como máximo 16 dimensiones en una especificación de tipo (`i32[1][1]...`);
+  - Se aceptan como máximo 16 dimensiones en una especificación de tipo (`i32[1][1]...`);
     excederlo reporta `type has too many dimensions (max 16)` y sigue consumiendo sin construir
     más niveles.
-- **Memoria**: los arrays `arr` locales viven en el stack y los globales en memoria estática;
+- **Memoria**: los arrays `arr` locales viven en memoria local y los globales en memoria estática;
   las vistas y los slices solo reservan su descriptor (puntero + longitudes) y apuntan a datos
   ajenos.
   - Los slices también pueden ser globales y `static`.
@@ -791,10 +794,11 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
     toma `máximo índice + 1` (también con multi-índice) y los valores anidados aportan sus
     longitudes.
   - En un `arr` cuyo tipo deja dimensiones como `[]`, cada nivel deduce su longitud del número
-    de elementos **directos** de su lista, así que `arr x : i32[3][] = {{1, 2}, {3, 4}, {5,
-    6}};` deduce `i32[3][2]` y `arr x : i32[][3] = {{1, 2, 3}, {4, 5, 6}};` deduce `i32[2][3]`;
-    las listas deben ser rectangulares en cada nivel (el primer elemento fija la forma y el
-    resto se comprueba como siempre).
+    de elementos **directos** de su lista.
+    - `arr x : i32[3][] = {{1, 2}, {3, 4}, {5, 6}};` deduce `i32[3][2]`.
+    - `arr x : i32[][3] = {{1, 2, 3}, {4, 5, 6}};` deduce `i32[2][3]`.
+    - Las listas deben ser rectangulares en cada nivel (el primer elemento fija la forma y el
+      resto se comprueba como siempre).
   - Un literal string en el `[]` hoja de `i8`/`u8` aporta `len + 1` bytes (`arr s : i8[] =
     "hola";` es `i8[5]`).
   - Un `{}` en un `[]` deduce longitud 0, que es error (`array size must be greater than zero`).
@@ -851,12 +855,14 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
   - b` (dos arrays/slices con el mismo tipo hoja) da la distancia en **elementos hoja** como
   `i64`.
   - `a + b` es error (`cannot add two pointers`).
-  - El resto de operadores no acepta arrays: no se puede asignar un array entero (`a = b` →
-    `cannot assign a value of type ...; arrays and slices must be modified element by element`;
-    la excepción es una **vista**, que se re-apunta con comprobación de dimensiones, ver
-    *Vistas*), ni usar `+=`, `++`/`--`, `-a`, `a * 2`, comparaciones o como condición (`operator
-    cannot be applied to a value of type ...` / `expression with resulting type ... is not valid
-    as a condition`).
+  - El resto de operadores no acepta arrays.
+    - No se puede asignar un array entero (`a = b` →
+      `cannot assign a value of type ...; arrays and slices must be modified element by element`);
+      la excepción es una **vista**, que se re-apunta con comprobación de dimensiones (ver
+      *Vistas*).
+    - Tampoco valen `+=`, `++`/`--`, `-a`, `a * 2`, comparaciones o usar el array como condición
+      (`operator cannot be applied to a value of type ...` / `expression with resulting type ...
+      is not valid as a condition`).
   - Se modifica elemento a elemento: `a[i] = ...`, `a[i] += ...`, `a[i]++`, `m[i][j] = ...`.
 - **Parámetros**: `fn f(v : T[])` recibe un slice de rango 1 (puntero + longitud) y `fn f(m :
   T[][])` un slice genérico de rango 2 (puntero plano al elemento hoja + una longitud por
@@ -868,25 +874,27 @@ descriptor (un puntero y longitudes) que describe datos de otro sitio.
     array las longitudes se toman de sus dimensiones (`sum(m)` con `m : i32[2][3]` pasa
     `&m[0][0]`, 2 y 3).
   - Un parámetro puede además **mezclar dimensiones escritas y `[]`** (`i32[R][]`, `i32[][C]`,
-    `i32[R][][C]`, ...): las escritas son **estáticas** (van en el tipo y se comprueban como en
-    un array, incluido el índice constante fuera de rango) y cada `[]` es una longitud
-    **runtime** que viaja en el descriptor tras el puntero, en orden (`sizeof` del tipo es el
-    del descriptor, `8 * (1 + dinámicas)`, o sea 16, 24, ...).
+    `i32[R][][C]`, ...).
+    - Las escritas son **estáticas** (van en el tipo y se comprueban como en un array, incluido
+      el índice constante fuera de rango).
+    - Cada `[]` es una longitud **runtime** que viaja en el descriptor tras el puntero, en orden.
+    - `sizeof` del tipo es el del descriptor, `8 * (1 + dinámicas)`, o sea 16, 24, ...
   - Un tipo con dimensiones mezcladas vale como parámetro y como tipo de retorno (`:
-    i32[2][3][]`); en `extern` sigue rechazado (`extern functions cannot take slice parameters`)
-    y un **local** de ese tipo con inicializador `{...}` es error (`an array type with '[]'
-    dimensions cannot be initialized with '{...}'`); un valor mixto se obtiene de otro
-    parámetro/array mediante una vista `var m : T[R][] = ...` (el punto 3.3, *Vistas*).
+    i32[2][3][]`), pero no en `extern` (`extern functions cannot take slice parameters`).
+  - Un **local** de ese tipo con inicializador `{...}` es error (`an array type with '[]'
+    dimensions cannot be initialized with '{...}'`).
+  - Un valor mixto se obtiene de otro parámetro/array mediante una vista `var m : T[R][] = ...`
+    (el punto 3.3, *Vistas*).
   - En la llamada cada `[]` acepta cualquier longitud, pero cada `[N]` exige exactamente `N` (`a
     parameter with some unsized dimensions requires an array or slice of the same rank and
     element type, with the same size in every sized dimension`).
   - `fn f(x : T[R][C])` recibe un array concreto de cualquier rango: se pasa únicamente el
     puntero plano al primer elemento hoja (no viaja ninguna longitud) y el array es modificable
-    desde dentro, como en C; en la llamada el argumento debe ser un array de **exactamente** ese
-    tipo (mismo elemento hoja y mismas dimensiones), así que cualquier otra cosa es error
-    (`argument type ... does not match parameter type ...; an array parameter requires an array
-    of exactly that length and element type`), incluidos un `ptr T`, un `T[]`, un `T[][]` o un
-    `T[M]…` distinto.
+    desde dentro, como en C.
+  - En la llamada el argumento debe ser un array de **exactamente** ese tipo (mismo elemento
+    hoja y mismas dimensiones); cualquier otra cosa es error (`argument type ... does not match
+    parameter type ...; an array parameter requires an array of exactly that length and element
+    type`), incluidos un `ptr T`, un `T[]`, un `T[][]` o un `T[M]…` distinto.
   - Dentro de la función `x.len`/`x[i].len` pliegan a las constantes de cada dimensión,
     `sizeof(x)`/`sizeof(x[i])` son los bytes de ese nivel y `x[i][j]` con índices constantes se
     comprueba igual que en un array local.
@@ -936,12 +944,12 @@ pub fn main () : i64 {
 
 - **Declaración**: `struct Nombre { ... }` / `union Nombre { ... }` solo a nivel top-level.
   - El nombre es obligatorio (`a top-level struct needs a name`), compite con
-    variables/funciones/tipos/enums en el chequeo de duplicados, no puede empezar por `__r2_` ni
-    `_r2_` y no puede ser `main` (`'main' must be a function`).
+    variables/funciones/tipos/enums en el chequeo de duplicados, no puede ser `main` (`'main'
+    must be a function`) y sigue las reglas de nombres reservados del punto 9.1.
   - Cada miembro es `campo : tipo;`, un **bitfield** `campo : tipo : ancho;` / `campo : uN;` /
     `campo : iN;` o una declaración anidada **anónima** `struct { ... }` / `union { ... }` (sus
     campos se aplanan dentro del padre, con los offsets sumados); una declaración anidada **con
-    nombre** se parsea pero sema la rechaza (`a named struct cannot be declared inside another
+    nombre** se acepta sintácticamente pero se rechaza (`a named struct cannot be declared inside another
     struct`).
   - Un struct/union vacío es error (`struct 'X' must have at least one field`) y un campo no
     puede contener al propio struct ni directa ni a través de arrays: `field 'x' has incomplete
@@ -998,7 +1006,7 @@ pub fn main () : i64 {
     zero-rellenan.
   - El zero-fill ocurre antes de los campos escritos, así que un campo puede leer el valor
     anterior del destino (`p = {.y = 5, .x = p.y} as P`).
-  - No hay inicializadores **posicionales**: mezclarlos con designados es error de parser
+  - No hay inicializadores **posicionales**: mezclarlos con designados es error
     (`cannot mix '.field = value', '[index] = value' and positional initializers`) y un `{...}`
     posicional sobre un struct es `positional '{...}' initializers are not valid for struct 'X';
     use '.field = value'`.
@@ -1034,14 +1042,14 @@ pub fn main () : i64 {
     de un tipo puntero: `p as ptr Punto`).
 - **Copia y paso**: `=`, el paso de argumentos y el `return` copian el struct **por valor**
   (bytes y padding); modificar la copia no afecta al original.
-  - Un struct de hasta 16 bytes viaja en 1 o 2 registros de 64 bits (parámetros `u64` y retorno
-    en `rax`/`rdx`); uno mayor se pasa por puntero a una copia (convención interna) y un retorno
-    grande usa sret, todo transparente en el lenguaje.
-  - `packed` no cambia la ABI (mismo criterio por tamaño) y los bitfields se copian como parte
+  - Un struct de hasta 16 bytes se pasa y se devuelve como un valor pequeño; uno mayor se pasa
+    por referencia a una copia y un retorno grande usa un puntero oculto, todo transparente en
+    el lenguaje.
+  - `packed` no cambia cómo se pasa un valor por tamaño y los bitfields se copian como parte
     de su holder.
   - No se puede asignar un array de structs entero (valen las reglas de arrays del punto 3.3) ni
     devolver un array.
-- **Memoria y `sizeof`**: un struct local vive en el stack, uno global/`static` en memoria
+- **Memoria y `sizeof`**: un struct local vive en memoria local, uno global/`static` en memoria
   estática.
   - Un global/`static` con inicializador **totalmente constante** (sin punteros, slices ni
     bitfields) se inicializa estáticamente como imagen de bytes; en caso contrario se escribe
@@ -1074,10 +1082,11 @@ pub fn main () : i64 {
   alias (`type A = Punto;`); no hay conversión implícita entre structs distintos ni con otros
   tipos.
   - El cast explícito entre punteros (`p as ptr Punto`, `p as ptr void`) sigue las reglas del
-    punto 3. **Limitación conocida**: un alias cuyo destino es un array de structs (`type SA =
-    S[2];`) falla con `array element type cannot be void`, porque los alias se resuelven antes
-    de que el struct tenga layout; se evita usando una variable/parámetro de tipo `S[2]` o
-    declarando el array con `arr`/`var` directamente.
+    punto 3.
+  - **Limitación conocida**: un alias cuyo destino es un array de structs (`type SA = S[2];`)
+    falla con `array element type cannot be void`, porque los alias se resuelven antes de que el
+    struct tenga layout; se evita usando una variable/parámetro de tipo `S[2]` o declarando el
+    array con `arr`/`var` directamente.
 
 ### 3.5 `const`
 
@@ -1098,7 +1107,7 @@ arr a : const i32[2] = {1, 2};  // array cuyos ELEMENTOS son const i32
     `T`”, igual que en C leído de derecha a izquierda.
   - Repetir el calificador (`const const T`) no es error: se colapsa.
   - La sintaxis antigua (`const var x : T`, `const arr a`, y `const` delante de un parámetro o
-    del tipo de retorno) ya no existe: es error de parser con el hint `write the type as 'var x
+    del tipo de retorno) ya no existe: es error con el aviso `write the type as 'var x
     : const T'`.
 - **Tipos que no admiten `const`**: `void`, `any` y una firma `fn(...)` desnuda son error al
   resolver el tipo (`'const' cannot be applied to type void; only object types can be const`).
@@ -1110,7 +1119,7 @@ arr a : const i32[2] = {1, 2};  // array cuyos ELEMENTOS son const i32
     y `const ptr fn(...)` (el puntero a función sí es un objeto).
 - **Inicialización obligatoria**: una `var`/`arr`/`static` cuyo tipo es const **necesita
   inicializador** (`const variable 'x' requires an initializer`, también para arrays); las
-  declaraciones `extern` y las importadas desde `.r2i` están exentas.
+  declaraciones `extern` y las importadas de otro módulo están exentas.
 - **Escrituras**: el tipo de un *lvalue* const es de solo lectura.
   - Se rechazan `x = ...`, `x += ...`, `x++`, `@p` con `p : ptr const T`, `p[i]` con `p : ptr
     const T`, un campo declarado `f : const T` (`s.f = ...`), y `q = ...` cuando `q : const ptr
@@ -1140,9 +1149,8 @@ arr a : const i32[2] = {1, 2};  // array cuyos ELEMENTOS son const i32
   i32` y una variable de ese tipo se puede llamar con cualquier `i32`.
   - El const **anidado** sí cuenta (`ptr const i32` en la firma es distinto de `ptr i32`).
   - En el cuerpo, el parámetro const sigue siendo de solo lectura.
-- **Interfaces**: el `.r2i` imprime el calificador tal cual (`pub var g : const i64;`, `items :
-  const i32[2]`, `q : const ptr i64`). La cabecera C lo traduce a C: `const int64_t f;`, `const
-  int32_t items[2];`, `const int64_t * p;` y `int64_t * const q;`.
+- **Interfaces**: el calificador forma parte de la interfaz pública del módulo y se traduce a
+  `const` de C en las cabeceras (`const int64_t * p;`, `int64_t * const q;`).
 - **`sizeof`/`alignof`**: aceptan `const T` (`sizeof(const i64)` es 8).
 
 ---
@@ -1166,7 +1174,7 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
     longitud runtime por dimensión.
   - El tamaño reservado es `sizeof(T)` para `new T` y `sizeof(T) * D1 * D2 * ...` en el resto.
   - Cada `[D]` es una expresión entera **runtime** (no hace falta que sea constante); una
-    dimensión vacía es error de parser (`expected the allocation size after '['`).
+    dimensión vacía es error (`expected the allocation size after '['`).
   - La memoria no se inicializa (semántica de `malloc`), así que su contenido es indefinido
     hasta que se escriba.
 - **Tipo base**: es un **átomo de tipo** (el punto 3), no una especificación con sufijos: el
@@ -1213,11 +1221,15 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
   **puntero de datos**, nunca el descriptor) o `NULL` (`free(NULL)` es válido); cualquier otra
   cosa es `'delete' requires a pointer or a slice, not T`.
   - Si `T` es una clase con `destroy`, el destructor se llama **antes** de `free`/del
-    deallocator, pero solo si el valor pasó por `init`: un `ptr Clase` que vino de `new Clase`
-    sin paréntesis (sin `init`), de un `malloc` casteado o de otro valor nunca construido se
-    libera **sin** llamar al destructor (el compilador sigue la procedencia del valor y suprime
-    esa llamada; lo mismo vale para `drop` y para la parte de destrucción de `reset`).
-  - Si el compilador no puede seguir la procedencia, se conserva el comportamiento por tipo.
+    deallocator, pero solo si el valor pasó por `init`.
+    - Un `ptr Clase` que vino de `new Clase` sin paréntesis (sin `init`), de un `malloc`
+      casteado o de otro valor nunca construido se libera **sin** llamar al destructor: el
+      compilador sigue la procedencia del valor y suprime esa llamada.
+    - Lo mismo vale para `drop` y para la parte de destrucción de `reset`.
+  - Si el compilador no puede seguir la procedencia, se conserva el comportamiento por tipo:
+    - con una clase polimórfica (con vtable), `drop`, `delete`, `reset` y la destrucción
+      automática despachan al destructor de la clase dinámica;
+    - con una clase sin vtable se usa el destructor del tipo estático.
   - Y no se comprueba `NULL` en runtime (un `delete p` con `p == NULL` y destructor peta; sin
     destructor, `free(NULL)` sigue siendo válido).
   - Un `delete` de un slice de clases **no** destruye los elementos: solo libera la memoria
@@ -1247,13 +1259,13 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
     error y hay que usar `delete(deallocator) p;`.
   - `drop`/`reset` (el punto 3.7) son las formas explícitas de destruir sin liberar y de
     reinicializar.
-  - Liberar un slice que apunta al stack, liberar dos veces, usar memoria tras `delete` o
-    destruir dos veces es comportamiento indefinido (el punto 12).
-- **Marcadores de propiedad**: en parámetros `extern` (y en las interfaces `.r2i`, que usan la
-  misma sintaxis), y en los retornos de funciones `pub`/`export`, el tipo puede llevar `borrow`,
-  `consume` u `own` justo antes del nivel de puntero al que se aplica: `consume ptr T` significa
-  que la callee libera el puntero pasado, `ptr consume T` que libera `*p` y `&consume T` que
-  libera el referente;
+  - Liberar un slice que apunta a memoria local, liberar dos veces, usar memoria tras `delete`
+    o destruir dos veces es comportamiento indefinido (el punto 12).
+- **Marcadores de propiedad**: en parámetros `extern`, en las interfaces públicas de los
+  módulos y en los retornos de funciones `pub`/`export`, el tipo puede llevar `borrow`,
+  `consume` u `own` justo antes del nivel de puntero al que se aplica.
+  - `consume ptr T` significa que la callee libera el puntero pasado; `ptr consume T` que
+    libera `*p`; y `&consume T` que libera el referente.
   - `borrow` significa que la callee no retiene el valor.
   - En retornos: `own ptr T` transfiere la propiedad del puntero devuelto y `ptr own T` la de su
     pointee (al morir el valor devuelto se libera el pointee, p. ej. `ptr own ptr T`).
@@ -1270,6 +1282,8 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
   - `own(fn)` en un parámetro de una función con cuerpo significa que en el último uso de ese
     valor se llama a `fn` (el compilador lo inserta; si el cuerpo ya lo liberó con una callee
     `consume`, no inserta nada);
+  - un parámetro `own`/`own(fn)` que no llega a usarse se libera al salir de la función, salvo
+    que el cuerpo lo devuelva o lo transfiera a otro dueño;
   - `own` a secas en un parámetro infiere el liberador por el tipo (clase con destructor →
     destruir y liberar, el resto de punteros → el deallocator por defecto) y es error si el tipo
     no encaja con ninguna de las dos.
@@ -1335,9 +1349,10 @@ class Vec {
   - El nombre es obligatorio y compite con structs, uniones, enums, tipos, variables y
     funciones.
   - La base opcional debe ser una clase y no puede formar ciclos (ver «Herencia de clases»).
-  - Una clase es un tipo `TK_CLASS` con el mismo layout y la misma ABI que un struct: admite
-    campos con tipo, bitfields, structs anidados, `sizeof`, `alignof`, copia por valor,
-    punteros, arrays y un `init` opcional.
+  - Una clase tiene la misma representación en memoria y en la interfaz con C que un struct:
+    admite campos con tipo,
+    bitfields, structs anidados, `sizeof`, `alignof`, copia por valor, punteros, arrays y un
+    `init` opcional.
   - Debe tener al menos un campo (`class 'X' must have at least one field`).
   - Los literales `{.campo = valor}` y `{...} as Clase` están **prohibidos** para clases (el
     punto 3.7).
@@ -1355,7 +1370,7 @@ class Vec {
   self;` al final del cuerpo y convierte los `return;` explícitos en `return self;`.
   - Así `c.m().n()` encadena llamadas.
   - No aplica a operadores (`op`), ni a `init`/`destroy`, ni a funciones asociadas sin `self`.
-  - La firma que se escribe en el `.r2i` y en el header C/C++ es `ptr Clase`, no `void`.
+  - La firma pública (y la de la cabecera C/C++) es `ptr Clase`, no `void`.
 - **Inicializador `init`**: se declara dentro de la clase **sin** `fn` y **sin** tipo de
   retorno: `init (self, ...) { ... }`.
   - `self` es obligatorio y debe ser el primer parámetro; puede haber varias `init` en la clase
@@ -1387,11 +1402,13 @@ class Vec {
 - **Operadores `op`**: dentro de la clase, `op` seguido de un operador declara una sobrecarga.
   - Es contextual, no una keyword: fuera del cuerpo de una clase `op` sigue siendo un
     identificador normal.
-  - Formas: binaria `op + (self, b : C) : C { ... }`, unaria `op - (self) : C { ... }` (la
-    aridad distingue el binario del unario) y `op [] (self, i : i64, j : i64) : ptr T { ... }`,
-    más las formas especiales `op = (self, b : C) : void { ... }` (asignación de copia), los
-    compuestos `op += (self, b) : void { ... }` (también `-=`, `*=`, `/=`, `%=`, `&=`, `|=`,
-    `^=`, `<<=`, `>>=`) y `op ++ (self) : void` / `op -- (self) : void`.
+  - Formas:
+    - Binaria `op + (self, b : C) : C { ... }`, unaria `op - (self) : C { ... }` (la aridad
+      distingue el binario del unario) y `op [] (self, i : i64, j : i64) : ptr T { ... }`.
+    - Asignación de copia `op = (self, b : C) : void { ... }`.
+    - Compuestos `op += (self, b) : void { ... }` (también `-=`, `*=`, `/=`, `%=`, `&=`, `|=`,
+      `^=`, `<<=`, `>>=`).
+    - Incremento/decremento `op ++ (self) : void` / `op -- (self) : void`.
   - Se admiten `+ - * / % == != < <= > >= & | ^ << >>` binarios, `- ! ~` unarios, `=`, los
     compuestos, `++`/`--` unarios y `[]` con uno o más índices **enteros** (también enums).
   - `self` es el primer parámetro, implícito `ptr C`; no hay defaults, variádicos ni parámetros
@@ -1423,10 +1440,6 @@ class Vec {
     `native indexing takes a single index; use 'a[i][j]'`.
   - No hay sobrecarga de `&&`/`||`/`?:`; tampoco se puede llamar al operador por nombre ni
     usarlo como valor (`c.add` solo encuentra un método normal llamado `add`, si existe).
-  - El mangling es `_r2_o_<mod>_<lenC><C>_<canon>` (`add`, `sub`, `neg`, `index`, `assign`,
-    `add_assign`, `inc`, ...), distinto de los métodos `_r2_m_...`; cuando el operador (o
-    `init`) está sobrecargado en la clase, el símbolo añade `_<firma>` como las funciones
-    (`_r2_o_..._add_2pCVCV`), y en IR se llama `C::op$<canon>`.
 - **Asignación `op =`**: `op = (self, b : C) : void` define la copia del valor.
   - Si existe, `a = b` (con `a` un valor clase y `b` convertiblable al tipo del parámetro) se
     traduce en una llamada normal con el receptor `$a`: variables, campos (`s.c = b`), elementos
@@ -1533,7 +1546,7 @@ class Vec {
   - `Clase::m(args)` siempre vale como llamada directa; para un método con `self` hay que pasar
     el receptor explícitamente (`Caja::add($c, 4)`).
   - El `init` no se llama directamente (ver arriba); `Clase(args)` es la única forma de
-    construirlo en stack.
+    construir un valor local de la clase.
 - **`priv`**: `priv fn m(...)` es visible solo desde métodos de la misma clase (cualquier
   instancia). Desde fuera, una llamada `p.m()`, `Clase::m(...)` o el uso de `Clase::m` como
   valor es error (`method 'Clase::m' is private`). `priv` vale también para funciones asociadas.
@@ -1553,7 +1566,7 @@ class Vec {
   - `export class` además sale en el header C: `struct C {...}` en C y una `class C` en C++ con
     métodos inline;
   - `init` se expone como constructor y `destroy` como método `destroy()` (nunca como
-    destructor, porque eso cambiaría la ABI en C++), las comparaciones/`!` devuelven `bool`, `op
+    destructor, porque eso cambiaría el comportamiento en C++), las comparaciones/`!` devuelven `bool`, `op
     =`/los compuestos/`++`/`--` se exponen como `operator=`, `operator+=`, `operator++`, ... (el
     `++`/`--` de R2 es de sentencia; en C++ queda como prefijo) y un `op []` con varios índices
     como `index`.
@@ -1613,10 +1626,11 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
     `alignof`, copia por valor y comparación por campos los incluyen.
   - Un campo con el mismo nombre que uno de la base es error (`duplicate field 'x'`).
   - Si la cadena de herencia tiene algún método `virtual`, la clase lleva un puntero oculto de
-    vtable de 8 bytes en el offset 0; una clase sin virtuales conserva el layout de struct.
-  - Si la base no tiene vtable y la derivada introduce uno, la parte de la base queda en el
-    offset 8; el compilador ajusta los punteros al convertir `ptr D` en `ptr B` y al usar
-    `super`.
+    vtable (`vptr`) de 8 bytes; una clase sin virtuales conserva el layout de struct.
+  - La primera clase de la cadena que introduce virtuales coloca su `vptr` tras los campos de su
+    base, alineado a 8; las derivadas lo heredan en ese mismo offset.
+  - La parte de la base queda siempre en el offset 0, así que convertir `ptr D` en `ptr B` no
+    desplaza la dirección.
 - **Miembros heredados**: la derivada hereda campos, métodos, operadores (`op`, `op =`,
   `op []`, ...), `init` y `destroy`.
   - Un método de la derivada con la misma firma que uno virtual de la base lo sobrescribe
@@ -1643,10 +1657,17 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
   - Dentro de `init`, `super(args)` llama al `init` de la base sobre la parte base de `self`
     y sobrecarga igual que `Clase(args)` (solo puede aparecer en un `init`; en otro sitio es
     `'super(...)' is only valid inside an initializer`).
-  - Si la derivada declara `init` y no escribe `super(...)`, se llama automáticamente al
-    `init` de la base si se puede invocar sin argumentos (contando valores por defecto); si
-    exige argumentos es error (`the initializer of class 'D' must call 'super(...)' because
-    the initializer of 'B' requires arguments`).
+  - `super(args)` puede aparecer en cualquier sentencia del `init`, no solo al principio; cuenta
+    como llamada explícita si está garantizado en todos los caminos (por ejemplo en las dos
+    ramas de un `if`/`else` o dentro de un bloque).
+  - Si la derivada declara `init` y no escribe `super(...)` en ningún sitio, se inyecta
+    automáticamente un `super()` al principio del cuerpo si la base se puede invocar sin
+    argumentos (contando valores por defecto).
+  - Si la base exige argumentos y no hay `super(...)`, es error (`the initializer of class 'D'
+    must call 'super(...)' because the initializer of 'B' requires arguments`).
+  - Si hay algún `super(...)` en el cuerpo pero no está garantizado en todos los caminos, es
+    error (`the initializer of class 'D' must call 'super(...)' on every path`) y no se inyecta
+    ningún `super()`.
   - Si la base no tiene `init`, no se llama nada; si la derivada no declara `init`, hereda los
     `init` de la base (seleccionados por sobrecarga).
   - Si `super(...)` se usa sobre una base sin `init` es error (`base class 'B' has no
@@ -1654,15 +1675,24 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
   - La construcción en un destino fresco (`var`, global, `static`, `new`, `reset`, retorno)
     inicializa el `vptr` de la clase derivada y pasa la dirección correcta al `init`
     heredado.
+  - Con vtable, cada `init` fija al entrar la vtable de su clase: una llamada virtual dentro del
+    `init` de la base despacha a la base, no a la derivada.
+  - Tras volver de `super(args)`, el `init` derivado restaura la vtable de la derivada antes de
+    continuar su cuerpo; si la derivada no declara `init` y usa el heredado, la construcción
+    deja igualmente la vtable de la derivada.
 - **Destrucción**: derivada y base se destruyen en orden inverso a la construcción.
   - El `destroy` de la derivada ejecuta su cuerpo y después llama al `destroy` de la base;
     con varios niveles la cadena se recorre de abajo arriba.
+  - Con vtable, cada `destroy` fija al entrar la vtable de su clase; al encadenar al `destroy`
+    de la base, esta recupera su vtable, así que una llamada virtual dentro del `destroy` de la
+    base despacha a la base, no a la derivada.
   - Si la derivada no declara `destroy`, hereda el de la base (con el ajuste de puntero que
     corresponda).
   - Un `destroy` que no toma `self` no puede destruir una base cuyo `destroy` sí lo toma
     (`destructor of class 'D' needs 'self' to destroy base class 'B'`).
   - `drop`, `delete`, `reset` y la destrucción automática usan la cadena completa, también en
-    clases importadas.
+    clases importadas; con un tipo estático polimórfico (con vtable) despachan al destructor de
+    la clase dinámica (el punto 3.6).
 - **`super`**: solo existe dentro de métodos, `init` y `destroy` con `self` de una clase
   derivada.
   - `super` como expresión tiene tipo `ptr Base` y apunta a la parte base de `self`
@@ -1677,30 +1707,39 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
   - Un valor de clase derivada no se convierte implícitamente en valor de la clase base; solo
     los punteros son polimórficos.
 - **Exportación e imports**: `pub class`/`export class` conservan base, `virtual` y los
-  métodos necesarios en el `.r2i`; el header C/C++ aplana los campos y métodos heredados y
-  expone el campo oculto del `vptr` para conservar el layout.
+  métodos necesarios en la interfaz pública del módulo y en la cabecera C/C++; la cabecera
+  aplana los campos y métodos heredados y expone el campo oculto de la tabla virtual para
+  conservar el layout.
 
 ### 3.8 La vida de un valor propio: destrucción automática y `defer`
 
-Esta sección explica el **cuándo** se destruye un valor; la referencia completa de formas está
+> **Idea clave:** un valor **propio** tiene un dueño que lo destruye en su último uso; un valor
+> **prestado** nunca se destruye en la callee.
+
+Este punto explica el **cuándo** se destruye un valor; la referencia completa de formas está
 en el punto 3.6 (`new`/`delete`), el punto 3.7 (`init`/`destroy`/`drop`/`reset`) y el punto 6
 (`defer`).
 
-Piensa en cada valor que ocupa memoria dinámica —o una clase recién construida— como algo con un
-**dueño**. El compilador sigue los valores **propios**: los que nacen de `new`, de una
-construcción `Clase(...)` y de los retornos y out-parámetros marcados `own` (el punto 3.6,
-*Marcadores de propiedad*). Un parámetro llega **prestado** salvo que su tipo lleve
-`own`/`consume` (el punto 3.6, *Marcadores de propiedad*): puedes leerlo, pero no destruirlo tú
-(un `drop`/`delete` sobre un parámetro es error); quien lo destruye, si acaso, es el dueño. La
-regla es siempre la misma: **el dueño destruye el valor; un prestado, nunca**.
+**Dueño y prestado**
 
-**La destrucción automática corre en el último uso, no al salir del scope.** El compilador
-analiza dónde se usa cada identidad y, si puede demostrar que tras un punto ya no queda ningún
-handle vivo, inserta la destrucción justo ahí. Si el valor es un `ptr Clase` de un `new`,
-destruye **y libera**; si es un valor `Clase` en el stack, solo destruye (no hay memoria que
-liberar); si es un puntero o slice propio sin clase, libera. Las copias por valor de una clase y
-los alias de puntero cuentan como handles de la misma identidad: hay un solo `destroy`, tras
-morir el último handle.
+- Los valores **propios** nacen de `new`, de una construcción `Clase(...)` y de los retornos y
+  out-parámetros marcados `own` (el punto 3.6, *Marcadores de propiedad*).
+- Un parámetro llega **prestado** salvo que su tipo lleve `own`/`consume` (el punto 3.6): puedes
+  leerlo, pero no destruirlo tú (un `drop`/`delete` sobre un parámetro es error).
+- La regla es siempre la misma: **el dueño destruye el valor; un prestado, nunca**.
+
+**Cuándo corre la destrucción automática**
+
+- Corre en el **último uso**, no al salir del scope: si tras un punto ya no queda ningún handle
+  vivo, la destrucción se inserta justo ahí.
+- Las copias por valor de una clase y los alias de puntero cuentan como handles de la misma
+  identidad: hay un solo `destroy`, tras morir el último handle.
+
+| Valor propio | Al morir se... |
+|---|---|
+| `ptr Clase` de un `new` | destruye **y libera** |
+| valor `Clase` local | solo destruye (no hay memoria que liberar) |
+| puntero o slice propio sin clase | libera |
 
 Para verlo —y comprobar el orden de ejecución—, los ejemplos usan un contador global
 `destruidas` al que cada `destroy` suma el `x` de su caja (el truco es solo hacer observable
@@ -1729,11 +1768,14 @@ Tras `c.x` el compilador ya no necesita `c`, así que inserta su `destroy` ahí:
 5, luego 100, y el programa devuelve `5 + 105` = **110**. Si `c` se volviera a usar más abajo,
 la destrucción se movería a ese uso posterior: el análisis busca el último, no el primero.
 
-¿Y si el compilador **no puede** seguir un valor —escapa a un `extern` sin marcador, a una
-llamada indirecta o a un contenedor que no rastrea—? Entonces no inserta nada: es una fuga
-segura (nunca una doble liberación) y emite un aviso en la línea de nacimiento del valor,
-silenciable dando a la variable un nombre con `_` inicial. `--leak-report` añade los «no
-probado» y los `defer (x)` que nunca disparan (el punto 6).
+**Cuando el valor escapa**
+
+- Si el valor escapa (a un `extern` sin marcador, a una llamada indirecta o a un contenedor que
+  no rastrea), no se inserta destrucción: es una fuga segura (nunca una doble liberación).
+- Se emite un aviso en la línea de nacimiento del valor, silenciable dando a la variable un
+  nombre con `_` inicial.
+- La opción `--leak-report` (el punto 16) añade los avisos de valores «no probados» y de
+  `defer (x)` que nunca disparan (el punto 6).
 
 | Quiero... | Escribo | ¿Libera la memoria? |
 |-----------|---------|----------------------|
@@ -1744,10 +1786,14 @@ probado» y los `defer (x)` que nunca disparan (el punto 6).
 | destruir al salir de este bloque, sí o sí | `defer drop x;` | no |
 | correr código justo cuando muere `x` | `defer (x) ...` | lo que haga el cuerpo |
 
-**`defer` a secas corre al salir del scope** —en un `return`, un `break`, un `continue` o al
-llegar al final—, en orden LIFO si hay varios, y **después de evaluar el `return`**: el valor
-devuelto se calcula primero y la limpieza después. Por eso es el sitio para lo que debe pasar
-siempre al salir (cerrar, soltar, registrar), aunque el camino sea una excepción de control:
+**`defer` a secas corre al salir del scope**
+
+- Se ejecuta en un `return`, un `break`, un `continue` o al llegar al final.
+- Varios `defer` corren en orden LIFO.
+- Corre **después de evaluar el `return`**: el valor devuelto se calcula primero y la limpieza
+  después.
+- Por eso es el sitio para lo que debe pasar siempre al salir (cerrar, soltar, registrar),
+  aunque el camino sea una salida de control.
 
 ```r2
 fn f () : i64 {
@@ -1761,14 +1807,17 @@ pub fn main () : i64 {
 }
 ```
 
-El cuerpo de un `defer` no puede contener `return` ni otro `defer`.
-`break` y `continue` solo pueden salir de bucles abiertos dentro del propio cuerpo,
-y `switch` sí está permitido (el punto 6).
+- El cuerpo de un `defer` no puede contener `return` ni otro `defer`.
+- `break` y `continue` solo pueden salir de bucles abiertos dentro del propio cuerpo; `switch`
+  sí está permitido (el punto 6).
 
-**`defer (x)` corre cuando muere el valor de `x`, no al salir del bloque.** Es tres cosas a la
-vez: adelanta la destrucción automática a un punto que eliges, corre *tu* código en ese momento
-y es por identidad —todos los alias y copias cuentan, así que dispara una sola vez, cuando muere
-el último handle (también por iteración, en bucles):
+**`defer (x)` corre cuando muere el valor de `x`, no al salir del bloque.** Hace tres cosas a la
+vez:
+
+- adelanta la destrucción automática a un punto que eliges;
+- corre *tu* código en ese momento;
+- es por identidad: todos los alias y copias cuentan, así que dispara una sola vez, cuando muere
+  el último handle (también por iteración, en bucles).
 
 ```r2
 pub fn main () : i64 {
@@ -1781,13 +1830,14 @@ pub fn main () : i64 {
 }
 ```
 
-Fíjate en el orden de la reasignación: **primero tu cuerpo, después la destrucción automática**
-de la identidad que muere. Si el cuerpo ya libera el valor (un `free(x)`, una callee `consume`,
-un `drop x`), el compilador no inserta además la destrucción automática de esa identidad, para
-no destruir dos veces. Si no puede demostrar el punto de muerte, no inserta nada (la fuga segura
-de antes). Las restricciones de forma —`x` debe ser una local/parámetro o una celda suya, el
-cuerpo solo puede usar `x` y globales, qué pasa con parámetros prestados y con funciones `pub`
-que devuelven el valor— son la referencia del punto 6.
+- En una reasignación, **primero corre tu cuerpo y después la destrucción automática** de la
+  identidad que muere.
+- Si el cuerpo ya libera el valor (`free(x)`, una callee `consume`, un `drop x`), no se añade
+  además la destrucción automática de esa identidad.
+- Si no se puede demostrar el punto de muerte, no se añade nada (la fuga segura de antes).
+- Restricciones de forma: `x` debe ser una local/parámetro o una celda suya, y el cuerpo solo
+  puede usar `x`, globales y sus propias locales. Los casos de parámetros prestados y de
+  funciones `pub` que devuelven el valor están en el punto 6.
 
 - **`delete x` y `reset x(v)` también disparan el `defer (x)`.** Las dos matan la identidad de
   `x`: el cuerpo corre antes del `destroy` y del `free` que ya hacen esas sentencias (cuerpo →
@@ -1805,18 +1855,20 @@ que devuelven el valor— son la referencia del punto 6.
     siempre: el dueño destruye; un prestado, nunca).
   - Con slices el caso es distinto: un `defer (s)` sobre un parámetro slice devuelto no
     propaga su cuerpo al llamador (ver «Límites del análisis de destrucción»).
-- **Un alias de slice es la misma identidad que su dueño.** Devolver un slice que llegó
-  como parámetro, o copiar su descriptor a otra variable, no crea una segunda vida para
-  los datos ni para los elementos: leer o borrar elementos a través del alias actúa
-  sobre los mismos elementos, el cuerpo de un `defer (s)` del dueño dispara una sola
-  vez, y los datos se liberan una sola vez (al morir el dueño o al borrar el alias,
-  igual que con un puntero devuelto).
+- **Un alias de slice es la misma identidad que su dueño.** Devolver un slice que llegó como
+  parámetro, o copiar su descriptor a otra variable, no crea una segunda vida para los datos ni
+  para los elementos.
+  - Leer o borrar elementos a través del alias actúa sobre los mismos elementos.
+  - El cuerpo de un `defer (s)` del dueño dispara una sola vez y los datos se liberan una sola
+    vez (al morir el dueño o al borrar el alias, igual que con un puntero devuelto).
 
-¿Y los valores que viven hasta el final del programa? Los `defer` top-level, las globales
-`const` públicas, las `static` y los módulos importados se destruyen una vez, al salir el
-programa (también si este termina con `exit()`), en el orden descrito en el punto 6. Una
-global privada sigue la misma regla, aunque nadie la toque después de su inicializador:
-no muere al terminar los inits, sino al salir el programa.
+**Valores que viven hasta el final del programa**
+
+- Los `defer` top-level, las globales `const` públicas, las `static` y los módulos importados se
+  destruyen una vez al salir el programa (también si termina con `exit()`), en el orden
+  descrito en el punto 6.
+- Una global privada sigue la misma regla, aunque nadie la toque después de su inicializador:
+  no muere al terminar los inits, sino al salir el programa.
 
 ```r2
 import "core";
@@ -1836,12 +1888,12 @@ pub fn main () : i64 {
     apunta…), no inserta la destrucción: liberarlo queda en manos del usuario.
   - La regla aplica a globales y a `static`; el valor nuevo debe ser propio (un `new`, una
     construcción o un retorno `own`).
-  - Lo mismo rige al sobrescribir un campo o un elemento de un agregado global (struct,
-    array o slice) cuando el análisis puede probar qué slot se sobrescribe: el valor
-    anterior de ese slot se destruye y libera antes de la asignación, y el barrido de fin
-    de programa sigue destruyendo el valor final. Si el slot no es probado (índice
-    dinámico no trazado a la misma expresión sin cambios intermedios, por ejemplo), el
-    valor anterior se fuga de forma segura y no se destruye.
+  - Lo mismo rige al sobrescribir un campo o un elemento de un agregado global (struct, array o
+    slice) cuando el análisis puede probar qué slot se sobrescribe.
+    - El valor anterior de ese slot se destruye y libera antes de la asignación, y el barrido de
+      fin de programa sigue destruyendo el valor final.
+    - Si el slot no es probado (índice dinámico no trazado a la misma expresión sin cambios
+      intermedios, por ejemplo), el valor anterior se fuga de forma segura y no se destruye.
 
 ```r2
 import "core";
@@ -1860,13 +1912,12 @@ al alcanzarlos degrada sin romper el programa (nunca destruye dos veces):
 - **Función demasiado grande**: avisa con el mensaje literal `function 'main' is too large
   for destruction analysis; automatic destruction skipped` y no inserta destrucción
   automática en esa función.
-- **Más de 64 celdas rastreadas a la vez** (campos y elementos que el análisis sigue como
-  identidades): las que exceden el tope se tratan como escapadas y no probadas, así que
-  ese valor no recibe destrucción automática y puede avisar como escape (con
-  `--leak-report`, como no probado).
-- **Más de 16 destinos posibles en una llamada indirecta**: si un mismo puntero a función
-  puede apuntar a más de 16 funciones, la llamada se trata como opaca que escapa: el
-  argumento no se libera automáticamente y puede avisar como escape por llamada indirecta.
+- **Más de 64 campos o elementos rastreados a la vez**: los que exceden el tope se tratan como
+  escapados y no probados, así que ese valor no recibe destrucción automática y puede avisar
+  como escape (o como no probado con `--leak-report`).
+- **Llamada indirecta con más de 16 funciones posibles**: la llamada se trata como opaca que
+  escapa; el argumento no se libera automáticamente y puede avisar como escape por llamada
+  indirecta.
 - **Valores unidos en bifurcaciones**: cuando dos valores propios distintos se unen en un
   punto común (un ternario o las ramas de un `if`, por ejemplo), el análisis no puede seguir
   cuál de los dos llega y ambos escapan sin destrucción automática. Esos escapes no avisan
@@ -1914,13 +1965,13 @@ al alcanzarlos degrada sin romper el programa (nunca destruye dos veces):
     queda sin destrucción de módulo (fuga segura, nunca una doble liberación).
   - Los campos de clase por valor en structs y arrays globales se destruyen siempre
     al salir, aunque no se haya podido seguir su asignación.
-- **Tope de iteraciones de resúmenes**: avisa con el mensaje literal `effect summary
+- **Demasiados efectos encadenados**: avisa con el mensaje literal `effect summary
   iteration limit reached; automatic destruction may be incomplete` y conserva los últimos
   efectos inferidos (degrada a fugas seguras o avisos de contrato incorrectos, nunca a
   dobles destrucciones).
-- **Identidades agotadas**: avisa con el mensaje literal `ownership analysis ran out of
-  identities; automatic destruction skipped for some values` cuando se acaba la tabla de
-  identidades del análisis; los valores siguientes no reciben destrucción automática.
+- **Demasiados valores propios**: avisa con el mensaje literal `ownership analysis ran out of
+  identities; automatic destruction skipped for some values`; los valores siguientes no
+  reciben destrucción automática.
 
 ---
 
@@ -1950,37 +2001,46 @@ De mayor a menor precedencia. Todos los binarios son asociativos por la izquierd
 | 1.5 | `cond ? a : b` | tipo unificado de las ramas (ver el punto 5) |
 | 1 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | tipo del LHS |
 
-Cuando el operando izquierdo es un **valor** de clase, `a + b`, `-a`, `a == b`, `a[i]`, etc.
-pueden resolverse a un `op` de esa clase (el punto 3.7); la precedencia y la asociatividad no
-cambian. `a[i, j]` solo vale para un `op []` de clase: arrays, slices y punteros nativos siguen
-tomando un único índice (`a[i][j]`).
-
-Los compuestos (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) son tokens
-propios, no `+` seguido de `=`; `<<=`/`>>=` son tokens de tres caracteres. Para valores no clase
-`x OP= e` es exactamente `x = x OP e` (misma precedencia de asignación y misma asociatividad por
-la derecha); sobre un valor de clase llama a `op OP=` si existe y, si no, se desazucara igual
-(el punto 3.7).
-
-El ternario `cond ? a : b` se sitúa entre `||` y la asignación: `x = c ? a : b` es `x = (c ? a :
-b)`, `c ? a : b = x` es `(c ? a : b) = x` y las condiciones/ramas admiten cualquier expresión de
-mayor precedencia sin paréntesis. La rama `else` se reanaliza a la precedencia del ternario, así
-que `a ? b : c ? d : e` es `a ? b : (c ? d : e)` (asociativo por la derecha) y una rama `then`
-puede contener otro ternario sin paréntesis: `a ? b ? c : d : e` es `a ? (b ? c : d) : e`.
-
-La indexación es postfija y se encadena por la izquierda (`p[i][j]` es `(p[i])[j]`). La llamada
-`expr "(" args ")"` también es postfija y se encadena igual: `table[i](x)`, `s.cb()`, `(c ? f :
-g)(x)`, `pick(1)(3, 4)` (el punto 8.2).
-El unario tiene la precedencia más alta tras la indexación y su operando es otro unario: `-x + y` es `(-x) + y`, y `- -x` / `@$x` están permitidos.
-`sizeof`, `alignof` y `offsetof` van a la misma altura que el unario, pero su operando
-(`offsetof(T, campo)` es una forma propia con un tipo y una ruta de campos) no es una expresión
-cualquiera: `sizeof`/`alignof` admiten un tipo o una expresión "cerrada" (una variable, una
-desreferencia `@p`, una indexación `p[i]`, un campo `p.y` o un literal string), así que
-`sizeof(i64)`, `sizeof(x)`, `sizeof(@p)`, `sizeof(p[0])`, `alignof(p.y)` y `sizeof("abc")` valen
-y `sizeof($x)` o `sizeof(1 + 2)` son error.
-El cast está justo debajo del unario y por encima de todos los binarios (como en Rust: `unary > as > *`):
-`-x as i64` es `(-x) as i64`, `1 as i64 + 2` es `(1 as i64) + 2`, `1 + 2 as u64` es `1 + (2 as u64)`.
-Se encadena por la izquierda: `x as i64 as u64` es `(x as i64) as u64`. Los paréntesis fuerzan otro agrupamiento: `(1 + 2) as i64`.
-Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y `$x as ptr i64` es `($x) as ptr i64`.
+- **Valores de clase**: si el operando izquierdo es un **valor** de clase, `a + b`, `-a`,
+  `a == b`, `a[i]`, etc. pueden resolverse a un `op` de esa clase (el punto 3.7). La precedencia
+  y la asociatividad no cambian.
+  - `a[i, j]` solo vale para un `op []` de clase: arrays, slices y punteros nativos siguen
+    tomando un único índice (`a[i][j]`).
+- **Compuestos**: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` son tokens
+  propios, no `+` seguido de `=`; `<<=`/`>>=` son tokens de tres caracteres.
+  - Para valores no clase, `x OP= e` es exactamente `x = x OP e` (misma precedencia de
+    asignación y misma asociatividad por la derecha).
+  - Sobre un valor de clase llama a `op OP=` si existe y, si no, se desazucara igual (el punto
+    3.7).
+- **Ternario**: `cond ? a : b` se sitúa entre `||` y la asignación.
+  - `x = c ? a : b` es `x = (c ? a : b)`; `c ? a : b = x` es `(c ? a : b) = x`.
+  - Las condiciones y ramas admiten cualquier expresión de mayor precedencia sin paréntesis.
+  - La rama `else` se analiza a la precedencia del ternario, así que `a ? b : c ? d : e` es
+    `a ? b : (c ? d : e)` (asociativo por la derecha).
+  - Una rama `then` puede contener otro ternario sin paréntesis: `a ? b ? c : d : e` es
+    `a ? (b ? c : d) : e`.
+- **Indexación y llamada**: son postfijas y se encadenan por la izquierda.
+  - `p[i][j]` es `(p[i])[j]`.
+  - Una llamada `expr "(" args ")"` se encadena igual: `table[i](x)`, `s.cb()`,
+    `(c ? f : g)(x)`, `pick(1)(3, 4)` (el punto 8.2).
+- **Unario y prefijos**: el unario tiene la precedencia más alta tras la indexación y su
+  operando es otro unario.
+  - `-x + y` es `(-x) + y`; `- -x` y `@$x` están permitidos.
+  - `sizeof`, `alignof` y `offsetof` van a la misma altura que el unario, pero su operando no es
+    una expresión cualquiera.
+  - `sizeof`/`alignof` admiten un tipo o una expresión «cerrada»: una variable, una
+    desreferencia `@p`, una indexación `p[i]`, un campo `p.y` o un literal string.
+  - Por eso `sizeof(i64)`, `sizeof(x)`, `sizeof(@p)`, `sizeof(p[0])`, `alignof(p.y)` y
+    `sizeof("abc")` valen, y `sizeof($x)` o `sizeof(1 + 2)` son error.
+  - `offsetof(T, campo)` es una forma propia con un tipo y una ruta de campos.
+- **Cast `as`**: está justo debajo del unario y por encima de todos los binarios (como en Rust:
+  `unary > as > *`).
+  - `-x as i64` es `(-x) as i64`; `1 as i64 + 2` es `(1 as i64) + 2`; `1 + 2 as u64` es
+    `1 + (2 as u64)`.
+  - Se encadena por la izquierda: `x as i64 as u64` es `(x as i64) as u64`.
+  - Los paréntesis fuerzan otro agrupamiento: `(1 + 2) as i64`.
+  - Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
+    `$x as ptr i64` es `($x) as ptr i64`.
 
 ---
 
@@ -2082,11 +2142,12 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   **flexible** `i64`.
   - `alignof(i32)` = 4, `alignof(ptr i64)` = 8, `alignof('a')` = 1, `alignof("abc")` = 1.
   - De un **array** da la alineación de su elemento hoja (`alignof(i32[4])` = 4,
-    `alignof(u16[3])` = 2, `alignof((ptr i64)[2])` = 8); de un **slice** da siempre **8**,
-    porque el descriptor contiene un puntero (`alignof(u8[])` = `alignof(i32[])` =
-    `alignof(i32[][])` = 8), y lo mismo una variable o un parámetro de tipo slice; de un
-    **struct/unión** da su `align` (`alignof(Pk)` = 1 para un `packed`); de un **bitfield**, el
-    del holder.
+    `alignof(u16[3])` = 2, `alignof((ptr i64)[2])` = 8).
+  - De un **slice** da siempre **8**, porque el descriptor contiene un puntero (`alignof(u8[])`
+    = `alignof(i32[])` = `alignof(i32[][])` = 8), y lo mismo una variable o un parámetro de
+    tipo slice.
+  - De un **struct/unión** da su alineación (`alignof(Pk)` = 1 para un `packed`); de un
+    **bitfield**, la de su holder.
   - `alignof(void)` y `alignof(función)` son error, igual que en `sizeof`, y un struct cuyo
     layout falló da `type 'T' is incomplete`.
   - La alineación reportada es la que usa el layout: `alignof(T)` predice el offset de un campo
@@ -2095,8 +2156,10 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   struct/unión (también a través de un alias).
   - Se pliega a una constante flexible `i64`.
   - Un `T` que no sea struct/unión es error (`offsetof requires a struct or union type, not
-    'i32'`), un campo inexistente `struct 'X' has no field 'y'`, un segmento bitfield `offsetof
-    cannot be applied to bitfield 'x'` y un segmento intermedio que no sea struct/unión
+    'i32'`).
+  - Un campo inexistente da `struct 'X' has no field 'y'`.
+  - Un segmento bitfield da `offsetof cannot be applied to bitfield 'x'`.
+  - Un segmento intermedio que no sea struct/unión da
     `offsetof cannot traverse field 'u' of type u8` (arrays y punteros incluidos; un segmento
     **final** array o puntero sí vale y devuelve el offset del campo).
   - Un campo de unión está en 0 y una ruta a través de una unión suma 0 y sigue con los campos
@@ -2139,6 +2202,19 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
 > salvo las asignaciones, que también son expresiones (el punto 5). Por
 > eso `i++` solo vale aquí, como sentencia.
 
+```r2
+pub fn main () : i64 {
+    var total : i64 = 0;
+    for (var i : i64 = 1; i <= 3; i++) {
+        total += i;
+        if (i == 2) { continue; }
+    }
+    return total;   // 6
+}
+```
+
+Un ejemplo inválido típico es usar `i++` dentro de una expresión (`x = i++;`): error
+(`'++' is only valid as a standalone statement on a variable`).
 
 - Declaración de variable: `var ID : type (= expr)? ;`
 - Expresión: `expr ;`. Una sentencia de expresión cuyo resultado se descarta y que no tiene
@@ -2179,9 +2255,9 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
     mayor que el anidamiento también (`'break 2' exceeds the 1 enclosing loop`).
   - En un `for`, `continue` ejecuta el **update** antes de volver a la condición; en un
     `do`-`while`, salta a la condición.
-  - El `for` por índice se desazucara a bucles anidados, así que cada nivel sintético cuenta
-    como un bucle real: `break` dentro de `for (i, j : m)` rompe solo el bucle de `j` y hay que
-    usar `break 2` para salir de la matriz.
+  - El `for` por índice equivale a bucles anidados, así que cada nivel cuenta como un bucle real:
+    `break` dentro de `for (i, j : m)` rompe solo el bucle de `j` y hay que usar `break 2` para
+    salir de la matriz.
   - Un `break` que sale de un bucle invalida la garantía de retorno de `while (1)`,
     `do ... while (1)` o `for (;;)` (el punto 8), y el código que sigue a un salto en el mismo
     bloque avisa (`code will never be executed`).
@@ -2204,11 +2280,12 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   `for (idx : arr) body [ else body ]` — recorren un array o un slice (de rango 1 o N) con **un
   índice por dimensión**, y `idx` es el **índice**, no el elemento.
   - Con varios índices (`for (var i : i64, j : i64 : mat)`, `for (var i, j : mat)`, `for (i, j :
-    mat)`) equivale a bucles **anidados**, uno por índice: el nivel k recorre
-    `arr[idx0]...[idxk-1]` con la cota `arr[idx0]...[idxk-1].len`, o sea `for (var i : i64 = 0;
-    i < mat.len; i++) for (var j : i64 = 0; j < mat[i].len; j++) body` (`idx = 0` cuando
-    reutiliza una variable y, sin tipo, el índice es `i64`; el **último** índice de la forma con
-    tipos puede omitir el suyo).
+    mat)`) equivale a bucles **anidados**, uno por índice.
+    - El nivel k recorre `arr[idx0]...[idxk-1]` con la cota `arr[idx0]...[idxk-1].len`.
+    - O sea: `for (var i : i64 = 0; i < mat.len; i++) for (var j : i64 = 0; j < mat[i].len;
+      j++) body`.
+    - `idx = 0` al reutilizar una variable; sin tipo, el índice es `i64`.
+    - El **último** índice de la forma con tipos puede omitir el suyo.
   - Se admiten hasta 8 índices (`too many index variables in the 'for' (max 8)`).
   - `arr` es cualquier expresión con `.len` (un nombre, `m[i]`, ...).
   - Con menos índices que dimensiones se recorren las primeras (una matriz con un solo índice
@@ -2272,6 +2349,11 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   que contiene la variable local `x` desaparece por completo: justo antes de la reasignación que
   mata el último handle, o en la muerte del último alias/handle (con `x` rebindado a él), por
   iteración en bucles.
+  - El cuerpo solo corre si la sentencia `defer (x)` llegó a ejecutarse: si está en una rama
+    que no se toma o en un bucle con cero iteraciones, no dispara nunca.
+  - Si la sentencia se ejecuta varias veces para la misma identidad antes de que esta muera (por
+    ejemplo en un bucle), el cuerpo corre una vez por registro, en orden LIFO, al morir la
+    identidad.
   - Los alias de puntero comparten identidad, y las copias por valor de una clase se rastrean
     como alias de la original: el cuerpo y el destructor disparan una sola vez, al morir el
     último handle entre la variable y sus copias.
@@ -2283,33 +2365,21 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   - Un valor propio que escapa sin liberarse (a un `extern` sin anotar, una indirecta, un
     contenedor no seguido…) emite un warning por defecto en su línea de nacimiento, silenciable
     con `_` inicial en la variable;
-  - `--leak-report` añade además los avisos de valores no probados y de `defer (x)` que nunca
-    dispara.
+  - La opción `--leak-report` (el punto 16) añade además los avisos de valores no probados y de
+    `defer (x)` que nunca dispara.
   - `x` debe ser una variable local o parámetro, o una celda de una local/parámetro (un campo
     `s.p` o un elemento con índice constante `a[1]`; el índice dinámico es error), y el cuerpo
     solo puede usar `x` (sin asignarle), globals y las variables que el propio cuerpo declare:
-    cualquier otra local es error de sema.
+    cualquier otra local es error.
   - Sobre un parámetro prestado se avisa de que el cuerpo correrá al morir el handle local pero
     el valor no se libera automáticamente.
-  - Si la función devuelve ese valor, el valor escapa al llamador: con cuerpo de una sola
-    llamada `f(x)` se usa `f` como liberador del retorno (`own(f)`), y con cualquier otro cuerpo
-    se genera una sintética `_r2_d_<mod>_<len><fn>_<len><var>_<id>` (`(T) : void`) y el retorno
-    se anota `own(<sintética>)`.
-    - La sintética ejecuta primero el cuerpo y después la destrucción automática del valor
-      (el `destroy` si es una clase con destructor y la liberación que corresponda), igual
-      que en el caso sin retorno.
-    - Si el cuerpo ya libera el valor, lo descarta o lo hace escapar, no se adjunta esa
+  - Si la función devuelve ese valor, el valor escapa al llamador y el cuerpo de `defer (x)` se
+    ejecuta en el llamador cuando muere el valor devuelto, antes de su destrucción automática.
+    - Si el cuerpo es una sola llamada `f(x)`, se usa `f` como liberador del retorno (`own(f)`).
+    - Si el cuerpo ya libera el valor, lo descarta o lo hace escapar, no se añade esa
       destrucción automática.
-    - Si la función es `pub`, la sintética se publica en el `.r2i`.
-    - Si no lo es, la sintética no se publica: su cuerpo se inserta inline en el punto de
-      muerte del llamador, también sin optimizaciones.
     - Si el parámetro o el retorno ya llevaban `own(...)` con otro liberador, manda el
       marcador explícito y se emite un warning (silenciable con `_` en `x`).
-  - Con `-X`, `defer (x)` se degrada a `defer` de bloque (con warning, silenciable con `_` en
-    `x`) y no se genera sintética.
-  - `-X` solo afecta al módulo que se está compilando: las dependencias conservan su
-    destrucción automática (sus funciones de destrucción ya compiladas se enlazan y se
-    llaman igual al salir el programa, en el orden inverso al de su inicialización).
   - Ver el punto 3.8 para el recorrido con ejemplos.
 - **`static var` / `static arr`**: declaración de duración estática **dentro de una función**
   (a nivel top-level es error: `static variables can only be declared inside a function`).
@@ -2349,15 +2419,14 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   - La sentencia se reconoce por la coma: el primer destino se analiza como expresión y, si lo
     que sigue es una `,`, el resto de destinos se analizan con precedencia 2 para que el `=` no
     se consuma dentro del segundo.
-- **`var a : i64, b : u32 = f();`** — la forma declarativa de la multi-asignación: el parser la
-  reconoce cuando hay dos o más declaraciones, **ninguna salvo la última** lleva inicializador y
-  la última sí lo lleva; entonces construye la misma sentencia y sema declara los destinos ahí
-  mismo (`assigned` desde el principio).
+- **`var a : i64, b : u32 = f();`** — la forma declarativa de la multi-asignación: se reconocen
+  dos o más declaraciones cuando **ninguna salvo la última** lleva inicializador y la última sí
+  lo lleva; los destinos quedan declarados y asignados desde el principio.
   - Consecuencia: `var a : i64, b : i64 = 3;` (varios destinos con un inicializador que no es
     una llamada multi) pasa a ser error, mientras `var a : i64 = 1, b : i64 = 2;` y `var a :
     i64, b : i64;` siguen siendo declaraciones normales en cadena.
-  - `static var a, b = f();` es error de parser (`a 'static' declaration cannot initialize
-    several variables`).
+  - `static var a, b = f();` es error (`a 'static' declaration cannot initialize several
+    variables`).
 - Una llamada multi-retorno usada en cualquier otro contexto vale **su primer valor**: `a =
   f();`, `var a : i64 = f();`, `f(g())`, `x + g()`, `if (g() > 6)`, `return g();`. Como
   sentencia descarta todos los valores.
@@ -2366,6 +2435,25 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
 
 ## 7. Scopes y variables
 
+> **Idea clave:** cada bloque `{}` abre un scope; una local no puede usarse antes de su
+> declaración y no se puede redeclarar en el mismo scope.
+
+```r2
+pub fn main () : i64 {
+    var x : i64 = 1;
+    var y : i64 = 0;
+    {
+        var x : i64 = 2;
+        y += x;            // usa la x interior: y = 2
+    }
+    return x + y;          // 1 + 2 = 3
+}
+```
+
+Redeclarar en el mismo scope es error; el ejemplo sería inválido sin las llaves interiores.
+Un ejemplo inválido típico es leer una local antes de asignarla: compila, pero emite
+`'n' is used without being assigned` (véase más abajo).
+
 - Cada bloque `{}` abre un scope. Los cuerpos de `if`/`while`/`do`-`while`/`for` sin bloque
   abren un scope propio.
 - Redeclarar un nombre **en el mismo scope** es error. Shadowing de scopes exteriores está permitido.
@@ -2373,8 +2461,8 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   **almacenamiento es único por declaración** y se inicializa una sola vez, antes de los
   inicializadores dinámicos de globales (ver el punto 6).
 - Una local no puede referenciarse antes de su declaración (el init se chequea antes de declarar la variable).
-- **Local sin init**: permitida. Si se lee sin haberse asignado, sema emite un **warning** (no
-  error). Su valor en runtime es **indefinido** (lo que haya en el stack).
+- **Local sin init**: permitida. Si se lee sin haberse asignado, se emite un **warning** (no
+  error). Su valor en runtime es **indefinido** (lo que haya en memoria).
 - **Local `const`**: un tipo const exige inicializador (el punto 3.5) y el lvalue es de solo
   lectura: `var x : const i64;` es error y `x = ...`, `x += ...` y `x++` se rechazan (`cannot
   modify const variable 'x'`). Un `static var y : const i64 = ...` sigue las mismas reglas.
@@ -2392,7 +2480,7 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
     de una asignación compuesta o un `++`/`--`) cuenta.
   - La advertencia se reporta en el nombre declarado.
 - **Valor asignado no usado**: si a una local o parámetro se le asigna un valor que una
-  escritura posterior del mismo flujo sobrescribe sin que se haya leído antes, sema emite un
+  escritura posterior del mismo flujo sobrescribe sin que se haya leído antes, se emite un
   **warning** (`value assigned to 'x' is not used`) en el punto del init o de la asignación:
   `var x : i32 = 7; x = 6; return x;` advierte sobre el `7`.
   - Una lectura de la variable anula el seguimiento pendiente; entrar en una región condicional
@@ -2419,6 +2507,16 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
 > función (el punto 8.2), la sobrecarga (el punto 8.3) y los headers de C
 > (el punto 8.4).
 
+```r2
+fn doble (x : i64) : i64 { return x * 2; }
+
+pub fn main () : i64 {
+    return doble(21);   // 42
+}
+```
+
+Un ejemplo inválido típico es declarar una función dentro de otra: solo se permiten en
+top-level.
 
 - Solo top-level. Declarar una función dentro de otra es error. El nombre de una función es también un **valor** de tipo `ptr fn(...)` (el punto 8.2).
 - `fn nombre(params)? (: ret_type)? block` — sin `: tipo` el retorno es `void`.
@@ -2466,18 +2564,19 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
     and slices are not supported`), no admite valor por defecto (`a reference parameter cannot
     have a default value`) y en `extern` se traduce al puntero C `T *`.
 - **Argumentos opcionales**: `fn foo (a : i64, b : i64 = 33) : void` declara `b` con valor por
-  defecto; al llamar `foo(3)` el compilador expande en el **caller** a `foo(3, 33)`.
-  - El default debe ser una **constante** evaluable en el caller (literal, `-literal`, string,
+  defecto; al llamar `foo(3)` el argumento se expande en el **llamador** a `foo(3, 33)`.
+  - El default debe ser una **constante** evaluable en el llamador: literal, `-literal`, string,
     `NULL`, variante de enum, `$global`, `sizeof`/`alignof`/`offsetof`, o un agregado `{...} as
-    T` de esos; una expresión aritmética de literales también vale porque sema la pliega), y se
-    adapta al tipo del parámetro como un argumento normal (`default argument type X does not
+    T` de esos.
+    - Una expresión aritmética de literales también vale porque se pliega en compilación.
+  - Se adapta al tipo del parámetro como un argumento normal (`default argument type X does not
     match parameter type Y; ...`).
   - Los opcionales van **siempre al final** (`required parameter 'y' cannot follow an optional
     parameter`); puede haber tantos como se quiera.
   - No se permiten defaults de tipo array o slice (`an array or slice parameter cannot have a
     default value`).
-  - El `.r2i` de módulos (el punto 9.2) guarda los defaults para que el importador pueda hacer
-    la misma expansión en el caller.
+  - Los defaults forman parte de la interfaz pública del módulo (el punto 9.2) y el importador
+    hace la misma expansión en la llamada.
 - **Parámetros variádicos**: `fn foo (fmt : ptr char, rest : ...i64) body` declara `rest` como
   variádico.
   - Debe ser el **último** parámetro (`the variadic parameter must be the last parameter`), el
@@ -2503,18 +2602,19 @@ Con punteros: `@p + 1` es `(@p) + 1` (suma al *valor* apuntado, no al puntero) y
   - Un **array** del mismo rango y elemento que el slice del variádico también se expande
     (`add(x...)` con `x : i32[5]`), con la misma ruta que su decay: se pasa la dirección del
     array y una longitud **constante** (la dimensión).
-  - Debe ser el **último** argumento (`a spread argument must be the last argument`), no puede
-    ir con nombre (`a spread argument cannot be named`), no puede combinarse con otros extras
-    del variádico (`a spread argument cannot be combined with other variadic arguments`), no
-    puede ocupar un parámetro fijo (`a spread argument cannot be passed to a fixed parameter`),
-    solo existe en una llamada variádica tipada (`spread arguments ('...') are only allowed in a
+  - El spread debe ser el **último** argumento (`a spread argument must be the last argument`).
+  - No puede ir con nombre (`a spread argument cannot be named`), ni combinarse con otros extras
+    del variádico (`a spread argument cannot be combined with other variadic arguments`), ni
+    ocupar un parámetro fijo (`a spread argument cannot be passed to a fixed parameter`).
+  - Solo existe en una llamada variádica tipada (`spread arguments ('...') are only allowed in a
     typed variadic call`) y su tipo debe coincidir con el slice del variádico (`spread argument
-    type X does not match the variadic type Y`); así `sum(v...)`, `sum(make()...)` y `add(x...)`
-    reenvían/expanden sin bucle. **`rest : ...any`** declara un variádico de elemento `any` (el
-    punto 3.4), que en una sola llamada acepta valores de tipos **distintos** (`total(1, n,
-    "hi", NULL)`); dentro `rest` es un `any[]` normal (`.len`, `rest[i]`, index-`for`) y cada
-    elemento se desembala con `rest[i] as T`; el spread también vale (`total(v...)` con `v :
-    any[]`).
+    type X does not match the variadic type Y`).
+  - Así `sum(v...)`, `sum(make()...)` y `add(x...)` reenvían/expanden sin bucle.
+  - **`rest : ...any`** declara un variádico de elemento `any` (el punto 3.4).
+    - Acepta en una sola llamada valores de tipos **distintos** (`total(1, n, "hi", NULL)`).
+    - Dentro `rest` es un `any[]` normal (`.len`, `rest[i]`, index-`for`) y cada elemento se
+      desembala con `rest[i] as T`.
+    - El spread también vale (`total(v...)` con `v : any[]`).
   - Esta forma tipada es exclusiva de las `fn` normales: `extern` y `export` la rechazan (`typed
     variadic parameters ('name : ...T') are only allowed in non-extern functions`, `export
     functions cannot be variadic`); el `...` **sin tipo** de `extern` es otra cosa (el punto
@@ -2560,11 +2660,14 @@ pub fn main () : i64 {
   - Un `return` garantiza.
   - Un bloque garantiza si alguno de sus statements garantiza.
   - Un `if` garantiza solo si tiene `else` final y todas las ramas (then/elif/else) garantizan.
-  - `while`/`do`-`while`/`for` garantizan si **ningún `break` sale de ese bucle** y, además, (a)
-    su condición es constante verdadera (`while (1)`, `do ... while (1)`, `for (;;)`) o (b) su
-    `else` garantiza. En un `do`-`while` también garantiza si el **cuerpo** garantiza, porque se
-    ejecuta al menos una vez. Sin break, un bucle con condición no constante solo puede salir por
-    el `else`. Si un `break` sale del bucle, nunca garantizan.
+  - `while`/`do`-`while`/`for` garantizan si **ningún `break` sale de ese bucle** y, además, se
+    cumple una de estas condiciones:
+    - su condición es constante verdadera (`while (1)`, `do ... while (1)`, `for (;;)`), o
+    - su `else` garantiza.
+  - En un `do`-`while` también garantiza si el **cuerpo** garantiza, porque se ejecuta al menos
+    una vez.
+  - Sin `break`, un bucle con condición no constante solo puede salir por el `else`.
+  - Si un `break` sale del bucle, nunca garantiza retorno.
 
 ### 8.1 `extern` (interoperabilidad con C)
 
@@ -2572,10 +2675,10 @@ pub fn main () : i64 {
   (típicamente libc), y `extern var nombre : type ;` una variable global definida fuera. Ambas
   son solo top-level. Una `extern fn` puede declararse **variádica** terminando la lista con `,
   ...` (`extern fn printf (fmt : ptr i8, ...) : i32;`).
-- Nunca llevan cuerpo ni inicializador: `extern var x : i64 = 1;` es error de parser (`extern variables cannot have an initializer`).
-- sema comprueba arity y tipos en cada llamada igual que con una función propia (salvo los
-  argumentos extra de una variádica, ver abajo), pero no exige cuerpo. Una `extern var` cuenta
-  como siempre asignada (no dispara el warning de lectura sin asignar).
+- Nunca llevan cuerpo ni inicializador: `extern var x : i64 = 1;` es error (`extern variables cannot have an initializer`).
+- Se comprueban arity y tipos en cada llamada igual que con una función propia (salvo los
+  argumentos extra de una variádica, ver abajo), pero no se exige cuerpo. Una `extern var`
+  cuenta como siempre asignada (no dispara el warning de lectura sin asignar).
 - **Variádicas sin tipo**: `...` solo puede ser el **último** elemento de la lista, tras una
   coma (`extern fn printf (fmt : ptr i8, ...) : i32;`) o como único parámetro (`extern fn trace
   (...) : void;`) y no lleva tipo ni nombre.
@@ -2587,61 +2690,66 @@ pub fn main () : i64 {
   - En una llamada a una variádica los parámetros declarados se siguen comprobando como siempre
     (tipo, `&T`, defaults y la obligación de pasar los requeridos), pero los argumentos **extra
     no se comprueban**: se acepta cualquier número, de cualquier tipo, y se pasan en orden tras
-    los declarados (cada uno ocupa un slot de 8 bytes de la ABI entera).
+    los declarados (cada uno ocupa 8 bytes).
   - No se admiten argumentos con nombre en una llamada variádica (`a variadic call cannot use
     named arguments`).
   - Los enteros menores de 64 bits se pasan extendidos (con signo o sin él según el tipo), así
     que `%d`/`%u`/`%c` de `printf` reciben el valor correcto.
-- El nombre no se mangla ni lleva prefijo: el assembly emite `call puts` / `movl optind(%rip),
-  %eax`, y la resolución queda para el `gcc` final. La dirección `$optind` también usa el
-  símbolo plano.
-- Antes de cada llamada a una función `extern` el backend emite `xorl %eax, %eax` (ABI SysV:
-  `%al` = número de registros vectoriales para funciones variádicas; el compilador lo emite
-  siempre, con o sin variádicos).
+- El nombre `extern` es el nombre C sin prefijo; la resolución queda para el enlazador
+  (`gcc`). La dirección `$optind` también usa el nombre plano.
 - No puede llamarse `main`: `'main' cannot be declared extern` (`extern fn`) y `'main' must be a
   function` (`extern var`). Los nombres con prefijo `__r2_` o `_r2_` siguen reservados.
-- `extern` no cambia la representación: los parámetros y el retorno siguen la ABI entera SysV
-  AMD64 (hasta 6 argumentos en registros, el resto en la pila) y los punteros/`ptr void` se
-  pasan como punteros C.
+- `extern` usa la convención de llamada de C: los punteros/`ptr void` se pasan como punteros
+  C y los enteros menores de 64 bits se pasan extendidos (con signo o sin él según el tipo),
+  así que `%d`/`%u`/`%c` de `printf` reciben el valor correcto.
 
 ---
 
 ### 8.2 Punteros a función
 
-`ptr fn(a : i32, b : i32) : i32` es **un puntero** (el punto 3) a una firma de función;
-`fn(...)` sin `ptr` es un alias del mismo tipo. La firma lleva tipos, no nombres (los nombres de
-los parámetros son opcionales: `fn(i32, i32) : i32`), los parámetros `&T` se guardan ya bajados
-a `ptr T` (a través del puntero se pasa `$x`, como en cualquier `ptr T`) y `void` no vale como
-tipo de parámetro ni de retorno (error de parser: `expected type`). Los varios retornos se
-escriben entre paréntesis **en el tipo**: `ptr fn(a : i32) : (i32, u32)`; el `void` de un único
-retorno se puede omitir, así que `fn(i32)` y `fn(i32) : void` son el mismo tipo. El `...` final
-marca un variádico estilo C (`ptr fn(fmt : ptr i8, ...) : i32`). Dos firmas son el mismo tipo si
-coinciden sus parámetros, sus retornos y el `...`; como todo `Type` se interna estructuralmente,
-dos escrituras equivalentes son intercambiables sin cast. El `const` **externo** de un parámetro
-o del retorno se ignora al construir la firma (el punto 3.5): `fn f(x : const i32) : const i32`
-encaja con `ptr fn(i32) : i32`; el const **anidado** (`ptr const i32`) sí forma parte del tipo.
-Un parámetro puede ser a su vez un puntero a función (`ptr fn(cmp : ptr fn(a : i64, b : i64) :
-i32) : void`).
+- `ptr fn(a : i32, b : i32) : i32` es **un puntero** (el punto 3) a una firma de función;
+  `fn(...)` sin `ptr` es un alias del mismo tipo.
+- La firma lleva tipos, no nombres (los nombres de los parámetros son opcionales:
+  `fn(i32, i32) : i32`).
+- Los parámetros `&T` se guardan ya bajados a `ptr T` (a través del puntero se pasa `$x`, como
+  en cualquier `ptr T`).
+- `void` no vale como tipo de parámetro ni de retorno (error: `expected type`).
+- Los varios retornos se escriben entre paréntesis **en el tipo**:
+  `ptr fn(a : i32) : (i32, u32)`; el `void` de un único retorno se puede omitir, así que
+  `fn(i32)` y `fn(i32) : void` son el mismo tipo.
+- El `...` final marca un variádico estilo C (`ptr fn(fmt : ptr i8, ...) : i32`).
+- Dos firmas son el mismo tipo si coinciden sus parámetros, sus retornos y el `...`; dos
+  escrituras equivalentes son intercambiables sin cast.
+- El `const` **externo** de un parámetro o del retorno se ignora al construir la firma (el punto
+  3.5): `fn f(x : const i32) : const i32` encaja con `ptr fn(i32) : i32`; el const **anidado**
+  (`ptr const i32`) sí forma parte del tipo.
+- Un parámetro puede ser a su vez un puntero a función (`ptr fn(cmp : ptr fn(a : i64, b : i64)
+  : i32) : void`).
 
-Son **valores** las funciones de firma fija —`fn`, `extern fn` y `export fn`—: el nombre de la
-función, usado como expresión, tiene tipo `ptr fn(...)` y vale en init, asignación, argumento,
-`return`, elemento de array, campo de struct y global. No son valores las que tienen **valores
-por defecto** ni las **variádicas tipadas** de R2 (`'f' cannot be used as a value; it has
-optional or variadic parameters`); un `extern fn` variádico de C **sí** encaja con un tipo `ptr
-fn(..., ...)` y se llama con argumentos extra. `$f` sigue siendo error (`'f' is a function; use
-it directly as a pointer value`): el nombre suelto ya es el puntero.
+**Valores de tipo función**
 
-La firma se comprueba al usar el valor: init (`can't initialize 'p' (...) with a value of type
-...; use an explicit cast with 'as'`), asignación (`cannot assign ... to a variable of type
-...`), argumento (`argument type ... does not match parameter type ...`), `return` (`cannot
-return ... from a function returning ...`) y campo de un literal. Dos firmas **distintas** solo
-se convierten con un cast explícito entre punteros (`q as ptr fn(a : i32) : i32`), que es un
-cast de puntero normal y **no** comprueba la firma: úsalo a sabiendas.
+- Son **valores** las funciones de firma fija —`fn`, `extern fn` y `export fn`—: el nombre de la
+  función, usado como expresión, tiene tipo `ptr fn(...)` y vale en init, asignación, argumento,
+  `return`, elemento de array, campo de struct y global.
+- No son valores las que tienen **valores por defecto** ni las **variádicas tipadas** de R2
+  (`'f' cannot be used as a value; it has optional or variadic parameters`); un `extern fn`
+  variádico de C **sí** encaja con un tipo `ptr fn(..., ...)` y se llama con argumentos extra.
+- `$f` sigue siendo error (`'f' is a function; use it directly as a pointer value`): el nombre
+  suelto ya es el puntero.
+- La firma se comprueba al usar el valor: init (`can't initialize 'p' (...) with a value of type
+  ...; use an explicit cast with 'as'`), asignación (`cannot assign ... to a variable of type
+  ...`), argumento (`argument type ... does not match parameter type ...`), `return` (`cannot
+  return ... from a function returning ...`) y campo de un literal.
+- Dos firmas **distintas** solo se convierten con un cast explícito entre punteros
+  (`q as ptr fn(a : i32) : i32`), que es un cast de puntero normal y **no** comprueba la firma:
+  úsalo a sabiendas.
+
+**Llamadas indirectas**
 
 Una llamada indirecta es cualquier expresión postfija seguida de `(`: `callback(4, 5)`,
 `s.cb()`, `table[i](x)`, `(c ? f : g)(x)`, `pick(1)(3, 4)`. Un nombre que resuelve a una `var` o
 a un parámetro de tipo `ptr fn` se llama igual que una función (véase el ejemplo al final de
-esta sección). Las llamadas indirectas:
+este punto). Las llamadas indirectas:
 
 - son **posicionales** y de **aridad exacta** (`wrong number of arguments in indirect call: got
   N, expected M`): no admiten argumentos con nombre (`an indirect call cannot use named
@@ -2651,21 +2759,25 @@ esta sección). Las llamadas indirectas:
   flexible, ensanche silencioso, `ptr fn`↔`ptr void`, arrays/slices/structs y `&T` → `ptr T`);
 - en un tipo variádico de C aceptan argumentos **extra sin comprobar**, pasados en orden tras los declarados (como `printf`);
 - con varios retornos valen como llamada multi (`a, b = cb();`, `var a, b = cb();`) y en un contexto de un solo valor dan el primero;
-- **nunca** son tail calls (no se convierten en `jmp`).
+- No se optimizan como llamadas en posición de cola.
 
-Operaciones permitidas: `==`/`!=` entre el mismo tipo `ptr fn` o contra `NULL` (resultado
-`i64`), y las cuatro formas de valor de verdad (`!p`, `p && q`, `p || q`, `if (p)`). Todo lo
-demás tiene diagnóstico propio: `<`/`>`/`<=`/`>=` (`comparison of function pointers is not
-allowed; only '==' and '!=' are supported`), `+`/`-` y `+=`/`-=` (`pointer arithmetic on a
-function pointer is not allowed`), `@p` (`cannot dereference a function pointer; call it
-directly`) y `p[i]` (`cannot index a function pointer; call it directly`). `ptr fn` ↔ `ptr void`
-es implícito en las dos direcciones como cualquier puntero (para pasar un callback por una API C
-de `void *`), `$p` da `ptr ptr fn`, y `sizeof`/`alignof` de un `ptr fn` son 8 (una firma suelta
-no se puede medir: es `ptr fn` o nada).
+**Operaciones permitidas**
+
+- `==`/`!=` entre el mismo tipo `ptr fn` o contra `NULL` (resultado `i64`).
+- Las cuatro formas de valor de verdad: `!p`, `p && q`, `p || q`, `if (p)`.
+- Todo lo demás tiene diagnóstico propio: `<`/`>`/`<=`/`>=` (`comparison of function pointers is
+  not allowed; only '==' and '!=' are supported`), `+`/`-` y `+=`/`-=` (`pointer arithmetic on a
+  function pointer is not allowed`), `@p` (`cannot dereference a function pointer; call it
+  directly`) y `p[i]` (`cannot index a function pointer; call it directly`).
+- `ptr fn` ↔ `ptr void` es implícito en las dos direcciones como cualquier puntero (para pasar un
+  callback por una API C de `void *`), `$p` da `ptr ptr fn`, y `sizeof`/`alignof` de un `ptr fn`
+  son 8 (una firma suelta no se puede medir: es `ptr fn` o nada).
+
+**Dónde se declaran**
 
 Se pueden declarar en locales, parámetros, retornos, `static`, globales, campos de struct/unión
-y elementos de array (un array de punteros a función se escribe con paréntesis: `(ptr fn(a :
-i32) : i32)[4]`):
+y elementos de array. Un array de punteros a función se escribe con paréntesis:
+`(ptr fn(a : i32) : i32)[4]`.
 
 ```r2
 type Op = ptr fn(a : i32, b : i32) : i32;
@@ -2697,11 +2809,11 @@ pub fn main () : i64
 }
 ```
 
-Un `static var cb : Op = suma;` guarda el puntero en almacenamiento estático y lo inicializa una
-sola vez, antes de los inits dinámicos de globales, igual que cualquier otro `static`. Un
-inicializador global de tipo `ptr fn` sigue la regla de las globales puntero (el punto 9): es
-una **constante de enlace** si es `NULL`, `$g` o el **nombre de una función**, y se liga
-estáticamente; un campo `ptr fn` de un struct global no se liga y se inicializa en runtime.
+- Un `static var cb : Op = suma;` guarda el puntero en almacenamiento estático y lo inicializa
+  una sola vez, antes de los inits dinámicos de globales, igual que cualquier otro `static`.
+- Un inicializador global de tipo `ptr fn` sigue la regla de las globales puntero (el punto 9):
+  es una **constante de enlace** si es `NULL`, `$g` o el **nombre de una función**, y se liga
+  estáticamente; un campo `ptr fn` de un struct global no se liga y se inicializa en runtime.
 
 ### 8.3 Sobrecarga de funciones y métodos
 
@@ -2714,20 +2826,23 @@ estáticamente; un campo `ptr fn` de un struct global no se liga y se inicializa
   punto 3.7) y a las `init`. `extern`/`export` usan el nombre C plano y no se sobrecargan;
   `main` y `destroy` tampoco.
 - **Resolución**: en una llamada con más de un candidato se comprueban los argumentos una sola
-  vez y se puntúa cada candidato argumento a argumento: coincidencia exacta `0`; literal entero
-  sin tipo que coincide con su tipo por defecto (`i64`/`u64`/`i8`) `0`; literal sin tipo que
-  cabe en el parámetro `1` (un literal float puntúa `0` si el parámetro es `f64` y `1` si es
-  `f32`; un literal entero puede adoptar un parámetro float con coste `2`, por detrás de un
-  parámetro entero); conversión implícita (ensanche, `f32`→`f64`, `NULL`/string a puntero, decay
-  de array, array→slice, empaquetado en `any`, ...) `2`.
-  - Un `&T` exige un lvalue y que `$arg` encaje con `T` (admitiendo añadir `const`) y puntúa
-    `0`.
+  vez y se puntúa cada candidato argumento a argumento.
+  - Coste `0`: coincidencia exacta; literal entero sin tipo que coincide con su tipo por
+    defecto (`i64`/`u64`/`i8`); literal float con parámetro `f64`.
+  - Coste `1`: literal sin tipo que cabe en el parámetro (un literal float puntúa `0` si el
+    parámetro es `f64` y `1` si es `f32`).
+  - Coste `2`: literal entero que adopta un parámetro float, por detrás de un parámetro entero;
+    y conversión implícita (ensanche, `f32`→`f64`, `NULL`/string a puntero, decay de array,
+    array→slice, empaquetado en `any`, ...).
+  - Un `&T` exige un lvalue y que `$arg` encaje con `T` (admitiendo añadir `const`) y puntúa `0`.
   - Un candidato solo es viable si todos los argumentos encajan y todo parámetro no pasado tiene
     default.
-- Gana la menor suma de costes; si empatan, menos argumentos por defecto usados; después
-  no-variádica antes que variádica; en métodos, `p.m(...)` prefiere el candidato con `self` y
-  `C::m(...)`/`m(...)` el asociado; si aún empatan es `ambiguous call to overloaded 'f'`. Si
-  ninguno encaja: `no overload of 'f' matches the arguments`.
+- **Desempate**:
+  - Gana la menor suma de costes.
+  - Si empatan, menos argumentos por defecto usados; después no-variádica antes que variádica.
+  - En métodos, `p.m(...)` prefiere el candidato con `self` y `C::m(...)`/`m(...)` el asociado.
+  - Si aún empatan: `ambiguous call to overloaded 'f'`. Si ninguno encaja:
+    `no overload of 'f' matches the arguments`.
 - Los argumentos con nombre y el spread (el punto 8) siguen sus reglas sobre el candidato
   elegido. Los argumentos se comprueban y evalúan una sola vez; un argumento que es a su vez un
   nombre sobrecargado se resuelve con el tipo del parámetro del candidato.
@@ -2735,32 +2850,36 @@ estáticamente; un campo `ptr fn` de un struct global no se liga y se inicializa
   fn(sig)` estático: declaración con tipo explícito (local, global o `static`), asignación,
   argumento, `return`, campo o elemento de literal, default de parámetro, o el cast `f as ptr
   fn(...)`.
-  - Se elige la única sobrecarga cuyo `fn_type` coincide exactamente con ese tipo.
+  - Se elige la única sobrecarga cuyo tipo de puntero a función coincide exactamente con ese
+    tipo.
   - Sin contexto (`var x = f;`, un ternario sin tipo) es error (`overloaded function 'f' cannot
     be used here without an explicit function-pointer type`); una sobrecarga con defaults o
-    variádica tipada no tiene `fn_type` y no puede usarse así.
+    variádica tipada no tiene un tipo de puntero a función y no puede usarse así.
   - La visibilidad `priv` de un método se comprueba después de elegir candidato.
-- **Mangling**: una función que no es `extern`/`export` añade `_<aridad><código...>` a su
-  símbolo cuando es `pub` o cuando el nombre tiene más de una declaración; una privada única
-  conserva el mangling antiguo.
-  - Códigos: `i8`...`u64` y `f32`/`f64` para escalares, `p<código>` puntero, `K<código>` const
-    anidado, `a<count><código>` array (una dimensión por nivel, `i32[2][3]` → `a2a3i32`),
-    `s<código>` slice, `r<código>` referencia, `f<aridad><params>R<retcount><rets>` puntero a
-    función, `v<código>` variádico tipado, `Y` any, `Z` string, `V` void, y el símbolo enlazado
-    del tipo para enums (`E`), newtypes (`N`), structs (`T`), uniones (`U`) y clases (`C`).
-  - Los alias se resuelven a su canónico y el `const` externo de un parámetro no participa.
-  - Ejemplos: `pub fn f(x : i64)` → `_r2_pf_1m_1f_1i64`;
-  - `pub fn g(cb : ptr fn(i64) : i64)` → `_r2_pf_1m_1g_1f1i64R1i64`; un método público `m(self,
-    x : i32)` de la clase `C` en el módulo `m` → `_r2_m_1m_1C_1m_2pC_r2_s_1m_1Ci32`.
-  - `init`, `destroy` y los operadores conservan `_r2_o_...`; los métodos normales usan
-    `_r2_m_...` con el mismo criterio.
-  - Los `op` y las `init` añaden `_<firma>` cuando ese nombre está sobrecargado en la clase (un
-    `destroy` único nunca lo añade).
-- **Módulos**: el `.r2i` escribe un prototipo por sobrecarga `pub`; `M::f(...)` y `from M import
-  f` consideran todas las sobrecargas del módulo, con sus defaults y variádicos.
+- **Módulos**: la interfaz pública de un módulo expone un prototipo por sobrecarga `pub`;
+  `M::f(...)` y `from M import f` consideran todas las sobrecargas del módulo, con sus defaults
+  y variádicos.
 - **Warnings**: cada sobrecarga no usada avisa por separado (`unused function 'f'`).
 
+#### Ejemplo de sobrecarga
+
+```r2
+fn suma (a : i64, b : i64) : i64 { return a + b; }
+fn suma (a : f64, b : f64) : f64 { return a + b; }
+
+pub fn main () : i64 {
+    return suma(2, 3) + (suma(1.5, 2.5) as i64);   // 5 + 4 = 9
+}
+```
+
+Un ejemplo inválido típico es declarar dos sobrecargas con los mismos parámetros y distinto
+retorno: es error (`'f' already declared in this scope`) porque el retorno no participa en la
+firma.
+
 ### 8.4 Importar headers C
+
+> **Idea clave:** `import C "header.h";` declara lo visible del header bajo un namespace C,
+> siempre con acceso cualificado (`ns::nombre`).
 
 ```r2
 import C "dma.h";
@@ -2768,19 +2887,20 @@ import C "dma.h";
 pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
 ```
 
-- `import C "header.h";` lee un header C con libclang y declara sus funciones (`extern fn`),
-  variables (`extern var`), structs/unions, enums y typedefs bajo un **namespace C**.
+- `import C "header.h";` declara las funciones (`extern fn`), variables (`extern var`),
+  structs/unions, enums y typedefs del header bajo un **namespace C**.
   - El namespace es el stem del basename (`dma/dma.h` → `dma::`, `r2boy_ffi.h` → `r2boy_ffi::`).
   - Si no es un identificador R2 válido (espacios, `-`, empieza por dígito, keyword...) o ya
     está en uso, hace falta `as`: `import C "mi-lib.h" as lib;` → `lib::`.
   - Solo vale en top-level; la etiqueta de lenguaje es un identificador (hoy solo `C`).
 - El acceso es **solo cualificado**: `dma::DMA`, `dma::printf(...)`, `dma::Color.VARIANTE`. No
-  hay nombres C sin namespace y `from dma import ...` no existe. Todo lo visible en la TU del
-  header (incluidos sus includes transitivos) cuelga del namespace de la directiva.
-- El header se busca tal cual, en el directorio del fuente y en cada `-I`/`--c-include DIR`
-  (repetible). Si no aparece, se resuelve como include del sistema, como `#include <...>`. `-D
-  NAME[=VAL]`/`--c-define` define macros para el parseo. `--c-quiet` silencia todos los avisos
-  del lector C (los errores siguen apareciendo).
+  hay nombres C sin namespace y `from dma import ...` no existe. Todo lo visible en la unidad
+  de traducción del header (incluidos sus includes transitivos) cuelga del namespace de la
+  directiva.
+- La búsqueda del header sigue la de C: se busca en el directorio del fuente y en las rutas de
+  inclusión configuradas al compilar; si no aparece, se resuelve como include del sistema
+  (`#include <...>`). Las macros también se pueden definir al compilar. Los avisos del lector
+  C se pueden silenciar; los errores siguen apareciendo (véase `--help`).
 - Se importa **todo lo visible** en la unidad de traducción (incluidos los headers que este
   incluya), deduplicado.
   - Subconjunto soportado: escalares y `_Bool`, incluidos `float`/`double` (que se mapean a
@@ -2793,32 +2913,44 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
   o variable del mismo namespace (p. ej. `struct foo` e `int foo(void)`), la función conserva el
   nombre y el tipo se renombra (`foo` → `foo_t`; si está ocupado, `_C_foo`) con un aviso. Entre
   namespaces distintos no hay colisión.
-- **Serialización y propagación**: los tipos y símbolos C ya no son locales al fichero.
-  - El `.r2i` del módulo lleva bloques `// c-namespace: ns` con las declaraciones y metadatos
-    (cabecera, ruta resuelta, `-D` usados y spelling C de cada tipo).
-  - Un módulo que importa ese `.r2i` obtiene el namespace **sin libclang ni la cabecera**, y lo
-    vuelve a escribir en su propio `.r2i`, así que la propagación es transitiva.
-  - Namespaces idénticos de varios módulos se fusionan; si difieren (misma cabecera con otros
-    `-D`, u otra ruta) es error.
-  - Un `import C` directo que coincide con un namespace ya recibido no se vuelve a parsear; si
+- **Propagación**: los tipos y símbolos C forman parte de la interfaz pública del módulo.
+  - Un módulo que importa otro que usa `import C` obtiene el mismo namespace sin necesitar la
+    cabecera; la propagación es transitiva.
+  - Namespaces idénticos de varios módulos se fusionan; si difieren (misma cabecera con otras
+    definiciones, u otra ruta) es error.
+  - Un `import C` directo que coincide con un namespace ya recibido no se vuelve a procesar; si
     no coincide, error.
-- La API pública puede usar tipos C: `pub`/`export` pueden exponer `ptr dma::DMA`. El `.r2i` los
-  referencia y todo importador recibe el namespace. La cabecera generada con `-H` incluye solo
-  las cabeceras C usadas por la API (`#include "dma/dma.h"` o `<...>`) y escribe el nombre C
-  original (`DMA *`, `struct foo *`, `enum Color`).
+- La API pública puede usar tipos C: `pub`/`export` pueden exponer `ptr dma::DMA`, y todo
+  importador recibe el namespace. La cabecera C/C++ generada incluye solo las cabeceras C
+  usadas por la API (`#include "dma/dma.h"` o `<...>`) y escribe el nombre C original
+  (`DMA *`, `struct foo *`, `enum Color`).
 - **Limitaciones**: no se importan macros ni constantes `#define`; los structs por valor en
   `extern`, `static inline`, punteros a array y `_Atomic`/`__int128`/complejos se **omiten con
   un aviso**.
-  - Un struct importado con campos `f32`/`f64` se puede usar y su layout se verifica contra
-    clang; pasar ese struct **por valor** a C no sigue la clasificación SSE de SysV (limitación
-    general de los structs por valor en la frontera C).
+  - Un struct importado con campos `f32`/`f64` se puede usar; pasar ese struct **por valor** a
+    C no sigue la convención de C para structs con floats (limitación general de los structs
+    por valor en la frontera C).
   - Un struct con bitfields, flexible array member o un layout que R2 no reproduce se importa
-    como **tipo opaco** del mismo tamaño y alineación `_align`/`_tail` (se puede usar por
-    puntero y en firmas, pero no acceder a sus campos).
+    como **tipo opaco** del mismo tamaño y alineación (se puede usar por puntero y en firmas,
+    pero no acceder a sus campos).
 
 ---
 
 ## 9. Globals
+
+> **Idea clave:** las globales se declaran a nivel top-level, pueden referenciarse entre sí y
+> se inicializan antes de `main`; `pub`/`export` controlan su visibilidad.
+
+```r2
+var contador : i64 = 0;
+
+pub fn main () : i64 {
+    contador += 3;
+    return contador;   // 3
+}
+```
+
+Un ejemplo inválido típico es `var x : i64 = x;` (auto-referencia, error).
 
 - `var ID : type (= expr)? ;` a nivel top-level. Cualquier otra cosa a nivel top-level es error:
   `only variable, function, enum and type declarations are allowed at the top level`.
@@ -2854,10 +2986,10 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
 - Por defecto cada `fn`/`var`/`arr` top-level es **privada del fichero**: no es visible desde otros módulos.
 - `pub fn`, `pub var`, `pub arr` los hacen públicos; también se acepta `pub` en `enum`,
   `struct`, `union`/`packed` y `type`/`newtype`. `export` se acepta en los mismos sitios que
-  `pub` salvo `extern`; en tipos fija su nombre plano en la cabecera y en el `.r2i`.
+  `pub` salvo `extern`; en tipos fija su nombre plano en la cabecera y en la interfaz pública.
 - `pub` solo vale en top-level (`'pub' is only valid on top-level declarations`). `pub extern`
-  sí existe: expone una declaración C con su nombre plano en el `.r2i` (una `extern` sin `pub`
-  sigue siendo privada del fichero y no se expone). `pub static` no existe (error de parser:
+  sí existe: expone una declaración C con su nombre plano (una `extern` sin `pub` sigue siendo
+  privada del fichero y no se expone). `pub static` no existe (error:
   `'static' cannot be 'pub'`).
 - `fn main` debe ser `pub`, devolver `i64` y usar una de las firmas del punto 11; cualquier otra
   firma da el error de `'main' must be declared as ...` indicado allí.
@@ -2872,12 +3004,13 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
     exportar (`'main' cannot be exported`).
   - Un nombre exportado que sea keyword de C/C++ es error (`exported name 'int' is a C/C++
     keyword; rename it`).
-- **ABI de `export`**: como el símbolo es plano, la firma debe ser representable en C.
+- **Firma de `export`**: como el símbolo es plano, la firma debe ser representable en C.
   - Se rechazan los `export fn` con structs por valor en parámetros o retorno (`export functions
-    cannot take structs by value yet`, `... cannot return structs by value yet`), con slices
-    como parámetro (`export functions cannot take slice parameters`), con retorno array/slice
-    (`export functions cannot return arrays or slices yet`) y con multi-retorno (`export
-    functions cannot return multiple values yet`).
+    cannot take structs by value yet`, `... cannot return structs by value yet`).
+  - También se rechazan con slices como parámetro
+    (`export functions cannot take slice parameters`), con retorno array o slice
+    (`export functions cannot return arrays or slices yet`) y con multi-retorno
+    (`export functions cannot return multiple values yet`).
   - Los parámetros `&T` sí valen (se traducen a `T *`).
 - **Tipos alcanzables**: toda firma, tipo global o campo alcanzable desde una declaración
   `export` debe ser a su vez `export`; si no, error (`export declaration exposes non-export type
@@ -2886,9 +3019,10 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
   el `main` generado llama si el módulo define `main`. Un host C que use `export`/`pub` debe
   llamarlo una vez antes de tocar globals con init dinámico; solo existe si hay inicializadores
   dinámicos.
-- **Cabeceras C/C++ (`-H` / `--header[=DIR]`)**: `<módulo>.h` en `DIR` (defecto `include`), con
-  solo lo marcado `export` (fns, vars, arrays y tipos; no `pub` ni `pub extern`).
-  - Se genera solo si hay declaraciones `export`.
+- **Cabeceras C/C++**: las declaraciones `export` pueden generar una cabecera C/C++ con solo
+  lo marcado `export` (fns, vars, arrays y tipos; no `pub` ni `pub extern`).
+  - Se genera solo si hay declaraciones `export`; la opción que la escribe y su directorio se
+    describen en `--help`.
   - Usa tipos de ancho fijo, declara las funciones con enlazaje C en C++ y comprueba
     `sizeof`/`offsetof` para detectar diferencias de layout.
   - El `const` se respeta según el punto 3.5.
@@ -2902,7 +3036,7 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
     deduplicando por orden de aparición.
   - El nombre no puede estar vacío (`library name in 'depends' cannot be empty`) y solo admite
     `[A-Za-z0-9_+.-]` (`invalid library name '...'; use only [A-Za-z0-9_+.-]`), para poder
-    pasarlo tal cual a `-l` al enlazar.
+    pasarlo tal cual al enlazador.
   - No afecta al código generado: solo informa a una herramienta externa de gestión de proyectos
     de qué librerías añadir.
 - **Prefijos reservados**: a nivel top-level no se puede declarar nada que empiece por `__r2_`
@@ -2912,9 +3046,8 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
 
 ### 9.2 Módulos e importaciones
 
-> **Idea clave:** compilar un módulo escribe su interfaz en un `.r2i`.
-> Quien lo importa usa sus símbolos `pub` cualificados con `modulo::`,
-> o los liga sin cualificar con `from ... import`.
+> **Idea clave:** cada fichero es un módulo; quien lo importa usa sus símbolos `pub`
+> cualificados con `modulo::`, o los liga sin cualificar con `from ... import`.
 
 ```r2
 // En el módulo de math.r2:
@@ -2928,28 +3061,23 @@ pub fn main () : i64 {
 }
 ```
 
-El resto del punto describe alias, re-exportación, carpetas de módulos y
-cómo se busca el `.r2i`. El fichero `.r2i` es un artefacto generado: no se
-edita a mano.
-
-
-- Un fichero es un módulo: se compila de uno en uno y se enlaza después. Cada compilación
-  escribe un `.r2i` con la interfaz pública; el importador lee ese fichero.
+- Un fichero es un módulo: se compila de uno en uno y se enlaza después. La **interfaz pública**
+  de un módulo son sus declaraciones `pub`/`export`/`pub extern`.
 - `import "m";` hace visibles los símbolos `pub`/`export`/`pub extern` de `m` con el
   cualificador `m::`: `m::add(1, 2)`, `m::g`, `m::tabla[0]`, `m::Pair`, `m::E.Two`, `$m::g`,
   `sizeof(m::Pair)`, `offsetof(m::Pair, b)` y `var f : ptr fn(i64) : i64 = m::twice;`.
   - El módulo va entre comillas, igual que en `module "name"`; una ruta de carpetas se escribe
-    con `/` dentro del string (`"std/math"`), con segmentos no vacíos;
-  - `::` dentro del string es error.
-  - El nombre se guarda y se escribe en las cabeceras con `/`; solo los calificadores del código
-    siguen usando `::` (`std::math::abs`).
+    con `/` dentro del string (`"std/math"`), con segmentos no vacíos; `::` dentro del string es
+    error.
+  - En las cabeceras el nombre se escribe con `/`; los calificadores del código siguen usando
+    `::` (`std::math::abs`).
   - `import "m" as x;` cambia el cualificador (`x::add`); el nombre `m::` ya no existe en ese
     fichero.
   - Varios módulos pueden importarse en una sola sentencia separando las rutas por comas, cada
     una con su `as` propio, y se admite una coma final: `import "a", "b" as b2,;` equivale a una
     sentencia `import` por módulo (la forma con etiqueta de lenguaje, `import C "cabecera.h"`,
     sigue llevando una sola ruta).
-- `from "m" import a;` trae `a` sin cualificar (`a(1, 2)`);
+- `from "m" import a;` trae `a` sin cualificar (`a(1, 2)`).
   - `from "m" import a as b, Pair, E;` permite alias y tipos.
   - `*` trae **todos** los símbolos públicos del módulo (funciones, variables y tipos) sin
     cualificar, como si se listaran uno a uno: puede mezclarse con nombres y alias (`from "m"
@@ -2960,8 +3088,8 @@ edita a mano.
     (se pueden mezclar).
   - No hay `use`.
   - Con carpetas, `from "std" import math;` carga **solo** `std::math`, no los módulos hermanos;
-    si un nombre es a la vez submódulo y símbolo exportado por `std.r2i`, gana el submódulo y se
-    emite un aviso.
+    si un nombre es a la vez submódulo y símbolo exportado por un módulo `std` suelto, gana el
+    submódulo y se emite un aviso.
 - Los `import`/`from` son de ámbito de fichero y pueden aparecer en cualquier punto top-level
   (dentro de una función o bloque es error: `import declarations are only allowed at the top
   level`).
@@ -2969,9 +3097,9 @@ edita a mano.
     antepuesta a un string en un `from` top-level, y en cualquier otra posición es un
     identificador normal.
   - `import C "header.h";` (el punto 8.4) crea un namespace C (no un módulo R2); sus
-    declaraciones se serializan en el `.r2i` y se propagan a los importadores.
-- Solo lo declarado `pub` (o `export`/`pub extern`) está en el `.r2i`; un símbolo privado
-  no existe para el importador (`module 'm' does not export 'x'`). Un nombre traído por
+    declaraciones forman parte de la interfaz pública y se propagan a los importadores.
+- Solo lo declarado `pub` (o `export`/`pub extern`) es visible para el importador; un símbolo
+  privado no existe fuera de su módulo (`module 'm' does not export 'x'`). Un nombre traído por
   `from` no puede repetirse en top-level (error de colisión); una variable o parámetro
   **local** sí puede hacer shadowing. Dos `from` con el mismo nombre local y dos
   cualificadores iguales son error.
@@ -2984,45 +3112,56 @@ edita a mano.
     si `a` se importó `as x`).
   - Así, un módulo agregador puede limitarse a `from "core" import *; from "io" import *; ...` y
     sus importadores usan `m::sqrt`, por ejemplo.
-  - El `.r2i` lo registra en las líneas `// reexports:` y `// reexport-aliases:` y marca los
-    módulos de origen como imports usados, para que el importador los cargue.
+  - El importador carga también los módulos de origen necesarios para resolver la re-exportación.
   - Excepción de colisión: dos `*` de módulos **distintos** pueden ligar el mismo nombre; en
     llamadas se fusionan como sobrecargas de ambos módulos.
   - Repetir un nombre explícito, o traérselo dos veces del mismo módulo, sigue siendo error
     (`imported name '...' is already bound`).
-- Búsqueda del `.r2i` de `import "m";`: primero el directorio del fuente, luego el de `-m`
-  (por defecto `modules`), luego cada `-p DIR` en orden. Si no aparece:
-  `cannot find module 'm' (.r2i not found in the source directory, the modules directory
-  or a -p path)`. Los `.r2i` son caché de build: si cambia un módulo, recompílalo antes
-  que a sus importadores (no hay seguimiento automático).
-- **Carpetas de módulos**: si en vez de un `.r2i` hay un directorio con ese nombre en alguno
-  de los search paths, se importan **todos** los `.r2i` que contiene, recursivamente.
-  - Cada módulo queda bajo un cualificador con la ruta completa: con `std/math.r2i`,
-    `std/time.r2i` y `std/net/http.r2i`, `import "std";` permite `std::math::abs(x)`,
+- Si el compilador no encuentra el módulo, emite `cannot find module 'm' (.r2i not found in the
+  source directory, the modules directory or a -p path)`. Los módulos compilados no se
+  reconstruyen automáticamente: si cambia un módulo, recompílalo antes que a sus importadores
+  (las rutas de búsqueda se describen en el punto 16 y en `--help`).
+- **Carpetas de módulos**: si en vez de un módulo suelto hay un directorio con ese nombre en
+  alguna ruta de búsqueda, se importan **todos** los módulos que contiene, recursivamente.
+  - Cada módulo queda bajo un cualificador con la ruta completa: con `std/math`,
+    `std/time` y `std/net/http`, `import "std";` permite `std::math::abs(x)`,
     `std::time::now()` y `std::net::http::get()`.
-  - Un directorio sin ningún `.r2i` (ni en subcarpetas) no cuenta como módulo.
+  - Un directorio sin ningún módulo (ni en subcarpetas) no cuenta como módulo.
   - `import "std" as s;` cambia el prefijo (`s::math::abs`), `import "std/math";` importa solo
     ese submódulo (mantiene `std::math::abs`), `from "std" import math;` liga `math::abs` y
     `from "std/math" import abs;` liga `abs` directamente.
   - `from "std" import *;` sobre una carpeta liga los calificadores de sus submódulos (`math::`,
-    `time::`, ...), como un `from "std" import math, time;`; si además existe un `std.r2i`, `*`
-    también trae sus símbolos públicos sin cualificar, salvo un nombre que sea a la vez
-    submódulo (gana el submódulo, con el aviso de arriba), como con un nombre explícito.
+    `time::`, ...), como un `from "std" import math, time;`; si además existe un módulo `std`
+    suelto, `*` también trae sus símbolos públicos sin cualificar, salvo un nombre que sea a la
+    vez submódulo (gana el submódulo, con el aviso de arriba), como con un nombre explícito.
   - Las rutas también valen en tipos (`std::base::Point`).
-- El `.r2i` de un módulo puede referenciar tipos de terceros en su API pública; el
-  importador los carga recursivamente. Un ciclo de imports, dos módulos con el mismo
-  id y un módulo que se importa a sí mismo son error.
-- Las cabeceras generadas incluyen además todos los módulos importados, directos y
-  transitivos, para que una herramienta externa pueda recorrerlos y reunir sus
-  `depends` sin importar qué símbolos sean públicos.
-- Inicialización: los inits dinámicos de los módulos importados se ejecutan antes
-  del init del importador, en orden de dependencia, y **como máximo una vez**,
-  también en un grafo diamante o si un host C los llama dos veces.
-- El `.r2i` es un artefacto generado por el compilador; no se edita a mano.
+- La interfaz pública de un módulo puede referenciar tipos de terceros importados; el importador
+  los carga recursivamente. Un ciclo de imports, dos módulos con el mismo nombre y un módulo que
+  se importa a sí mismo son error.
+- Las cabeceras generadas incluyen además todos los módulos importados, directos y transitivos,
+  para que una herramienta externa pueda recorrerlos y reunir sus `depends` sin importar qué
+  símbolos sean públicos.
+- Inicialización: los inits dinámicos de los módulos importados se ejecutan antes del init del
+  importador, en orden de dependencia, y **como máximo una vez**, también en un grafo diamante o
+  si un host C los llama dos veces.
 
 ---
 
 ## 10. Condiciones
+
+> **Idea clave:** cualquier valor distinto de cero (o un puntero no nulo) es verdadero; cero y
+> `NULL` son falsos. Un literal string no es una condición válida.
+
+```r2
+pub fn main () : i64 {
+    var p : ptr i32 = NULL;
+    if (!p) { return 1; }   // p es NULL: la condición es verdadera
+    return 0;
+}
+```
+
+Un ejemplo inválido típico es `if ("abc")`: error
+(`expression with resulting type string is not valid as a condition`).
 
 - Toda condición (`if`, `elif`, `while`, `do`-`while`, `for`) es una expresión de tipo no-`void` (un cast vale como condición: `if (x as i64)` es válido si `x` no es `void`).
 - Cualquier valor **distinto de cero es verdadero**; cero es falso.
@@ -3038,6 +3177,9 @@ edita a mano.
 
 ## 11. Entry point y salida
 
+> **Idea clave:** el punto de entrada es `pub fn main() : i64` (con variantes para recibir los
+> argumentos) y su valor de retorno es el código de salida del programa.
+
 - El entry point es `pub fn main() : i64` y admite estas firmas (los nombres de los parámetros son libres):
   - `pub fn main() : i64`.
   - `pub fn main(argc : i32) : i64` o con `i64`.
@@ -3048,14 +3190,16 @@ edita a mano.
     'pub fn main(argc : i32|i64, argv : ptr ptr i8|u8) : i64'`.
 - El wrapper generado conserva `argc`/`argv` aunque haya inicializadores dinámicos de globales. El valor de retorno de `main` es el exit code del programa.
 - Los inits dinámicos de las globales se ejecutan antes de `main` (ver el punto 9).
-- Los prefijos `__r2_` y `_r2_` están reservados a nivel top-level y los rechaza el compilador
-  (`identifiers starting with '__r2_' are reserved` / `identifiers starting with '_r2_' are
-  reserved`). Las locales y los parámetros pueden empezar por ellos.
-- Si el programa no define `main`, se genera assembly igualmente.
+- Aplican las reglas de prefijos reservados del punto 9.1 (`__r2_` y `_r2_` no valen a nivel
+  top-level; las locales y los parámetros sí pueden empezar por ellos).
+- Si el programa no define `main`, no es un error de compilación.
 
 ---
 
 ## 12. Comportamiento indefinido
+
+> **Idea clave:** estas operaciones no se comprueban en runtime; el resultado es el que da el
+> hardware. El wrap aritmético y los shifts con cuenta válida sí están definidos.
 
 No se añade ninguna lógica para evitarlo; el resultado es lo que haga el hardware:
 
@@ -3074,7 +3218,7 @@ No se añade ninguna lógica para evitarlo; el resultado es lo que haga el hardw
   memoria que el programa no posee): no se comprueba nada, es responsabilidad del programador.
   La aritmética de punteros y la indexación `p[i]` tampoco se validan contra ningún límite.
 - **Memoria dinámica mal usada**: `delete` de un puntero que no venga de un allocator compatible
-  con `free` (p. ej. un slice que apunta a un array del stack o a datos de un
+  con `free` (p. ej. un slice que apunta a un array local o a datos de un
   `new(mi_alloc(...))` liberado con `delete x;`), un `free` doble, usar memoria después de
   `delete`, o desajustar el allocator de `new(expr) ...` con el deallocator de `delete(expr)
   x;`.
@@ -3084,10 +3228,10 @@ No se añade ninguna lógica para evitarlo; el resultado es lo que haga el hardw
   - No hay comprobaciones de `NULL` ni de propiedad.
 - **Llamar a un `ptr fn` inválido** (`NULL`, uno sin inicializar, o uno cuya firma real no
   coincide con la del tipo): no se comprueba nada en runtime.
-  - La llamada salta a la dirección guardada y aplica la ABI según la firma **declarada**, así
-    que un cast explícito entre firmas distintas (el punto 8.2) compila y puede corromper los
-    argumentos o el retorno; verificar la firma es responsabilidad del programador.
-  - Las llamadas indirectas tampoco se convierten en tail calls.
+  - La llamada usa la firma **declarada**, así que un cast explícito entre firmas distintas (el
+    punto 8.2) compila y puede corromper los argumentos o el retorno; verificar la firma es
+    responsabilidad del programador.
+  - Las llamadas indirectas no se optimizan como llamadas en posición de cola.
 
 El **wrap** aritmético NO es indefinido: está definido como complemento a 2 (y módulo 2^64 para
 `u64`). Tampoco lo son los shifts con cuenta menor que 64: se calculan a 64 bits sobre el valor
@@ -3099,9 +3243,12 @@ extendido y el resultado se trunca al tipo del operando izquierdo (p. ej. `u8 <<
 
 ## 13. Avisos (warnings)
 
-El compilador emite los siguientes avisos. No bloquean la compilación ni
-afectan a los códigos de salida ni a los volcados (dumps). La columna de
-detalle recoge las precisiones de cada aviso.
+> **Idea clave:** los avisos no detienen la compilación ni cambian el comportamiento; señalan
+> código sospechoso o probablemente no intencionado.
+
+El compilador emite los siguientes avisos. No bloquean la compilación ni afectan a los códigos
+de salida ni a las salidas de diagnóstico. La columna de detalle recoge las precisiones de cada
+aviso.
 
 | Aviso | Detalle |
 |---|---|
@@ -3123,23 +3270,23 @@ detalle recoge las precisiones de cada aviso.
 | Literal `u` usado como tipo con signo. | — |
 | Valor truncado en un bitfield. | — |
 | Código inalcanzable. | — |
-| Retorno de un puntero o slice a un local (storage en el stack). | — |
+| Retorno de un puntero o slice a un local (almacenamiento local). | — |
 | Función demasiado grande para el análisis de destrucción. | Mensaje literal `function 'main' is too large for destruction analysis; automatic destruction skipped`: esa función no recibe destrucción automática. Los topes de 64 celdas rastreadas y de 16 destinos posibles en llamadas indirectas degradan a escape avisado, no a este aviso (ver el punto 3.8). |
 
 ## 14. Optimizaciones
 
-`-O` selecciona el nivel (`0` a `3`, defecto `2`). `-O0` no optimiza y mantiene
-todos los valores en pila; `-O1` reparte valores entre registros y pila sin
-tocar la IR; `-O2` optimiza la IR antes de generar código; `-O3` añade las
-optimizaciones más costosas. Ninguna optimización cambia el comportamiento de
-un programa bien definido: la única diferencia observable es leer una local sin
-asignar, cuyo valor puede variar entre niveles (el punto 12). Las declaraciones
-`extern` quedan fuera de las optimizaciones: una `extern fn` no se inlinia y una
-`extern var` nunca se considera constante, porque cualquier llamada a C puede
-modificarla. Con `-g` se desactiva además el plegado de llamadas a funciones
-puras (para no invalidar la información de depuración), así que un `-O3 -g`
-puede generar IR ligeramente distinta de un `-O3` sin `-g`; el comportamiento
-del programa bien definido no cambia.
+> **Idea clave:** ningún nivel de optimización cambia el comportamiento de un programa bien
+> definido; la única diferencia observable es el valor de una local leída sin asignar (el punto
+> 12).
+
+- `-O` selecciona el nivel (`0` a `3`, defecto `2`).
+- `-O0` no optimiza; `-O1`, `-O2` y `-O3` activan niveles crecientes de optimización.
+- Ninguna optimización cambia el comportamiento de un programa bien definido.
+- Las declaraciones `extern` quedan fuera de las optimizaciones: una `extern fn` no se inlinia
+  y una `extern var` nunca se considera constante, porque cualquier llamada a C puede
+  modificarla.
+- Con `-g` se conserva la información de depuración y el comportamiento del programa bien
+  definido tampoco cambia.
 
 ---
 
@@ -3280,7 +3427,7 @@ Notas:
   omitir su nombre y `void` no vale como tipo de parámetro ni de retorno (`expected type`).
 - El sufijo `(` de `postfix` es una **llamada indirecta** sobre un valor `ptr fn` (el punto 8.2)
   y se encadena como los demás.
-- Por leniencia el parser acepta una coma final en parámetros (`fn f(a : i64,)`), argumentos
+- Por leniencia se acepta una coma final en parámetros (`fn f(a : i64,)`), argumentos
   (`f(a,)`) y en las listas de `import`/`from` (el punto 9.2), aunque la EBNF no la muestra en
   todos.
 - En una lista de argumentos, una asignación `IDENT = expr` en el nivel superior se interpreta
@@ -3291,10 +3438,10 @@ Notas:
 - En `type`, un `IDENT` se resuelve contra los enums, los structs/uniones y las declaraciones
   `type`/`newtype` (también las declaradas más tarde); un nombre no declarado es `unknown type
   'Foo'`.
-- `enum_decl` exige al menos una variante (el parser acepta `{}` para que sema emita `enum 'E'
-  must have at least one variant`); la coma final y el `;` tras `}` son opcionales.
+- `enum_decl` exige al menos una variante (`{}` da el error `enum 'E' must have at least one
+  variant`); la coma final y el `;` tras `}` son opcionales.
 - El valor de una variante debe ser un literal, `-literal`, `~literal` o un cast de esas formas;
-  sema rechaza cualquier otra expresión.
+  cualquier otra expresión es error.
 - En `IDENT "." IDENT` y, en general, en `expr "." IDENT`, el `.` puede ser acceso a campo de un
   struct/unión (ver el punto 3.4) o acceso a variante de un enum (ver el punto 3.1): si el lado
   izquierdo es un nombre cuyo tipo representado sea un enum (alias o newtype), el `.` resuelve a
@@ -3306,8 +3453,8 @@ Notas:
 - `sizeof` también es prefijo y su operando está restringido a `type`, `IDENT`, `@` sobre una
   expresión unaria, una indexación o un literal string (cualquier otra cosa es `operand of
   sizeof must be a variable, dereference, index, string literal or type`).
-- La recursión de `ptr` en `type` también está limitada por la profundidad del parser (`type
-  nested too deeply`).
+- La recursión de `ptr` en `type` también está limitada por el anidamiento (`type nested too
+  deeply`).
 - El objetivo de `++`/`--` puede ser una variable, una desreferencia (`@p++`) o una indexación
   (`p[i]++`), nunca una dirección (`$x++`).
 - En `for_range` lo que sigue al `:` se lee primero como tipo y, si lo que viene después es `)`,
@@ -3315,8 +3462,8 @@ Notas:
   y `T[i]` en esa posición se reinterpreta como indexación.
 - Tras `var IDENT`, un `:` abre la forma con tipos y una `,` la forma sin ninguno (los índices
   sin tipo son `i64`); el último índice de la forma con tipos puede omitir el suyo.
-- Los bucles de array quedan desazucarados en el propio AST (uno por índice, anidados), de modo
-  que el `for` resultante es idéntico al escrito a mano.
+- Los bucles de array se comportan como bucles anidados (uno por índice), idénticos al `for`
+  escrito a mano.
 - El ternario se analiza entre la asignación y `||` (ver el punto 4): su rama `then` es una
   expresión completa (admite asignación) y la rama `else` se queda en el nivel del ternario, así
   que `a ? b : c = d` es `(a ? b : c) = d`.
@@ -3329,12 +3476,12 @@ Notas:
   propietaria (no equivale a `arr`; ver el punto 3.3), y `arr` exige que el tipo sea array
   (`'arr' declarations must have an array type`).
 - `sizeof`, `alignof` y `offsetof` aceptan un tipo o una expresión con las restricciones del
-  punto 5 y se pliegan en sema.
+  punto 5 y se pliegan en compilación.
 - En un `{...}`, cada elemento es posicional, `.campo = valor` o `[índice] = valor`; las tres
   formas no se mezclan (`cannot mix '.field = value', '[index] = value' and positional
   initializers`).
 - Un `{...}` de expresión es un literal de struct/unión (nunca de clase, el punto 3.7) y solo
-  vale con un `as type` que lo acompañe (`cast` ya lo cubre); sin `as` sema da `a '{...}'
+  vale con un `as type` que lo acompañe (`cast` ya lo cubre); sin `as` el error es `a '{...}'
   literal needs an explicit type; write '{...} as T'`.
 - Los bitfields se escriben con el ancho (`u8 : 3`) o con un entero sin keyword (`u3`, `i5`,
   ...);
@@ -3378,11 +3525,13 @@ Notas:
 - `pub`/`export class` son válidos (el punto 3.7).
 - Una llamada `IDENT(args)` cuyo nombre resuelve a una clase es una **construcción** (el punto
   3.7); los literales `{...}` de una clase son error.
-- `new` (el punto 3.6) reserva memoria: su tipo base es un `type_atom` (sin sufijos) y cada
-  `[...]` posterior es una dimensión de la reserva; los paréntesis inmediatamente tras `new` son
-  el **allocator** (`new(expr) T[N]...`) y los que siguen al tipo, si es una clase, son
-  argumentos de `init` (`new Clase(args)`), así que un tipo base que necesite paréntesis en la
-  posición del allocator se escribe mediante un alias.
+- `new` (el punto 3.6) reserva memoria.
+  - Su tipo base es un `type_atom` (sin sufijos) y cada `[...]` posterior es una dimensión de la
+    reserva.
+  - Los paréntesis inmediatamente tras `new` son el **allocator** (`new(expr) T[N]...`).
+  - Los que siguen al tipo, si es una clase, son argumentos de `init` (`new Clase(args)`); así
+    que un tipo base que necesite paréntesis en la posición del allocator se escribe mediante
+    un alias.
 - `delete` (el punto 3.6) acepta un operando (`delete x;`) o un deallocator (`delete(expr) x;`),
   y `delete(x);` libera `x` porque no hay nada tras el paréntesis.
 - `drop` y `reset` (el punto 3.7) son keywords de sentencia: `drop expr;` y `reset
@@ -3398,11 +3547,18 @@ make
 ./build/r2p [FLAGS] codefile.r2
 ```
 
-Los flags están documentados en `./build/r2p --help`. Sin flags de dump se
-escribe `<fuente>.s` (o la ruta de `-o`; `-` = stdout). Solo x86-64 tiene
-backend: `-a arm`, `-a riscv` y `-e` no están implementados, aunque los modos
-de dump funcionan igual porque no pasan por codegen. Si se pasan varios
-ficheros, solo se compila el primero y se avisa por stderr.
+- `./build/r2p --help` documenta todos los flags: rutas de salida, búsqueda de módulos, niveles
+  de optimización, depuración, avisos e inspección.
+- Sin flags de volcado se escribe `<fuente>.s` (o la ruta de `-o`; `-` = stdout).
+- Solo se genera código para x86-64: las opciones `-a arm`, `-a riscv` y `-e` no están
+  implementadas; los modos de volcado funcionan igual. Si se pasan varios ficheros, solo se
+  compila el primero y se avisa por stderr.
+- Los módulos se compilan de uno en uno y se enlazan después. La búsqueda empieza en el
+  directorio del fuente, sigue por el directorio de módulos (por defecto `modules`) y luego por
+  las rutas configuradas; `--help` detalla las opciones.
+- `-O0`..`-O3` seleccionan el nivel de optimización (por defecto `-O2`); `-g` añade información
+  de depuración para `gdb`/`lldb`; `--leak-report` añade los avisos de valores no probados y de
+  `defer (x)` que nunca disparan.
 
 Para ejecutar un programa:
 
