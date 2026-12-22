@@ -107,15 +107,63 @@ static int slot_source_of (FnState *st, IRInstr *slot, uint32_t at, uint32_t *vr
 	return 1;
 }
 
+static uint32_t vfunc_in_class (IR *ir, TypeId cls, uint32_t slot)
+{
+	AST *ast = ir->ast;
+
+	for (int depth = 0; depth < type_count; depth++) {
+		if (cls >= type_count) break;
+		cls = type_canon(type_unconst_of(cls));
+		if (cls >= type_count || type_kind(cls) != TK_CLASS) break;
+		uint32_t decl = types[cls].decl;
+
+		if (decl < ast->count) {
+			for (uint32_t m = ast->nodes[decl].child; m != NO_NODE;
+					m = ast->nodes[m].next_bro) {
+				ASTNode *fn = ast->nodes + m;
+
+				if (fn->type != NODE_FN_DEC || fn->vslot != slot) continue;
+				if (fn->sym == NO_SYMBOL) continue;
+				Symbol *s = ir->symtab->symbols + fn->sym;
+
+				if (s->ir_id != NO_REG && s->ir_id < ir->fn_count)
+					return s->ir_id;
+			}
+		}
+		cls = types[cls].parent;
+	}
+	return NO_REG;
+}
+
+static uint32_t vdestroy_irfn (IR *ir, TypeId cls)
+{
+	uint32_t sym = ir_class_destroy_sym(ir, cls);
+
+	if (sym == NO_SYMBOL || sym >= ir->symtab->count) return NO_REG;
+	uint32_t id = ir->symtab->symbols[sym].ir_id;
+
+	return id < ir->fn_count ? id : NO_REG;
+}
+
 static int vtable_one (FnState *st, IRInstr *in, TypeId cls, uint32_t slot, int *changed)
 {
 	uint32_t g = cls < st->ir->type_vt_cap ? st->ir->type_vt[cls] : NO_REG;
 
-	if (g == NO_REG || g >= st->ir->global_count) return 1;
-	IRGlobal *gl = st->ir->globals + g;
+	if (g != NO_REG && g < st->ir->global_count) {
+		IRGlobal *gl = st->ir->globals + g;
 
-	if (gl->is_extern || !gl->table || slot >= gl->table_count) return 1;
-	if (gl->table[slot] != NO_REG) reg_add(st, in->dst, gl->table[slot], changed);
+		if (!gl->is_extern && gl->table) {
+			if (slot >= gl->table_count) return 1;
+			if (gl->table[slot] != NO_REG)
+				reg_add(st, in->dst, gl->table[slot], changed);
+			return 0;
+		}
+	}
+	uint32_t f = slot == 0 ? vdestroy_irfn(st->ir, cls)
+			: vfunc_in_class(st->ir, cls, slot);
+
+	if (f == NO_REG) return 1;
+	reg_add(st, in->dst, f, changed);
 	return 0;
 }
 
@@ -811,6 +859,21 @@ static int fn_is_class_destroy (FnState *st, IRFn *fn)
 	return (st->ir->ast->nodes[fn->decl].flags & NODE_FLAG_DESTROY) != 0;
 }
 
+static int32_t destroy_target_ident (FnState *st, uint32_t reg)
+{
+	int32_t id = value_ident(st, reg);
+
+	if (id >= 0) return id;
+	if (!(reg < st->nn)) return -1;
+	Repr *r = st->regs + reg;
+
+	if (r->alias >= 0 && r->alias_off == 0
+			&& (uint32_t)r->alias < st->nn
+			&& st->root_init[r->alias] >= 0)
+		return st->root_init[r->alias];
+	return -1;
+}
+
 static void retarget_destroy_call (FnState *st, IRFn *fn, IRInstr *in)
 {
 	if (!fn_is_class_destroy(st, fn)) return;
@@ -819,9 +882,12 @@ static void retarget_destroy_call (FnState *st, IRFn *fn, IRInstr *in)
 		int32_t id;
 
 		if (st->args[i].slot != 0) continue;
-		id = value_ident(st, reg);
-		if (id < 0 || !st->d->idents[id].concrete) return;
-		uint32_t sym = st->d->idents[id].destroy_sym;
+		id = destroy_target_ident(st, reg);
+		if (id < 0) return;
+		Ident *p = st->d->idents + id;
+
+		if (!p->concrete && p->kind != IDENT_STACK) return;
+		uint32_t sym = p->destroy_sym;
 
 		if (sym == NO_SYMBOL || sym >= st->ir->symtab->count) return;
 		uint32_t dst = st->ir->symtab->symbols[sym].ir_id;

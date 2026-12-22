@@ -23,6 +23,7 @@ void r2i_make_alias (R2i *r, ASTNode *n, int is_newtype);
 void r2i_make_global (R2i *r, ASTNode *n, int is_extern);
 void r2i_make_fn (R2i *r, ASTNode *n, int is_extern);
 void r2i_make_method (R2i *r, ASTNode *n);
+void r2i_make_syn_meta (R2i *r, IRFn *fn, TypeId var_type);
 
 void r2i_print_expr (R2i *r, uint32_t idx);
 

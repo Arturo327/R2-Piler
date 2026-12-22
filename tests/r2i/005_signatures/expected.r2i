@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -25,6 +25,7 @@ pub extern fn abs (x : i64) : i64;
 pub fn _r2_pf_1a_5multi_2i64u32 (a : i64, b : u32) : i64, u32;
 
 pub fn _r2_pf_1a_8variadic_2i64vi64 (first : i64, _rest : ...borrow i64) : i64;
+// fx: _r2_pf_1a_8variadic_2i64vi64 0=none 1=none 2=none va=escape
 
 pub fn _r2_pf_1a_4refs_3ri64a2i64si64 (x : &borrow i64, _items : borrow i64[2], _sl : borrow i64[]) : void;
 

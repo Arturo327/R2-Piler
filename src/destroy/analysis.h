@@ -84,6 +84,7 @@ typedef struct RowSpec {
 	int64_t off;
 	uint32_t point;
 	uint32_t use_k;
+	uint32_t guard;
 	uint8_t cell;
 	uint8_t before;
 	uint8_t space;
@@ -383,6 +384,7 @@ int type_ptr_compat (TypeId a, TypeId b);
 uint32_t construct_sym (Destroyer *d, TypeId dest, uint32_t sym);
 int32_t find_cell (FnState *st, uint32_t root, int64_t off, uint8_t space);
 void add_row (FnState *st, RowSpec *r);
+int plain_row_exists (FnState *st, RowSpec *r);
 void set_alias_of (FnState *st, int32_t id, int32_t parent);
 int32_t first_alias_child (FnState *st, int32_t id);
 int32_t next_alias_child (FnState *st, int32_t id);

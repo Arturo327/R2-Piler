@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: dep.r2
 // target: x86-64-sysv
 // module: 3dep
@@ -11,6 +11,7 @@
 pub class _r2_s_3dep_1D {
 	v : i64;
 	init (self, v : i64);
+// fx: _r2_o_3dep_1D_init 0=reinit 1=escape
 	fn get (self) : i64;
 	destroy (self);
 };

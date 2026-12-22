@@ -43,12 +43,32 @@ static void merge_roots_dead_mark (FnState *st, uint32_t r, int32_t other_r)
 		st->d->idents[other_r].dropped = 1;
 }
 
-static void merge_roots (FnState *st, uint32_t b, int32_t *other)
+static int root_live_merge (FnState *st, uint32_t b, uint32_t root)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
+	if (li[root >> 6] & (1ull << (root & 63))) return 1;
+	for (uint32_t q = 0; q < st->nn; q++) {
+		if (!(li[q >> 6] & (1ull << (q & 63)))) continue;
+		Repr *rp = st->regs + q;
+
+		if (rp->dead) continue;
+		if (rp->alias == (int32_t)root) return 1;
+		if (rp->load_root == (int32_t)root
+				&& (rp->prov >= 0 || rp->derived >= 0
+					|| type_is_aggregate(st->fn->reg_types[q])
+					|| type_kind(st->fn->reg_types[q]) == TK_PTR))
+			return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (st->cells[i].root == root && !st->cells[i].dead) return 1;
+	return 0;
+}
+
+static void merge_roots (FnState *st, uint32_t b, int32_t *other)
+{
 	for (uint32_t r = 0; r < st->nn; r++) {
-		if (!(li[r >> 6] & (1ull << (r & 63)))) {
+		if (!root_live_merge(st, b, r)) {
 			merge_roots_dead_mark(st, r, other[r]);
 			st->root_init[r] = -1;
 			continue;

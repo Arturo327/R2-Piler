@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: a.r2
 // target: x86-64-sysv
 // module: 1a
@@ -20,6 +20,7 @@ pub var _r2_pv_1a_1g : const i64;
 pub var _r2_pv_1a_2cp : const ptr i64;
 
 pub fn _r2_pf_1a_4take_2i32pKi64 (_x : const i32, q : ptr const i64) : ptr const i64;
+// ret-alias: _r2_pf_1a_4take_2i32pKi64 1
 
 pub fn _r2_pf_1a_4main_0 () : i64;
 

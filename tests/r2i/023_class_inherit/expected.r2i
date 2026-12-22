@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: a.r2
 // target: x86-64-sysv
 // module: 3inh
@@ -11,6 +11,7 @@
 pub class _r2_s_3inh_6Animal {
 	name : i64;
 	init (self, name : i64);
+// fx: _r2_o_3inh_6Animal_init 0=reinit 1=escape
 	virtual fn speak (self) : i64;
 	destroy (self);
 };
@@ -18,6 +19,7 @@ pub class _r2_s_3inh_6Animal {
 pub class _r2_s_3inh_3Dog (_r2_s_3inh_6Animal) {
 	breed : i64;
 	init (self, name : i64, breed : i64);
+// fx: _r2_o_3inh_3Dog_init 0=reinit 1=escape 2=escape
 	fn speak (self) : i64;
 	destroy (self);
 };

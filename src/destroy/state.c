@@ -1004,6 +1004,7 @@ void add_row (FnState *st, RowSpec *r)
 	ins->dyn_kill = 0;
 	ins->dyn_reg = NO_REG;
 	ins->dyn_type = TYPE_VOID;
+	ins->guard = r->guard;
 	row_hash_add_row(st, r->id, r->point);
 }
 
@@ -1096,15 +1097,32 @@ typedef struct DeferRowCtx {
 	int drops;
 } DeferRowCtx;
 
+static int defer_snap_same_root (FnState *st, IRDefer *df, uint32_t s, int32_t id)
+{
+	int32_t snap = st->snap_ident[s];
+
+	if (!df->smart || snap < 0 || id < 0) return 0;
+	if (df->var_reg >= st->nn) return 0;
+	if (type_kind(type_repr(st->fn->reg_types[df->var_reg])) != TK_CLASS)
+		return 0;
+	Ident *sp = st->d->idents + snap;
+	Ident *dp = st->d->idents + id;
+
+	return sp->kind == IDENT_STACK && dp->kind == IDENT_STACK
+			&& sp->root == df->var_reg && dp->root == df->var_reg;
+}
+
 static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 {
 	uint32_t idx = st->defer_list[s];
 	IRDefer *df = st->ir->defers + idx;
+	int exact = st->snap_ident[s] == cx->id || st->snap_ident[s] == cx->aid;
 
 	if (!df->smart) return 0;
-	if (st->snap_ident[s] != cx->id && st->snap_ident[s] != cx->aid) return 0;
+	if (!exact && !defer_snap_same_root(st, df, s, cx->id)) return 0;
 	if (!defer_reg_dominates(st, df, cx->r->point, cx->r->before))
 		df->conditional = 1;
+	else if (!exact) return 0;
 	if (cx->aid == cx->id && st->snap_ident[s] == cx->id
 			&& has_live_alias(st, cx->id))
 		return 0;
@@ -1157,6 +1175,20 @@ int add_defer_rows (FnState *st, RowSpec *r, int *blocked)
 	return added;
 }
 
+int plain_row_exists (FnState *st, RowSpec *r)
+{
+	row_point_fix(st, r);
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn == st->fidx && in->defer == NO_DEFER
+				&& (int32_t)in->ident == r->id && in->point == r->point
+				&& in->before == r->before)
+			return 1;
+	}
+	return 0;
+}
+
 static int family_row_exists (FnState *st, int32_t id)
 {
 	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
@@ -1188,7 +1220,8 @@ void add_insert (FnState *st, RowSpec *dth)
 	}
 	uint32_t bc = st->d->insert_count;
 	RowSpec rs = { .id = dth->id, .reg = dth->reg, .cell = dth->cell,
-			.off = dth->off, .point = point, .before = before };
+			.off = dth->off, .point = point, .before = before,
+			.guard = dth->guard };
 	rs.space = dth->space;
 	rs.sticky = dth->sticky;
 	int blocked = 0;
@@ -1198,6 +1231,7 @@ void add_insert (FnState *st, RowSpec *dth)
 	if (blocked || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	if (has_live_alias(st, dth->id)) return;
 	if (family_row_exists(st, dth->id)) return;
+	if (plain_row_exists(st, &rs)) return;
 	uint32_t ac = st->d->insert_count;
 
 	add_row(st, &rs);

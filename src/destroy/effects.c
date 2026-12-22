@@ -470,7 +470,10 @@ void compute_effects (Destroyer *d)
 		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
 		if (n->type == NODE_FN_DEC && (n->flags & NODE_FLAG_METHOD))
 			set_self_effect(d, fn, n);
-		if (!d->slim_effects) apply_decl_effects(d, fn);
+		if (!d->slim_effects) {
+			apply_decl_effects(d, fn);
+			apply_import_fx(d, fn);
+		}
 	}
 	if (!d->slim_effects) apply_family_effects(d);
 	extern_vararg_defaults(d);

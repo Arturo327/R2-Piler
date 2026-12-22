@@ -366,10 +366,50 @@ static void apply_decl_ret (Destroyer *d, IRFn *fn, uint32_t node, uint32_t slot
 	apply_decl_ret_write(&sp, fx != NULL);
 }
 
+static int decl_syntactic_extern (IR *ir, IRFn *fn)
+{
+	if (fn->decl == NO_NODE || fn->decl >= ir->ast->count) return fn->is_extern;
+	return ir->ast->nodes[fn->decl].type == NODE_EXTERN_FN_DEC;
+}
+
+static int decl_is_imported (IR *ir, uint32_t decl)
+{
+	ASTNode *n = ir->ast->nodes + decl;
+
+	return (n->flags & NODE_FLAG_IMPORTED) && !(n->flags & NODE_FLAG_C_IMPORT);
+}
+
+static void reset_imported_effects (Destroyer *d, IRFn *fn, ASTNode *args)
+{
+	AST *ast = d->ir->ast;
+	uint32_t n = fn->effect_count;
+	uint32_t self_slot = NO_REG;
+	uint8_t self_eff = IR_EFFECT_NONE;
+
+	if (!decl_is_imported(d->ir, fn->decl) || !fn->param_effects) return;
+	uint32_t first = args->child;
+
+	if (first != NO_NODE && (ast->nodes[first].flags & NODE_FLAG_SELF)) {
+		uint32_t slot = (uint32_t)fn_uses_sret(d->ir, args->next_bro);
+
+		if (slot < n) {
+			self_slot = slot;
+			self_eff = fn->param_effects[slot];
+		}
+	} else if (ast->nodes[fn->decl].flags & NODE_FLAG_DESTROY) {
+		if (n) {
+			self_slot = 0;
+			self_eff = fn->param_effects[0];
+		}
+	}
+	memset(fn->param_effects, IR_EFFECT_NONE, n);
+	if (self_slot != NO_REG) fn->param_effects[self_slot] = self_eff;
+}
+
 static void apply_decl_params (Destroyer *d, IRFn *fn, ASTNode *args)
 {
 	AST *ast = d->ir->ast;
-	uint32_t slot = 0;
+	uint32_t slot = (uint32_t)fn_uses_sret(d->ir, args->next_bro);
 	uint32_t last_start = 0;
 
 	for (uint32_t p = args->child; p != NO_NODE; p = ast->nodes[p].next_bro) {
@@ -383,12 +423,62 @@ static void apply_decl_params (Destroyer *d, IRFn *fn, ASTNode *args)
 	}
 	if (args->flags & NODE_FLAG_VARARG) {
 		fn->vararg_effect = args->fx == FX_MARK_CONSUME ? IR_EFFECT_RELEASED
-				: (args->fx == FX_MARK_BORROW || fn->is_extern ? IR_EFFECT_NONE
+				: (args->fx == FX_MARK_BORROW
+					|| decl_syntactic_extern(d->ir, fn) ? IR_EFFECT_NONE
 				: IR_EFFECT_ESCAPE);
 		fn->has_vararg_effect = 1;
 	} else if ((args->flags & NODE_FLAG_VARARG_TYPED) && slot) {
 		fn->vararg_effect = fn->param_effects[last_start];
 		fn->has_vararg_effect = 1;
+	}
+}
+
+static uint32_t import_ret_sym (Destroyer *d, const char *name, uint16_t len)
+{
+	uint32_t fidx = destroy_fn_by_sym(d, name, len);
+
+	if (fidx == NO_REG) return NO_SYMBOL;
+	uint32_t decl = d->ir->fns[fidx].decl;
+
+	if (decl == NO_NODE || decl >= d->ir->ast->count) return NO_SYMBOL;
+	return d->ir->ast->nodes[decl].sym;
+}
+
+void apply_import_fx (Destroyer *d, IRFn *fn)
+{
+	IR *ir = d->ir;
+
+	if (!fn->sym || !d->sema->import_fx_count) return;
+	ImportFx *m = sema_find_import_fx(d->sema, fn->sym,
+			(uint16_t)strlen(fn->sym));
+
+	if (!m) return;
+	if (m->has_fx) {
+		uint32_t n = m->effect_count ? m->effect_count : 1;
+
+		fn->param_effects = arena_alloc(ir->arena, n);
+		memset(fn->param_effects, IR_EFFECT_NONE, n);
+		for (uint32_t i = 0; i < m->effect_count; i++)
+			fn->param_effects[i] = m->effects[i];
+		fn->effect_count = m->effect_count;
+		fn->has_effects = 1;
+	}
+	if (m->has_vararg) {
+		fn->vararg_effect = m->vararg_effect;
+		fn->has_vararg_effect = 1;
+	}
+	if (m->has_ret_alias) {
+		fn->ret_alias_valid = 1;
+		fn->ret_alias_arg = m->ret_alias;
+	}
+	if (!m->ret_count) return;
+	fn->ret_destroy_syms = arena_alloc(ir->arena,
+			sizeof(uint32_t) * m->ret_count);
+	for (uint32_t i = 0; i < m->ret_count; i++) {
+		fn->ret_destroy_syms[i] = NO_SYMBOL;
+		if (!m->ret_present[i]) continue;
+		fn->ret_destroy_syms[i] = import_ret_sym(d, m->ret_destroy[i],
+				m->ret_destroy_len[i]);
 	}
 }
 
@@ -400,7 +490,8 @@ void apply_decl_effects (Destroyer *d, IRFn *fn)
 	uint32_t ret_idx = args->next_bro;
 	int n = ast_ret_count(ir->ast, ret_idx);
 
-	if (!decl_marked(d, args, ret_idx)) return;
+	if (!decl_marked(d, args, ret_idx) && !decl_is_imported(ir, fn->decl))
+		return;
 	if (!fn->param_effects) {
 		fn->effect_count = fn->param_count;
 		fn->param_effects = arena_alloc(ir->arena,
@@ -409,6 +500,7 @@ void apply_decl_effects (Destroyer *d, IRFn *fn)
 				fn->effect_count ? fn->effect_count : 1);
 	}
 	fn->has_effects = 1;
+	reset_imported_effects(d, fn, args);
 	apply_decl_params(d, fn, args);
 	if (n > 1 && !fn->ret_effects) {
 		fn->ret_effects = arena_alloc(ir->arena, n);

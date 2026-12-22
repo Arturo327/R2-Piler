@@ -4,6 +4,7 @@
 
 #include "imports/internal.h"
 
+#include "ir/ir.h"
 #include "mangle/mangle.h"
 #include "parser/common.h"
 #include "parser/operators.h"
@@ -295,6 +296,223 @@ static void release_attach (ImportLoader *l, const char *src, uint32_t first)
 	}
 }
 
+static int fx_code_of (const char *name, size_t len)
+{
+	static const struct {
+		const char *name;
+		uint8_t code;
+	} tab[] = {
+		{ "escape", IR_EFFECT_ESCAPE }, { "none", IR_EFFECT_NONE },
+		{ "released", IR_EFFECT_RELEASED }, { "dropped", IR_EFFECT_DROPPED },
+		{ "reinit", IR_EFFECT_REINIT }
+	};
+
+	for (uint32_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
+		size_t n = strlen(tab[i].name);
+
+		if (n == len && memcmp(name, tab[i].name, len) == 0)
+			return tab[i].code;
+	}
+	return -1;
+}
+
+static int fx_token (const char **pp, const char *end, const char **tok, size_t *len)
+{
+	const char *p = *pp;
+
+	while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) p++;
+	if (p >= end) return 0;
+	const char *s = p;
+
+	while (p < end && *p != ' ' && *p != '\t' && *p != '\r') p++;
+	*tok = s;
+	*len = (size_t)(p - s);
+	*pp = p;
+	return 1;
+}
+
+static ImportFx *fx_get_or_add (ImportLoader *l, const char *sym, size_t len)
+{
+	Sema *s = &l->c->sema;
+	ImportFx *found = sema_find_import_fx(s, sym, (uint16_t)len);
+
+	if (found) return found;
+	if (s->import_fx_count >= s->import_fx_cap) {
+		uint32_t old = s->import_fx_cap;
+		uint32_t cap = old ? old * 2 : 8;
+
+		s->import_fx = arena_realloc(s->arena, s->import_fx,
+				sizeof(ImportFx) * old, sizeof(ImportFx) * cap);
+		s->import_fx_cap = cap;
+	}
+	ImportFx *fx = s->import_fx + s->import_fx_count++;
+
+	memset(fx, 0, sizeof(*fx));
+	fx->sym = arena_alloc(s->arena, len + 1);
+	memcpy(fx->sym, sym, len);
+	fx->sym[len] = '\0';
+	fx->sym_len = (uint16_t)len;
+	return fx;
+}
+
+static int fx_ensure_slots (Sema *s, ImportFx *fx, uint32_t count)
+{
+	if (count <= fx->effect_count) return 1;
+	if (count > UINT16_MAX) return 0;
+	uint8_t *eff = arena_alloc(s->arena, count);
+
+	memset(eff, IR_EFFECT_ESCAPE, count);
+	if (fx->effects)
+		memcpy(eff, fx->effects, fx->effect_count);
+	fx->effects = eff;
+	fx->effect_count = (uint16_t)count;
+	return 1;
+}
+
+static int fx_ensure_rets (Sema *s, ImportFx *fx, uint32_t count)
+{
+	if (count <= fx->ret_count) return 1;
+	if (count > UINT16_MAX) return 0;
+	uint8_t *present = arena_alloc(s->arena, count);
+	char **names = arena_alloc(s->arena, sizeof(char *) * count);
+	uint16_t *lens = arena_alloc(s->arena, sizeof(uint16_t) * count);
+
+	memset(present, 0, count);
+	memset(names, 0, sizeof(char *) * count);
+	memset(lens, 0, sizeof(uint16_t) * count);
+	if (fx->ret_present) {
+		memcpy(present, fx->ret_present, fx->ret_count);
+		memcpy(names, fx->ret_destroy, sizeof(char *) * fx->ret_count);
+		memcpy(lens, fx->ret_destroy_len, sizeof(uint16_t) * fx->ret_count);
+	}
+	fx->ret_present = present;
+	fx->ret_destroy = names;
+	fx->ret_destroy_len = lens;
+	fx->ret_count = (uint16_t)count;
+	return 1;
+}
+
+static uint32_t fx_key_slot (const char *tok, size_t len, const char **val, size_t *vlen)
+{
+	const char *eq = memchr(tok, '=', len);
+
+	if (!eq || eq == tok) return UINT32_MAX;
+	uint32_t slot = 0;
+
+	for (const char *p = tok; p < eq; p++) {
+		if (*p < '0' || *p > '9') return UINT32_MAX;
+		slot = slot * 10u + (uint32_t)(*p - '0');
+		if (slot > UINT16_MAX) return UINT32_MAX;
+	}
+	*val = eq + 1;
+	*vlen = len - (size_t)(eq + 1 - tok);
+	return slot;
+}
+
+static void fx_parse_kv (ImportLoader *l, ImportFx *fx, const char *tok, size_t len, int ret)
+{
+	const char *val;
+	size_t vlen;
+	uint32_t slot = fx_key_slot(tok, len, &val, &vlen);
+
+	if (slot == UINT32_MAX || !vlen) return;
+	if (!ret) {
+		int code = fx_code_of(val, vlen);
+
+		if (code < 0) return;
+		if (!fx_ensure_slots(&l->c->sema, fx, slot + 1)) return;
+		fx->effects[slot] = (uint8_t)code;
+		return;
+	}
+	if (!fx_ensure_rets(&l->c->sema, fx, slot + 1)) return;
+	char *name = arena_alloc(l->c->sema.arena, vlen + 1);
+
+	memcpy(name, val, vlen);
+	name[vlen] = '\0';
+	fx->ret_destroy[slot] = name;
+	fx->ret_destroy_len[slot] = (uint16_t)vlen;
+	fx->ret_present[slot] = 1;
+}
+
+static void fx_parse_line (ImportLoader *l, const char *body, const char *end, int ret)
+{
+	const char *p = body;
+	const char *tok;
+	size_t len;
+
+	if (!fx_token(&p, end, &tok, &len)) return;
+	ImportFx *fx = fx_get_or_add(l, tok, len);
+
+	if (!fx) return;
+	if (!ret) {
+		fx->has_fx = 1;
+		while (fx_token(&p, end, &tok, &len)) {
+			if (len > 3 && memcmp(tok, "va=", 3) == 0) {
+				int code = fx_code_of(tok + 3, len - 3);
+
+				if (code >= 0) {
+					fx->has_vararg = 1;
+					fx->vararg_effect = (uint8_t)code;
+				}
+				continue;
+			}
+			fx_parse_kv(l, fx, tok, len, 0);
+		}
+		return;
+	}
+	while (fx_token(&p, end, &tok, &len))
+		fx_parse_kv(l, fx, tok, len, 1);
+}
+
+static void fx_parse_alias (ImportLoader *l, const char *body, const char *end)
+{
+	const char *p = body;
+	const char *tok;
+	size_t len;
+
+	if (!fx_token(&p, end, &tok, &len)) return;
+	ImportFx *fx = fx_get_or_add(l, tok, len);
+
+	if (!fx || !fx_token(&p, end, &tok, &len)) return;
+	uint32_t val = 0;
+
+	for (size_t i = 0; i < len; i++) {
+		if (tok[i] < '0' || tok[i] > '9') return;
+		val = val * 10u + (uint32_t)(tok[i] - '0');
+		if (val > UINT16_MAX) return;
+	}
+	fx->has_ret_alias = 1;
+	fx->ret_alias = (uint16_t)val;
+}
+
+static void import_fx_attach (ImportLoader *l, const char *src)
+{
+	static const char fx_prefix[] = "// fx: ";
+	static const char ret_prefix[] = "// ret-destroy: ";
+	static const char alias_prefix[] = "// ret-alias: ";
+	size_t fx_len = sizeof(fx_prefix) - 1;
+	size_t ret_len = sizeof(ret_prefix) - 1;
+	size_t alias_len = sizeof(alias_prefix) - 1;
+	const char *p = src;
+
+	while (*p) {
+		const char *end = strchr(p, '\n');
+		const char *q = p;
+
+		if (!end) end = p + strlen(p);
+		while (q < end && (*q == ' ' || *q == '\t' || *q == '\r')) q++;
+		size_t rest = (size_t)(end - q);
+
+		if (rest >= fx_len && memcmp(q, fx_prefix, fx_len) == 0)
+			fx_parse_line(l, q + fx_len, end, 0);
+		else if (rest >= ret_len && memcmp(q, ret_prefix, ret_len) == 0)
+			fx_parse_line(l, q + ret_len, end, 1);
+		else if (rest >= alias_len && memcmp(q, alias_prefix, alias_len) == 0)
+			fx_parse_alias(l, q + alias_len, end);
+		p = *end ? end + 1 : end;
+	}
+}
+
 static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
 		uint32_t first, const char *path)
 {
@@ -422,6 +640,7 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 
 	heap_attach(l, src, first);
 	release_attach(l, src, first);
+	import_fx_attach(l, src);
 	rewrite_positions(ast, start, use);
 	return collect_body_decls(l, module_idx, first, path);
 }

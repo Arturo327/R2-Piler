@@ -41,6 +41,7 @@ void ensure_ret_annot (IR *ir, IRFn *fn, uint32_t n);
 void ensure_ret_cells (IR *ir, IRFn *fn, uint32_t n);
 int type_ptr_like (TypeId t);
 void apply_decl_effects (Destroyer *d, IRFn *fn);
+void apply_import_fx (Destroyer *d, IRFn *fn);
 void apply_family_effects (Destroyer *d);
 int create_syn_defers (Destroyer *d);
 

@@ -605,6 +605,24 @@ void block_exit (FnState *st, uint32_t b)
 	st->arg_n = 0;
 }
 
+static int root_alias_held_live_in (FnState *st, int32_t id, uint64_t *li)
+{
+	for (uint32_t q = 0; q < st->nn; q++) {
+		Repr *rp = st->regs + q;
+
+		if (!(li[q >> 6] & (1ull << (q & 63))) || rp->dead) continue;
+		if (rp->alias >= 0 && (uint32_t)rp->alias < st->nn
+				&& st->root_init[rp->alias] == id) return 1;
+		if (rp->load_root >= 0 && (uint32_t)rp->load_root < st->nn
+				&& st->root_init[rp->load_root] == id
+				&& (rp->prov >= 0 || rp->derived >= 0
+					|| type_is_aggregate(st->fn->reg_types[q])
+					|| type_kind(st->fn->reg_types[q]) == TK_PTR))
+			return 1;
+	}
+	return 0;
+}
+
 int holder_live_in (FnState *st, uint32_t b, int32_t id)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
@@ -621,7 +639,7 @@ int holder_live_in (FnState *st, uint32_t b, int32_t id)
 		if (!c->dead && (int32_t)c->ident == id
 				&& (li[c->root >> 6] & (1ull << (c->root & 63)))) return 1;
 	}
-	return 0;
+	return root_alias_held_live_in(st, id, li);
 }
 
 int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
@@ -727,7 +745,7 @@ static int edge_place_rows (FnState *st, RowSpec *rs)
 	uint32_t bc = st->d->insert_count;
 	int added = 0;
 
-	if (st->d->defer_mode != DESTROY_DEFER_ONLY)
+	if (st->d->defer_mode != DESTROY_DEFER_ONLY && !plain_row_exists(st, rs))
 		add_row(st, rs);
 	int auto_row = st->d->insert_count > bc;
 
@@ -1032,7 +1050,7 @@ static void entry_ident_insert (FnState *st, uint32_t b, RowSpec *dth)
 	if (st->d->idents[dth->id].in_container) return;
 	uint32_t ac = st->d->insert_count;
 
-	add_row(st, &rs);
+	if (!plain_row_exists(st, &rs)) add_row(st, &rs);
 	if (rs.dropped && st->d->insert_count > ac)
 		st->d->inserts[st->d->insert_count - 1].skip_destroy = 1;
 	if (st->d->insert_count > bc && !st->d->idents[dth->id].escaped)
@@ -1125,6 +1143,7 @@ static void entry_ident_root (FnState *st, uint32_t b, int32_t id, uint32_t r)
 
 static int entry_has_live_holder (FnState *st, int32_t id, uint64_t *li)
 {
+	if (root_alias_held_live_in(st, id, li)) return 1;
 	for (uint32_t q = 0; q < st->nn; q++)
 		if ((st->regs[q].prov == id || st->regs[q].derived == id)
 				&& !(st->regs[q].dead && !st->regs[q].may_dead)

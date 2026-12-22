@@ -386,7 +386,7 @@ static void r2i_make_alias_reexports (R2i *r, Sema *sema)
 
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
-	r2i_printf(r, "// r2i v4\n// source: %s\n// target: %s\n// module: %s\n"
+	r2i_printf(r, "// r2i v5\n// source: %s\n// target: %s\n// module: %s\n"
 			"// has_dynamic_init: %d\n// has_destroy: %d\n// imports:",
 			r->source_rel, ir->target, ir->mod, r2i_has_init(ir),
 			ir->destroy_fn != NO_REG);

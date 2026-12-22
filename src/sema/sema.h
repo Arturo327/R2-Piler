@@ -31,6 +31,22 @@ typedef struct GlobalRelease {
 	const char *sym;
 } GlobalRelease;
 
+typedef struct ImportFx {
+	char *sym;
+	uint16_t sym_len;
+	uint16_t effect_count;
+	uint8_t *effects;
+	uint16_t ret_count;
+	uint8_t *ret_present;
+	char **ret_destroy;
+	uint16_t *ret_destroy_len;
+	uint8_t has_fx;
+	uint8_t has_vararg;
+	uint8_t vararg_effect;
+	uint8_t has_ret_alias;
+	uint16_t ret_alias;
+} ImportFx;
+
 typedef struct PreArg {
 	uint32_t node;
 	TypeId type;
@@ -141,11 +157,16 @@ typedef struct Sema {
 	uint32_t pre_count;
 	uint32_t pre_cap;
 	TypeId fn_expected;
+
+	ImportFx *import_fx;
+	uint32_t import_fx_count;
+	uint32_t import_fx_cap;
 } Sema;
 
 void sema_init (Sema *sema, Arena *arena, AST *ast, ErrorReporter *err);
 void sema_add_import_link (Sema *s, uint32_t node, const char *sym);
 const char *sema_import_link (Sema *s, uint32_t node);
+ImportFx *sema_find_import_fx (Sema *s, const char *sym, uint16_t len);
 void sema_run (Sema *sema);
 void dump_symbols (Sema *s);
 

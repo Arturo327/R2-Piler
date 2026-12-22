@@ -476,6 +476,62 @@ static int store_through_loaded (FnState *st, IRInstr *in, int32_t root, int64_t
 			&& st->regs[in->src1].load_off == off;
 }
 
+static TypeId cell_value_type (FnState *st, uint32_t root, int64_t off)
+{
+	TypeId rt = type_repr(st->fn->reg_types[root]);
+
+	if (type_kind(rt) == TK_STRUCT || type_kind(rt) == TK_CLASS) {
+		TypeId ft = field_type_at(st, root, off);
+		return ft == TYPE_ERROR ? TYPE_ERROR : type_repr(ft);
+	}
+	if (type_kind(rt) == TK_ARRAY || type_kind(rt) == TK_SLICE
+			|| type_kind(rt) == TK_PTR)
+		return slice_elem_type(st, root);
+	return TYPE_ERROR;
+}
+
+static int32_t src_class_copy_id (FnState *st, IRInstr *in)
+{
+	if (in->src2 >= st->nn) return -1;
+	Repr *sr = st->regs + in->src2;
+
+	if (sr->load_root >= 0 && (uint32_t)sr->load_root < st->nn
+			&& st->root_init[sr->load_root] >= 0)
+		return st->root_init[sr->load_root];
+	int32_t sid = value_ident(st, in->src2);
+
+	if (sid >= 0 && st->d->idents[sid].kind == IDENT_STACK
+			&& st->d->idents[sid].inited
+			&& st->d->idents[sid].destroy_sym != NO_SYMBOL)
+		return sid;
+	return -1;
+}
+
+static int store_inner_class_write (FnState *st, IRInstr *in, CellRef *c, int32_t *out_id)
+{
+	if (c->root == NO_REG || c->space == 1) return 0;
+	int32_t at = find_cell(st, c->root, c->off, c->space);
+
+	if (at < 0) return 0;
+	int32_t cid = (int32_t)st->cells[at].ident;
+	Ident *p = st->d->idents + cid;
+
+	if (p->kind != IDENT_STACK || !p->inited || p->destroy_sym == NO_SYMBOL)
+		return 0;
+	TypeId ct = cell_value_type(st, c->root, c->off);
+
+	if (ct == TYPE_ERROR || type_kind(ct) != TK_CLASS) return 0;
+	int32_t sid = src_class_copy_id(st, in);
+
+	if (sid >= 0) {
+		Ident *sp = st->d->idents + sid;
+
+		if (sp->inited && sp->destroy_sym != NO_SYMBOL) return 0;
+	}
+	*out_id = cid;
+	return 1;
+}
+
 static void store_kill_cell (FnState *st, IRInstr *in, CellRef *c)
 {
 	int32_t root = (int32_t)c->root;
@@ -758,6 +814,7 @@ static void dyn_emit_kill (FnState *st, int32_t prev, uint32_t addr, TypeId vt, 
 	ins->dyn_kill = 1;
 	ins->dyn_reg = addr;
 	ins->dyn_type = vt;
+	ins->guard = 0;
 	d->idents[prev].exit_scheduled = 1;
 	destroy_mark_dead(st, prev);
 }
@@ -1154,6 +1211,12 @@ static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t
 			st->d->idents[id].escape_why = ESC_WHY_CAST;
 		store_transfer_mark(st, in, cref);
 		dyn_slot_store(st, in, cref, id, k);
+		return;
+	}
+	int32_t inner = -1;
+
+	if (store_inner_class_write(st, in, cref, &inner)) {
+		touch_ident(st, inner, k);
 		return;
 	}
 	store_kill_cell(st, in, cref);

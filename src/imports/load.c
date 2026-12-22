@@ -558,13 +558,13 @@ static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader
 		trim_line(&line);
 		if (line.len && line.str[0] != '/') break;
 		if (line_no == 1 && line.len == 9
-				&& memcmp(line.str, "// r2i v4", 9) == 0) {
+				&& memcmp(line.str, "// r2i v5", 9) == 0) {
 			scan.version = 1;
 			continue;
 		}
 		if (header_field(l, path, &line, h, &scan)) return 1;
 	}
-	if (!scan.version) return header_error(path, "missing '// r2i v4' header");
+	if (!scan.version) return header_error(path, "missing '// r2i v5' header");
 	if (!scan.module) return header_error(path, "missing '// module:' header");
 	if (!scan.init) return header_error(path, "missing '// has_dynamic_init:' header");
 	if (!scan.destroy) return header_error(path, "missing '// has_destroy:' header");

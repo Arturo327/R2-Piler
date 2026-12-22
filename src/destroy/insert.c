@@ -743,6 +743,15 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 {
 	IR *ir = d->ir;
 	uint32_t ptr = ins->reg;
+	int snap = ins->guard != 0;
+	uint32_t dsym = snap ? ins->snap_destroy : id->destroy_sym;
+	const char *rsym = snap ? ins->snap_release : id->release_sym;
+	int can_destroy = snap
+			? (ins->snap_inited && dsym != NO_SYMBOL)
+			: (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited));
+	int can_owned = snap ? ins->snap_owned
+			: (ident_owned(id) || (ins->edge && id->owned)
+				|| (ins->skip_destroy && id->owned));
 
 	if (ins->skip_destroy && ident_pointee(id)) return;
 	if (ins->cell) {
@@ -765,21 +774,19 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
-	if (!ins->skip_destroy
-			&& (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited))) {
+	if (!ins->skip_destroy && can_destroy) {
 		TypeId cls = ptr_class_type(ir, ptr);
 		int dyn = !id->concrete && class_can_dyn_destroy(d, cls);
 
 		if (dyn && id->may_null) make_destroy_dyn_guarded(d, b, ptr, cls);
 		else if (dyn) make_destroy_dyn_ins(d, b, ptr, cls);
-		else if (id->may_null) make_destroy_guarded(d, b, id->destroy_sym, ptr);
-		else make_destroy(d, b, id->destroy_sym, ptr);
+		else if (id->may_null) make_destroy_guarded(d, b, dsym, ptr);
+		else make_destroy(d, b, dsym, ptr);
 	}
-	if (ident_owned(id) || (ins->edge && id->owned)
-			|| (ins->skip_destroy && id->owned)) {
+	if (can_owned) {
 		RelCall rc = { .d = d, .b = b, .ptr = ptr };
 
-		rc.sym = id->release_sym;
+		rc.sym = rsym;
 		rc.ins = ins;
 		make_release(&rc);
 	}
@@ -1305,19 +1312,28 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 	while (*cx->pos < d->insert_count && d->inserts[*cx->pos].fn == cx->f
 			&& d->inserts[*cx->pos].point == k
 			&& d->inserts[*cx->pos].before == before) {
-		Ident *p = d->idents + d->inserts[*cx->pos].ident;
+		Insertion *ins = d->inserts + *cx->pos;
+		Ident *p = d->idents + ins->ident;
 
-		if (d->inserts[*cx->pos].defer != NO_DEFER) {
-			make_defer_body(d, cx->b, d->inserts + *cx->pos);
+		if (ins->defer != NO_DEFER) {
+			make_defer_body(d, cx->b, ins);
 			*cx->touched = 1;
-		} else if (d->inserts[*cx->pos].global) {
-			make_global_ident(d, cx->b, d->inserts + *cx->pos);
+		} else if (ins->global) {
+			make_global_ident(d, cx->b, ins);
 			*cx->touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
-				|| p->pre_release >= 0 || d->inserts[*cx->pos].dyn_kill
-				|| d->inserts[*cx->pos].edge
-				|| d->inserts[*cx->pos].skip_destroy) {
-			make_ident(d, cx->b, d->inserts + *cx->pos);
+				|| p->pre_release >= 0 || ins->dyn_kill
+				|| ins->edge || ins->skip_destroy || ins->guard) {
+			uint32_t skip = NO_LABEL;
+
+			if (ins->guard) {
+				LoopGuard *g = d->loop_guards + ins->guard - 1;
+
+				skip = d->ir->label_count++;
+				sweep_jump(d, cx->b, IR_JZ, g->reg, skip);
+			}
+			make_ident(d, cx->b, ins);
+			if (skip != NO_LABEL) sweep_label(d, cx->b, skip);
 			*cx->touched = 1;
 		}
 		(*cx->pos)++;
@@ -1389,6 +1405,54 @@ static uint32_t next_defer_inc (Destroyer *d, uint32_t f, uint32_t start, uint32
 	return best;
 }
 
+static void emit_guard_inits (Destroyer *d, IRBuf *b, uint32_t f)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t i = 0; i < d->loop_guard_count; i++) {
+		LoopGuard *g = d->loop_guards + i;
+
+		if (g->fn != f) continue;
+		if (g->reg == NO_REG) g->reg = new_reg(ir, TYPE_i64);
+		IRInstr c = blank(IR_CONST);
+
+		c.dst = g->reg;
+		c.imm64 = 0;
+		c.data_type = TYPE_i64;
+		buf_push(ir, b, &c, IR_ORIGIN_NONE, NO_REG);
+	}
+}
+
+static void emit_guard_sets (Destroyer *d, IRBuf *b, uint32_t f, uint32_t k)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t i = 0; i < d->loop_guard_count; i++) {
+		LoopGuard *g = d->loop_guards + i;
+
+		if (g->fn != f || g->set_k + 1 != k || g->reg == NO_REG) continue;
+		IRInstr c = blank(IR_CONST);
+
+		c.dst = g->reg;
+		c.imm64 = 1;
+		c.data_type = TYPE_i64;
+		buf_push(ir, b, &c, IR_ORIGIN_NONE, NO_REG);
+	}
+}
+
+static uint32_t next_guard_set (Destroyer *d, uint32_t f, uint32_t k)
+{
+	uint32_t best = NO_REG;
+
+	for (uint32_t i = 0; i < d->loop_guard_count; i++) {
+		LoopGuard *g = d->loop_guards + i;
+
+		if (g->fn != f || g->set_k + 1 <= k) continue;
+		if (best == NO_REG || g->set_k + 1 < best) best = g->set_k + 1;
+	}
+	return best;
+}
+
 static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 {
 	IR *ir = d->ir;
@@ -1403,6 +1467,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	ir->addressed_cap = fn->addressed_cap;
 	ir->reg_count = fn->reg_count;
 	fn->start = b->count;
+	emit_guard_inits(d, b, f);
 	emit_defer_inits(d, b, f);
 	PointCtx pc = { .d = d, .b = b, .f = f, .pos = pos, .touched = &touched };
 	uint32_t k = 0;
@@ -1411,12 +1476,15 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 		uint32_t end = count;
 
 		emit_defer_incs(d, b, f, start, k);
+		emit_guard_sets(d, b, f, k);
 		make_point(&pc, k, 1);
 		if (*pos < d->insert_count && d->inserts[*pos].fn == f)
 			end = d->inserts[*pos].point;
 		uint32_t ni = next_defer_inc(d, f, start, k);
+		uint32_t ng = next_guard_set(d, f, k);
 
 		if (ni != NO_REG && (end == count || ni < end)) end = ni;
+		if (ng != NO_REG && (end == count || ng < end)) end = ng;
 		if (end <= k) end = k + 1;
 		if (end > count) end = count;
 		RangeSpec rs = { .in = ir->instrs + start + k, .origins = ir->origins + start + k,
@@ -1425,6 +1493,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 		k = end;
 		make_point(&pc, k - 1, 0);
 	}
+	emit_guard_sets(d, b, f, count);
 	make_point(&pc, count, 1);
 	fn->count = b->count - fn->start;
 	fn->reg_count = ir->reg_count;

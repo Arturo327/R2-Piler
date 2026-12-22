@@ -137,6 +137,16 @@ const char *sema_import_link (Sema *s, uint32_t node)
 	return NULL;
 }
 
+ImportFx *sema_find_import_fx (Sema *s, const char *sym, uint16_t len)
+{
+	for (uint32_t i = 0; i < s->import_fx_count; i++) {
+		ImportFx *fx = s->import_fx + i;
+
+		if (fx->sym_len == len && memcmp(fx->sym, sym, len) == 0) return fx;
+	}
+	return NULL;
+}
+
 static const char *reserved_prefix (char *name, uint16_t len)
 {
 	if (len >= RESERVED_PREFIX_LEN && memcmp(name, RESERVED_PREFIX, RESERVED_PREFIX_LEN) == 0)

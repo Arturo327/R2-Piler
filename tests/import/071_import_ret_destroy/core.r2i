@@ -1,0 +1,74 @@
+// r2i v5
+// source: core.r2
+// target: x86-64-sysv
+// module: 4core
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// allocator: malloc
+// deallocator: free
+// depends:
+// total_imports:
+
+pub extern fn malloc (n : u64) : own ptr void;
+
+pub extern fn calloc (n : u64, size : u64) : own ptr void;
+
+pub extern fn realloc (p : consume ptr void, n : u64) : own ptr void;
+
+pub extern fn reallocarray (p : consume ptr void, nmemb : u64, size : u64) : own ptr void;
+
+pub extern fn free (p : consume ptr void) : void;
+
+pub extern fn strdup (s : borrow ptr i8) : own ptr i8;
+
+pub extern fn strndup (s : borrow ptr i8, n : u64) : own ptr i8;
+
+pub extern fn getline (lineptr : ptr own ptr i8, n : borrow ptr u64, stream : borrow ptr void) : i64;
+
+pub extern fn asprintf (strp : ptr own ptr i8, fmt : borrow ptr i8, ... borrow) : i32;
+
+pub extern fn atoi (s : borrow ptr i8) : i32;
+
+pub extern fn atol (s : borrow ptr i8) : i64;
+
+pub extern fn strtol (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : i64;
+
+pub extern fn strtoul (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : u64;
+
+pub extern fn strtoll (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : i64;
+
+pub extern fn strtoull (s : borrow ptr i8, end : borrow ptr ptr i8, base : i32) : u64;
+
+pub extern fn strtod (s : borrow ptr i8, end : borrow ptr ptr i8) : f64;
+
+pub extern fn strtof (s : borrow ptr i8, end : borrow ptr ptr i8) : f32;
+
+pub extern fn getenv (name : borrow ptr i8) : ptr i8;
+
+pub extern fn setenv (name : borrow ptr i8, value : borrow ptr i8, overwrite : i32) : i32;
+
+pub extern fn unsetenv (name : borrow ptr i8) : i32;
+
+pub extern fn qsort (base : borrow ptr void, n : u64, size : u64, cmp : borrow ptr fn(ptr void, ptr void) : i32) : void;
+
+pub extern fn bsearch (key : borrow ptr void, base : borrow ptr void, n : u64, size : u64, cmp : borrow ptr fn(ptr void, ptr void) : i32) : ptr void;
+
+pub extern fn __errno_location () : ptr i32;
+
+pub extern fn strerror (errnum : i32) : ptr i8;
+
+pub fn _r2_pf_4core_4last_0 () : i32;
+
+pub fn _r2_pf_4core_5clear_0 () : void;
+
+pub fn _r2_pf_4core_7message_1i32 (code : i32) : ptr i8;
+
+pub extern fn atexit (cb : borrow ptr fn()) : i32;
+
+pub extern fn system (cmd : borrow ptr i8) : i32;
+
+pub extern fn exit (code : i32) : void;
+
+pub extern fn abort () : void;
+

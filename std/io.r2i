@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: io.r2
 // target: x86-64-sysv
 // module: 2io
@@ -119,10 +119,14 @@ pub class _r2_s_2io_4File {
 };
 
 pub fn _r2_pf_2io_5print_1vY (rest : ...borrow any) : void;
+// fx: _r2_pf_2io_5print_1vY 0=none 1=none va=escape
 
 pub fn _r2_pf_2io_6eprint_1vY (rest : ...borrow any) : void;
+// fx: _r2_pf_2io_6eprint_1vY 0=none 1=none va=escape
 
 pub fn _r2_pf_2io_7println_1vY (rest : ...borrow any) : void;
+// fx: _r2_pf_2io_7println_1vY 0=none 1=none va=escape
 
 pub fn _r2_pf_2io_8eprintln_1vY (rest : ...borrow any) : void;
+// fx: _r2_pf_2io_8eprintln_1vY 0=none 1=none va=escape
 

@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: a.r2
 // target: x86-64-sysv
 // module: 3ops
@@ -11,6 +11,7 @@
 pub class _r2_s_3ops_3Acc {
 	x : i64;
 	init (self, x : i64);
+// fx: _r2_o_3ops_3Acc_init 0=none 1=escape
 	op = (self, b : _r2_s_3ops_3Acc) : void;
 	op += (self, b : _r2_s_3ops_3Acc) : void;
 	op ++ (self) : void;

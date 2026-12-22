@@ -1,4 +1,4 @@
-// r2i v4
+// r2i v5
 // source: a.r2
 // target: x86-64-sysv
 // module: 5chain
@@ -11,6 +11,9 @@
 export class C {
 	x : i64;
 	init (self, x : i64);
+// fx: _r2_o_5chain_1C_init 0=none 1=escape
 	fn set (self, v : i64) : ptr C;
+// fx: _r2_m_5chain_1C_3set_2pCCi64 0=escape 1=none
+// ret-alias: _r2_m_5chain_1C_3set_2pCCi64 0
 };
 

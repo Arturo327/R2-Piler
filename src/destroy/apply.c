@@ -253,9 +253,9 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 		if (r->alias >= 0 && st->root_init[r->alias] >= 0) {
 			int32_t rid = st->root_init[r->alias];
 
-			fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
 			st->d->idents[rid].dropped = 1;
 			record_rel_site(st, rid, k);
+			fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
 		}
 		return;
 	}
@@ -446,9 +446,103 @@ static void defer_move_fire (FnState *st, uint32_t dst, uint32_t src, uint32_t k
 	}
 }
 
+static int block_in_cycle (FnState *st, uint32_t b);
+
+static uint32_t loop_guard_get (FnState *st, uint32_t k)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t i = 0; i < d->loop_guard_count; i++)
+		if (d->loop_guards[i].fn == st->fidx && d->loop_guards[i].set_k == k)
+			return i + 1;
+	if (d->loop_guard_count >= d->loop_guard_cap) {
+		uint32_t old = d->loop_guard_cap;
+		uint32_t cap = old ? old * 2 : 8;
+		LoopGuard *fresh = arena_alloc_block(st->ir->arena,
+				sizeof(LoopGuard) * cap);
+
+		if (old) memcpy(fresh, d->loop_guards, sizeof(LoopGuard) * old);
+		d->loop_guards = fresh;
+		d->loop_guard_cap = cap;
+	}
+	d->loop_guards[d->loop_guard_count] = (LoopGuard){ st->fidx, k, NO_REG };
+	return ++d->loop_guard_count;
+}
+
+static int plain_row_for_reg_before (FnState *st, uint32_t reg, uint32_t k)
+{
+	uint32_t b = st->block_of[k];
+
+	for (uint32_t i = st->insert_mark; i < st->d->insert_count; i++) {
+		Insertion *in = st->d->inserts + i;
+
+		if (in->fn != st->fidx || in->defer != NO_DEFER || in->cell
+				|| in->global || in->reg != reg) continue;
+		if (in->point > k || in->point >= st->count) continue;
+		if (st->block_of[in->point] != b) continue;
+		return 1;
+	}
+	return 0;
+}
+
+static int loop_self_overwrite (FnState *st, uint32_t dst, uint32_t src, uint32_t k, int32_t *out_id)
+{
+	if (!(dst < st->nn) || !(src < st->nn) || !st->block_of) return 0;
+	Repr *dr = st->regs + dst;
+	Repr *sr = st->regs + src;
+	int32_t old = dr->prov >= 0 ? dr->prov : dr->derived;
+	int32_t nw = sr->prov >= 0 ? sr->prov : sr->derived;
+
+	if (nw < 0 || (old >= 0 && old != nw)) return 0;
+	if (!local_name(st, dst, &(uint16_t){0})) return 0;
+	if (!block_in_cycle(st, st->block_of[k])) return 0;
+	Ident *p = st->d->idents + nw;
+
+	if (p->kind != IDENT_HEAP || !p->owned || p->dropped || p->released)
+		return 0;
+	if (old < 0 && (!reg_live_out(st, st->block_of[k], dst)
+			|| plain_row_for_reg_before(st, dst, k)))
+		return 0;
+	*out_id = nw;
+	return 1;
+}
+
+static void copy_repr_move (FnState *st, uint32_t dst, uint32_t src, uint32_t k)
+{
+	defer_move_fire(st, dst, src, k);
+	int32_t ow = -1;
+
+	if (st->record && loop_self_overwrite(st, dst, src, k, &ow)) {
+		Ident *p = st->d->idents + ow;
+		uint32_t gid = loop_guard_get(st, k);
+		RowSpec rs = {
+			.id = ow, .reg = dst, .point = k,
+			.before = 1, .owns = 1, .guard = gid
+		};
+		int blocked = 0;
+
+		p->may_null = 1;
+		add_defer_rows(st, &rs, &blocked);
+		if (!blocked && st->d->defer_mode != DESTROY_DEFER_ONLY && !plain_row_exists(st, &rs)) {
+			uint32_t bc = st->d->insert_count;
+
+			add_row(st, &rs);
+			if (st->d->insert_count > bc) {
+				Insertion *ins = st->d->inserts + st->d->insert_count - 1;
+
+				ins->guard = gid;
+				ins->snap_owned = p->owned;
+				ins->snap_inited = p->inited;
+				ins->snap_destroy = p->destroy_sym;
+				ins->snap_release = p->release_sym;
+			}
+		}
+	}
+}
+
 void copy_repr (FnState *st, uint32_t dst, uint32_t src, uint32_t k, uint8_t op)
 {
-	if (op == IR_MOVE) defer_move_fire(st, dst, src, k);
+	if (op == IR_MOVE) copy_repr_move(st, dst, src, k);
 	kill_reg(st, dst, k);
 	if (!(dst < st->nn) || !(src < st->nn)) return;
 	Repr *d = st->regs + dst;
@@ -623,6 +717,7 @@ static void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t
 	ins->dyn_kill = 0;
 	ins->dyn_reg = NO_REG;
 	ins->dyn_type = TYPE_VOID;
+	ins->guard = 0;
 }
 
 typedef struct GlobalStoreSpec {

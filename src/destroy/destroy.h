@@ -95,7 +95,14 @@ typedef struct Insertion {
 	uint32_t dyn_reg;
 	TypeId dyn_type;
 	uint8_t dyn_kill;
+	uint32_t guard;
 } Insertion;
+
+typedef struct LoopGuard {
+	uint32_t fn;
+	uint32_t set_k;
+	uint32_t reg;
+} LoopGuard;
 
 #define NO_DEFER 0xFFFFFFFFu
 
@@ -170,6 +177,9 @@ typedef struct Destroyer {
 	uint64_t *warn_keys;
 	uint32_t warn_key_count;
 	uint32_t warn_key_cap;
+	LoopGuard *loop_guards;
+	uint32_t loop_guard_count;
+	uint32_t loop_guard_cap;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)
