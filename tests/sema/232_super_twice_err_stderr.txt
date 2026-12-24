@@ -1,0 +1,4 @@
+tests/sema/232_super_twice_err_src.r2:8:2: ERROR: the initializer of class 'D' calls 'super(...)' more than once on some path
+      8 |         init (self, x : i64) {
+        |         ^~~~
+1 error, 0 warnings

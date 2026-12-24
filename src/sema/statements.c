@@ -876,6 +876,176 @@ int stmt_guarantees_super (Sema *s, uint32_t idx)
 	return stmt_guarantees(s, idx, 1);
 }
 
+typedef struct SuperRange {
+	uint8_t fall;
+	uint8_t ret;
+	uint8_t brk;
+	uint8_t cont;
+} SuperRange;
+
+static uint8_t sr_add (uint8_t b, int ca)
+{
+	uint8_t out = 0;
+
+	for (int cb = 0; cb < 3; cb++)
+		if (b & (uint8_t)(1u << cb)) out |= (uint8_t)(1u << (ca + cb > 2 ? 2 : ca + cb));
+	return out;
+}
+
+static uint8_t sr_compose (uint8_t a, uint8_t b)
+{
+	uint8_t out = 0;
+
+	for (int ca = 0; ca < 3; ca++)
+		if (a & (uint8_t)(1u << ca)) out |= sr_add(b, ca);
+	return out;
+}
+
+static SuperRange sr_then (SuperRange a, SuperRange b)
+{
+	SuperRange out;
+
+	out.fall = sr_compose(a.fall, b.fall);
+	out.ret = (uint8_t)(a.ret | sr_compose(a.fall, b.ret));
+	out.brk = (uint8_t)(a.brk | sr_compose(a.fall, b.brk));
+	out.cont = (uint8_t)(a.cont | sr_compose(a.fall, b.cont));
+	return out;
+}
+
+static void sr_union (SuperRange *a, SuperRange b)
+{
+	a->fall |= b.fall;
+	a->ret |= b.ret;
+	a->brk |= b.brk;
+	a->cont |= b.cont;
+}
+
+static SuperRange sr_stmt (Sema *s, uint32_t idx);
+
+static SuperRange sr_block (Sema *s, uint32_t idx)
+{
+	SuperRange acc = { 1, 0, 0, 0 };
+
+	for (uint32_t st = s->ast->nodes[idx].child; st != NO_NODE;
+			st = s->ast->nodes[st].next_bro)
+		acc = sr_then(acc, sr_stmt(s, st));
+	return acc;
+}
+
+static SuperRange sr_if (Sema *s, uint32_t idx)
+{
+	SuperRange out = { 0, 0, 0, 0 };
+	uint32_t then_body = s->ast->nodes[s->ast->nodes[idx].child].next_bro;
+	uint32_t branch = s->ast->nodes[then_body].next_bro;
+	int cc = const_cond_value(s, s->ast->nodes[idx].child);
+	int has_else = 0;
+
+	if (cc == 1) return sr_stmt(s, then_body);
+	if (cc != 0) sr_union(&out, sr_stmt(s, then_body));
+	while (branch != NO_NODE) {
+		ASTNode *b = s->ast->nodes + branch;
+		uint32_t body = b->type == NODE_ELIF
+				? s->ast->nodes[b->child].next_bro : b->child;
+
+		sr_union(&out, sr_stmt(s, body));
+		if (b->type == NODE_ELSE) has_else = 1;
+		branch = b->next_bro;
+	}
+	if (!has_else) out.fall |= 1;
+	return out;
+}
+
+static SuperRange sr_switch (Sema *s, uint32_t idx)
+{
+	SuperRange out = { 0, 0, 0, 0 };
+	uint32_t clause = s->ast->nodes[s->ast->nodes[idx].child].next_bro;
+	int has_default = 0;
+
+	while (clause != NO_NODE) {
+		ASTNode *c = s->ast->nodes + clause;
+		uint32_t body = c->type == NODE_DEFAULT ? c->child : case_body(s, clause);
+
+		sr_union(&out, sr_stmt(s, body));
+		if (c->type == NODE_DEFAULT) has_default = 1;
+		clause = c->next_bro;
+	}
+	if (!has_default) out.fall |= 1;
+	return out;
+}
+
+static SuperRange sr_loop_else (Sema *s, uint32_t body)
+{
+	SuperRange out = { 1, 0, 0, 0 };
+	uint32_t els = s->ast->nodes[body].next_bro;
+
+	if (els != NO_NODE) out = sr_stmt(s, s->ast->nodes[els].child);
+	return out;
+}
+
+static SuperRange sr_loop_core (SuperRange br, SuperRange els, int cc, int is_do)
+{
+	uint8_t stage[5];
+	uint8_t iter = (uint8_t)(br.fall | br.cont);
+	SuperRange out = { 0, 0, 0, 0 };
+	uint32_t k0 = cc == 1 ? 5u : (is_do ? 1u : 0u);
+	uint32_t k1 = cc == 0 ? 1u : 5u;
+
+	stage[0] = 1;
+	for (uint32_t k = 1; k < 5; k++) stage[k] = sr_compose(stage[k - 1], iter);
+	for (uint32_t k = k0; k < k1; k++) sr_union(&out, sr_then((SuperRange){ stage[k], 0, 0, 0 }, els));
+	for (uint32_t k = cc == 0 ? 5u : 1u; k < 5; k++) {
+		out.fall = (uint8_t)(out.fall | sr_compose(stage[k - 1], br.brk));
+		out.ret = (uint8_t)(out.ret | sr_compose(stage[k - 1], br.ret));
+	}
+	return out;
+}
+
+static SuperRange sr_loop (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	uint32_t body = loop_body_index(s, idx);
+	int cc;
+
+	if (n->type == NODE_FOR) {
+		uint32_t cond = s->ast->nodes[n->child].next_bro;
+
+		cc = s->ast->nodes[cond].type == NODE_EMPTY ? 1
+				: const_cond_value(s, cond);
+	} else cc = const_cond_value(s, n->child);
+	SuperRange out = sr_loop_core(sr_stmt(s, body), sr_loop_else(s, body), cc,
+			n->type == NODE_DO_WHILE);
+
+	if (n->type == NODE_FOR) out = sr_then(sr_stmt(s, n->child), out);
+	return out;
+}
+
+static SuperRange sr_stmt (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	SuperRange out = { 0, 0, 0, 0 };
+
+	switch (n->type)
+	{
+	case NODE_BLOCK: return sr_block(s, idx);
+	case NODE_IF: return sr_if(s, idx);
+	case NODE_SWITCH: return sr_switch(s, idx);
+	case NODE_WHILE: case NODE_DO_WHILE: case NODE_FOR: return sr_loop(s, idx);
+	case NODE_RET: out.ret = 1; return out;
+	case NODE_BREAK: out.brk = 1; return out;
+	case NODE_CONTINUE: out.cont = 1; return out;
+	default:
+		out.fall = is_super_call_stmt(s, idx) ? 2 : 1;
+		return out;
+	}
+}
+
+int stmt_may_repeat_super (Sema *s, uint32_t idx)
+{
+	SuperRange r = sr_stmt(s, idx);
+
+	return (r.fall & 4) || (r.ret & 4) || (r.brk & 4) || (r.cont & 4);
+}
+
 static int stmt_terminates (Sema *s, uint32_t idx)
 {
 	uint8_t type = s->ast->nodes[idx].type;

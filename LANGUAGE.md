@@ -1660,6 +1660,10 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
   - `super(args)` puede aparecer en cualquier sentencia del `init`, no solo al principio; cuenta
     como llamada explícita si está garantizado en todos los caminos (por ejemplo en las dos
     ramas de un `if`/`else` o dentro de un bloque).
+  - `super(args)` se ejecuta exactamente una vez por camino: una llamada en cada rama de un
+    `if`/`elif`/`else` o de un `switch` cuenta como una sola, pero dos llamadas en el mismo
+    camino son error (`the initializer of class 'D' calls 'super(...)' more than once on some
+    path`).
   - Si la derivada declara `init` y no escribe `super(...)` en ningún sitio, se inyecta
     automáticamente un `super()` al principio del cuerpo si la base se puede invocar sin
     argumentos (contando valores por defecto).
