@@ -1151,9 +1151,9 @@ static int is_syn_release (FnState *st, const char *rel)
 	return 0;
 }
 
-static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn)
+static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn, uint32_t slot)
 {
-	const char *rel = fn->ret_release;
+	const char *rel = fn_ret_pre_release(fn, slot);
 
 	if (st->summary || !rel || !is_syn_release(st, rel)) return;
 	if (!(dst < st->nn)) return;
@@ -1163,10 +1163,8 @@ static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn)
 	if (id < 0) return;
 	Ident *p = st->d->idents + id;
 
-	if (p->kind != IDENT_HEAP || !p->owned || p->escaped || p->released
-			|| p->dropped || p->borrowed)
-		return;
-	TypeId t = type_repr(fn_ret_type_at(st->ir, fn, 0));
+	if (p->escaped || p->released || p->dropped || p->borrowed) return;
+	TypeId t = type_repr(fn_ret_type_at(st->ir, fn, slot));
 	TypeKind k = type_kind(t);
 	if (k != TK_PTR && k != TK_SLICE) return;
 	record_pre_release(st, id, rel);
@@ -1208,7 +1206,7 @@ static void call_finish_ret (CallCtx *cx, int ind)
 		st->regs[in->dst] = st->regs[cx->alias_val];
 		st->regs[in->dst].from_call = 1;
 		st->use_k[in->dst] = k;
-		if (fn) ret_apply_pre_release(st, in->dst, fn);
+		if (fn) ret_apply_pre_release(st, in->dst, fn, 0);
 		return;
 	}
 	if (cx->alias_val >= 0 && cx->sret_reg < st->nn) link_sret_alias(st, cx);
@@ -1218,6 +1216,11 @@ static void call_finish_ret (CallCtx *cx, int ind)
 	}
 	if (ind || !fn || (!fn->has_effects && fn->count)) return;
 	apply_ret(st, fn, in, k, cx->sret_reg);
+	if (fn->ret_pre_releases) {
+		uint32_t n = fn->ret_count > 1 ? fn->ret_count : 1;
+
+		for (uint32_t i = 0; i < n; i++) ret_apply_pre_release(st, in->dst, fn, i);
+	}
 }
 
 static TypeId fn_param_type (IR *ir, IRFn *fn, uint32_t slot)
@@ -1243,6 +1246,11 @@ static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *
 		kill_cell(st, c->root, c->off, c->k, c->space);
 	if (type_kind(fn->field_rec_type[i]) == TK_CLASS) {
 		make_field_ident(st, c, fn->field_rec_destroy[i]);
+		if (c->id >= 0) {
+			field_link(st, (int32_t)c->id, c->root, c->off, c->space,
+					fn->field_rec_type[i]);
+			record_transfer(st, c->root, c->off, (int32_t)c->id);
+		}
 		return;
 	}
 	int32_t id = new_ident(st, IDENT_HEAP, c->k, c->root);
@@ -1258,6 +1266,8 @@ static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *
 	c->id = id;
 	put_cell(st, c);
 	touch_ident(st, id, c->k);
+	field_link(st, id, c->root, c->off, c->space, fn->field_rec_type[i]);
+	record_transfer(st, c->root, c->off, id);
 }
 
 static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)

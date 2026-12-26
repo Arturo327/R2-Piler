@@ -187,13 +187,11 @@ static int has_decl_conflict (Sema *s, char *name, uint16_t len, uint32_t decl)
 	return 0;
 }
 
-uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
+uint32_t sema_declare_named (Sema *s, uint32_t decl_node, const char *name, uint16_t len, SymKind kind, TypeId type)
 {
 	ASTNode *decl = s->ast->nodes + decl_node;
-	const char *name = decl->str;
-	uint16_t len = decl->len;
 
-	check_reserved_name(s, (char *)name, len, decl_node);
+	check_reserved_name(s, decl->str, decl->len, decl_node);
 	if (has_decl_conflict(s, (char *)name, len, decl_node))
 		error_report(s->err, ERR_ERROR, node_loc(decl),
 				"'%.*s' already declared in this scope", (int)len, name);
@@ -225,6 +223,13 @@ uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
 	s->ast->nodes[decl_node].sym = sym_idx;
 	agg_declare(s, sym_idx, decl_node);
 	return sym_idx;
+}
+
+uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type)
+{
+	ASTNode *decl = s->ast->nodes + decl_node;
+
+	return sema_declare_named(s, decl_node, decl->str, decl->len, kind, type);
 }
 
 uint32_t sema_rename_symbol (Sema *s, uint32_t sym, const char *name, uint16_t len)

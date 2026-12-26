@@ -69,6 +69,13 @@ typedef struct Ident {
 	uint8_t container;
 	uint8_t in_container;
 	uint8_t escape_why;
+	uint8_t dyn_destroy;
+	uint8_t field_space;
+	uint32_t home_reg;
+	int32_t owner_id;
+	int32_t field_next;
+	int64_t field_off;
+	TypeId field_type;
 	uint32_t hoist_pred;
 } Ident;
 
@@ -96,6 +103,8 @@ typedef struct Insertion {
 	TypeId dyn_type;
 	uint8_t dyn_kill;
 	uint32_t guard;
+	uint8_t fields_only;
+	uint8_t pre_only;
 } Insertion;
 
 typedef struct LoopGuard {
@@ -189,7 +198,7 @@ static inline int ident_owned (const Ident *id)
 
 static inline int ident_destroy (const Ident *id)
 {
-	return id->inited && id->destroy_sym != NO_SYMBOL
+	return id->inited && (id->destroy_sym != NO_SYMBOL || id->dyn_destroy)
 			&& !id->dropped && !id->escaped && !id->released;
 }
 

@@ -77,7 +77,7 @@ static int store_cast_loss (FnState *st, IRInstr *in, int32_t root)
 
 static TypeId slice_elem_type (FnState *st, int32_t root)
 {
-	TypeId t = type_repr(st->fn->reg_types[root]);
+	TypeId t = cell_root_type(st, (uint32_t)root);
 
 	if (type_kind(t) == TK_SLICE || type_kind(t) == TK_PTR
 			|| type_kind(t) == TK_ARRAY)
@@ -87,9 +87,10 @@ static TypeId slice_elem_type (FnState *st, int32_t root)
 
 static TypeId slice_field_type (FnState *st, int32_t root, int64_t off)
 {
-	TypeId t = type_repr(st->fn->reg_types[root]);
+	TypeId t = cell_root_type(st, (uint32_t)root);
 
-	if (type_kind(t) != TK_STRUCT) return slice_elem_type(st, root);
+	if (type_kind(t) != TK_STRUCT && type_kind(t) != TK_CLASS)
+		return slice_elem_type(st, root);
 	TypeId ft = field_type_at(st, (uint32_t)root, off);
 
 	return ft == TYPE_ERROR ? t : type_repr(ft);
@@ -209,6 +210,13 @@ static void slice_elem_finish (FnState *st, SliceCopy *cp, int32_t id)
 	int32_t at = find_cell(st, (uint32_t)cp->root, cp->eoff, cp->space);
 
 	if (at >= 0) st->cells[at].src_root = (uint32_t)cp->sroot;
+	if (type_kind(type_repr(cp->leaf)) == TK_CLASS) {
+		TypeId rt = cell_root_type(st, (uint32_t)cp->root);
+		TypeKind rk = type_kind(type_repr(rt));
+
+		if (rk == TK_CLASS || rk == TK_STRUCT)
+			field_link(st, id, (uint32_t)cp->root, cp->eoff, cp->space, cp->leaf);
+	}
 	touch_ident(st, id, cp->k);
 	if (!local_name(st, (uint32_t)cp->sroot, &nlen)) {
 		cp->tp->escaped = 1;
@@ -815,6 +823,8 @@ static void dyn_emit_kill (FnState *st, int32_t prev, uint32_t addr, TypeId vt, 
 	ins->dyn_reg = addr;
 	ins->dyn_type = vt;
 	ins->guard = 0;
+	ins->fields_only = 0;
+	ins->pre_only = 0;
 	d->idents[prev].exit_scheduled = 1;
 	destroy_mark_dead(st, prev);
 }
@@ -988,19 +998,189 @@ static int global_elem_held (FnState *st, int32_t prev, int32_t gid, CellRef *c,
 	return 0;
 }
 
+static TypeId agg_slot_type (TypeId t, int64_t off)
+{
+	TypeId rt = type_repr(t);
+
+	if (type_kind(rt) == TK_STRUCT) {
+		for (uint16_t f = 0; f < types[rt].field_count; f++) {
+			TypeId ft = types[rt].fields[f].type;
+			int64_t fo = (int64_t)types[rt].fields[f].offset;
+
+			if (off >= fo && off < fo + (int64_t)types[ft].size)
+				return agg_slot_type(ft, off - fo);
+		}
+		return TYPE_ERROR;
+	}
+	if (type_kind(rt) == TK_ARRAY) {
+		TypeId base = types[rt].base;
+		int64_t esz = (int64_t)types[base].size;
+
+		if (!esz) return TYPE_ERROR;
+		return agg_slot_type(base, off % esz);
+	}
+	return rt;
+}
+
+static TypeId global_slot_type (FnState *st, int32_t gid, int64_t off)
+{
+	uint32_t gi = st->d->idents[gid].root;
+
+	if (gi >= st->ir->global_count) return TYPE_ERROR;
+	return agg_slot_type(st->ir->globals[gi].type, off);
+}
+
+static int global_is_aggregate (FnState *st, int32_t gid)
+{
+	uint32_t gi = st->d->idents[gid].root;
+
+	if (gi >= st->ir->global_count) return 0;
+	TypeKind k = type_kind(type_repr(st->ir->globals[gi].type));
+	return k == TK_STRUCT || k == TK_ARRAY || k == TK_SLICE;
+}
+
+static void global_elem_remove (Destroyer *d, uint32_t gi, int64_t off)
+{
+	for (uint32_t i = 0; i < d->global_elem_count; i++) {
+		if (d->global_elems[i].global != gi || d->global_elems[i].off != off)
+			continue;
+		d->global_elems[i] = d->global_elems[d->global_elem_count - 1];
+		d->global_elem_count--;
+		return;
+	}
+}
+
+static int32_t global_elem_find (Destroyer *d, uint32_t gi, int64_t off)
+{
+	for (uint32_t i = 0; i < d->global_elem_count; i++)
+		if (d->global_elems[i].global == gi && d->global_elems[i].off == off)
+			return d->global_elems[i].ident;
+	return -1;
+}
+
+static uint32_t slot_destroy_sym (FnState *st, TypeId slot, Ident *prev, Ident *np)
+{
+	TypeId rt = type_repr(slot);
+	TypeId cls = TYPE_ERROR;
+
+	if (type_kind(rt) == TK_PTR) cls = type_repr(types[rt].base);
+	else if (type_kind(rt) == TK_CLASS) cls = rt;
+	if (prev && prev->destroy_sym != NO_SYMBOL) return prev->destroy_sym;
+	if (np && np->destroy_sym != NO_SYMBOL) return np->destroy_sym;
+	if (cls != TYPE_ERROR && type_kind(cls) == TK_CLASS)
+		return class_destroy_sym(st->d, cls);
+	return NO_SYMBOL;
+}
+
+static const char *slot_release_sym (FnState *st, Ident *prev, Ident *np)
+{
+	if (prev && prev->release_sym) return prev->release_sym;
+	if (np && np->release_sym) return np->release_sym;
+	if (st->d->ir->dealloc_fn != NO_REG)
+		return st->d->ir->fns[st->d->ir->dealloc_fn].sym;
+	return "free";
+}
+
+static int slot_kill_dup (Destroyer *d, uint32_t fn, uint32_t point, uint32_t reg, uint8_t kind)
+{
+	for (uint32_t i = 0; i < d->insert_count; i++) {
+		Insertion *in = d->inserts + i;
+
+		if (in->fn == fn && in->point == point && in->dyn_kill == kind
+				&& in->dyn_reg == reg)
+			return 1;
+	}
+	return 0;
+}
+
+static void emit_slot_kill (FnState *st, IRInstr *in, TypeId slot, int32_t gid, Ident *prev, Ident *np, uint32_t k)
+{
+	Destroyer *d = st->d;
+	TypeKind kind = type_kind(type_repr(slot));
+
+	if (slot_kill_dup(d, st->fidx, k, in->src1, kind == TK_CLASS ? 3 : 2))
+		return;
+	if (d->insert_count >= d->insert_cap) return;
+	Insertion *ins = d->inserts + d->insert_count++;
+
+	ins->fn = st->fidx;
+	ins->point = k;
+	ins->ident = prev ? (uint32_t)(prev - d->idents) : (uint32_t)gid;
+	ins->reg = in->src1;
+	ins->birth = d->idents[ins->ident].birth;
+	ins->off = 0;
+	ins->before = 1;
+	ins->cell = 0;
+	ins->global = 0;
+	ins->space = 0;
+	ins->edge = 0;
+	ins->skip_destroy = 0;
+	ins->sticky = 0;
+	ins->snap_owned = 0;
+	ins->snap_inited = 0;
+	ins->defer = NO_DEFER;
+	ins->snap_destroy = kind == TK_CLASS ? NO_SYMBOL
+			: slot_destroy_sym(st, slot, prev, np);
+	ins->snap_release = kind == TK_CLASS ? NULL
+			: slot_release_sym(st, prev, np);
+	ins->dyn_kill = kind == TK_CLASS ? 3 : 2;
+	ins->dyn_reg = in->src1;
+	ins->dyn_type = type_repr(slot);
+	ins->guard = 0;
+	ins->fields_only = 0;
+	ins->pre_only = 0;
+	if (kind == TK_CLASS)
+		ins->snap_destroy = slot_destroy_sym(st, slot, prev, np);
+}
+
+static int global_slot_force_cycle (FnState *st, uint32_t k)
+{
+	if (!st->block_of || k >= st->count) return 0;
+	return block_in_cycle(st, st->block_of[k])
+			|| !fn_runs_once(st->ir, st->fidx);
+}
+
+static void global_elem_nonowned_write (FnState *st, IRInstr *in, CellRef *c, int32_t gid, int32_t new_id)
+{
+	Destroyer *d = st->d;
+	uint32_t gi = d->idents[gid].root;
+	int32_t prev = global_elem_find(d, gi, c->off);
+	TypeId slot = global_slot_type(st, gid, c->off);
+
+	if (prev >= 0 && prev != new_id && slot != TYPE_ERROR) {
+		Ident *pp = d->idents + prev;
+
+		if (dyn_killable(st, prev) && !global_elem_held(st, prev, gid, c, in)) {
+			emit_slot_kill(st, in, slot, gid, pp, NULL, c->k);
+			pp->exit_scheduled = 1;
+			destroy_mark_dead(st, prev);
+		}
+	}
+	global_elem_remove(d, gi, c->off);
+}
+
 static void global_elem_kill (FnState *st, IRInstr *in, CellRef *c, int32_t gid)
 {
 	Destroyer *d = st->d;
 	uint32_t gi = d->idents[gid].root;
+	int32_t prev = global_elem_find(d, gi, c->off);
+	TypeId slot = global_slot_type(st, gid, c->off);
 
-	for (uint32_t i = 0; i < d->global_elem_count; i++) {
-		if (d->global_elems[i].global != gi || d->global_elems[i].off != c->off)
-			continue;
-		int32_t prev = d->global_elems[i].ident;
-		if (prev >= 0 && prev != c->id && dyn_killable(st, prev)
-				&& !global_elem_held(st, prev, gid, c, in))
-			dyn_emit_kill(st, prev, in->src1, type_repr(st->fn->reg_types[in->src2]), c->k);
+	if (slot == TYPE_ERROR) return;
+	if (prev >= 0 && prev != c->id) {
+		Ident *pp = d->idents + prev;
+
+		if (dyn_killable(st, prev) && !global_elem_held(st, prev, gid, c, in)) {
+			emit_slot_kill(st, in, slot, gid, pp, NULL, c->k);
+			pp->exit_scheduled = 1;
+			destroy_mark_dead(st, prev);
+		}
 		return;
+	}
+	if (global_slot_force_cycle(st, c->k)) {
+		Ident *np = c->id >= 0 ? d->idents + c->id : NULL;
+
+		emit_slot_kill(st, in, slot, gid, NULL, np, c->k);
 	}
 }
 
@@ -1014,7 +1194,12 @@ static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t 
 	if (direct && st->regs[in->src2].load_root >= 0) {
 		int32_t lr = st->regs[in->src2].load_root;
 
-		direct = (uint32_t)lr >= st->nn || st->root_init[lr] < 0;
+		if ((uint32_t)lr >= st->nn) direct = 1;
+		else if (st->root_init[lr] < 0) direct = 1;
+		else {
+			Ident *sp = st->d->idents + st->root_init[lr];
+			direct = sp->escaped || sp->released || sp->dropped;
+		}
 	}
 	int dyn = in->src1 < st->nn && st->regs[in->src1].dyn_off;
 	if (direct && !dyn && !c->was_escaped && !p->released && !p->dropped
@@ -1032,13 +1217,16 @@ static int store_global_transfer (FnState *st, IRInstr *in, CellRef *c, int32_t 
 		global_elem_kill(st, in, c, gid);
 		record_global_elem(st, gid, c);
 	} else {
+		if (st->record && global_is_aggregate(st, gid)) {
+			global_elem_nonowned_write(st, in, c, gid, c->id);
+		}
 		if (st->record && dyn) {
 			uint32_t root_enc = 0x80000000u | (uint32_t)gid;
 
 			dyn_slot_kill_prev(st, in, root_enc, c->id, c->k);
 		}
+		if (!global_is_aggregate(st, gid)) gp->escaped = 1;
 		p->escaped = 1;
-		gp->escaped = 1;
 	}
 	touch_ident(st, c->id, c->k);
 	touch_ident(st, gid, c->k);
@@ -1053,12 +1241,13 @@ static void store_transfer_mark (FnState *st, IRInstr *in, CellRef *c)
 	int32_t id = c->id;
 
 	if (root >= 0 && in->op != IR_STR_LOCAL) mark_param_derived(st, in, c);
-	if (id < 0 || in->op == IR_STR_LOCAL) return;
 	int32_t gid = store_global_id(st, in->src1, c->k);
-	if (gid >= 0) {
-		store_global_transfer(st, in, c, gid);
+	if (gid >= 0 && (id >= 0 || global_is_aggregate(st, gid))) {
+		if (id < 0) global_elem_nonowned_write(st, in, c, gid, -1);
+		else store_global_transfer(st, in, c, gid);
 		return;
 	}
+	if (id < 0 || in->op == IR_STR_LOCAL) return;
 	if (root < 0) return;
 	if (store_hits_global(st, (uint32_t)root, c->reg)) {
 		st->d->idents[id].escaped = 1;
@@ -1100,7 +1289,8 @@ static int store_whole_root (FnState *st, IRInstr *in, CellRef *c)
 			== type_canon(st->fn->reg_types[root]);
 }
 
-static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root, int64_t off, uint8_t space)
+static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root,
+		int64_t off, uint8_t space, uint32_t k)
 {
 	int32_t cid = -1;
 	uint8_t cspace = space;
@@ -1111,7 +1301,8 @@ static void store_class_copy_done (FnState *st, IRInstr *in, int32_t root, int64
 		cspace = 0;
 	}
 	if (at >= 0) cid = (int32_t)st->cells[at].ident;
-	CellRef cref = { .root = (uint32_t)root, .id = cid, .off = off, .space = cspace };
+	CellRef cref = { .root = (uint32_t)root, .id = cid, .off = off,
+			.space = cspace, .k = k };
 
 	store_transfer_mark(st, in, &cref);
 }
@@ -1135,7 +1326,7 @@ void handle_store (FnState *st, IRInstr *in, uint32_t k)
 	if (root >= 0) touch_root(st, (uint32_t)root, k);
 	defer_slot_store(st, in, &cref);
 	if (store_class_copy(st, in, &cref)) {
-		store_class_copy_done(st, in, root, off, space);
+		store_class_copy_done(st, in, root, off, space, k);
 		return;
 	}
 	if (store_whole_root(st, in, &cref))

@@ -91,6 +91,7 @@ typedef struct IRFn {
 	char *sym;
 	const char *ret_release;
 	const char **ret_releases;
+	const char **ret_pre_releases;
 	TypeId *reg_types;
 	uint8_t *addressed;
 	uint8_t *reg_bits;
@@ -324,6 +325,7 @@ typedef struct IRDefer {
 	uint8_t fired;
 	uint8_t snap_seen;
 	uint8_t conditional;
+	uint8_t early_exec;
 	uint32_t snap_id;
 	uint32_t count_reg;
 } IRDefer;

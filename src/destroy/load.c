@@ -20,6 +20,7 @@ static int32_t addr_base (FnState *st, uint32_t reg, int64_t *off)
 			continue;
 		}
 		if (type_kind(st->fn->reg_types[cur]) == TK_PTR) return (int32_t)cur;
+		if (is_cell_root(st, cur)) return (int32_t)cur;
 		break;
 	}
 	return -1;
@@ -139,7 +140,7 @@ void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write)
 		if (proot >= 0) {
 			c->root = (uint32_t)proot;
 			c->off += poff;
-			c->space = 1;
+			c->space = reg_agg_addr(st, c->root) ? 0 : 1;
 		}
 	}
 }
@@ -474,8 +475,13 @@ static int param_owns_pointee (FnState *st, uint32_t slot)
 	if (st->fn->param_cell && slot < st->fn->param_count
 			&& st->fn->param_cell[slot] == 2)
 		return 1;
-	if (st->summary && st->d->idents[st->root_init[st->param_regs[slot]]].pointee_owned)
-		return 1;
+	if (st->summary && slot < st->param_n && st->param_regs[slot] < st->nn) {
+		int32_t rid = st->root_init[st->param_regs[slot]];
+
+		if (rid >= 0 && (uint32_t)rid < st->d->ident_count
+				&& st->d->idents[rid].pointee_owned)
+			return 1;
+	}
 	return 0;
 }
 

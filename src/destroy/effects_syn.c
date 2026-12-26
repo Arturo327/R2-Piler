@@ -188,112 +188,8 @@ static void syn_finish_fn (IR *ir, uint32_t idx, uint32_t fidx)
 	ir->defers[idx].syn_fn = fidx;
 }
 
-typedef struct SynAppendSpec {
-	Destroyer *d;
-	IRDefer *df;
-	uint32_t *pregs;
-	uint32_t param;
-	uint32_t words;
-	int slot_style;
-} SynAppendSpec;
-
-static int syn_release_guarded (IR *ir, uint32_t fn)
-{
-	const char *sym = ir->fns[fn].sym;
-
-	return !sym || strcmp(sym, "free") != 0;
-}
-
-static void syn_call_destroy (Destroyer *d, TypeId cls, uint32_t ptr)
-{
-	IR *ir = d->ir;
-	uint32_t sym = class_destroy_sym(d, cls);
-
-	if (sym == NO_SYMBOL) return;
-	uint32_t fn = ir->symtab->symbols[sym].ir_id;
-	if (fn == NO_REG || fn >= ir->fn_count) return;
-	if (destroy_has_self(ir, sym)) {
-		make_arg(ir, ptr, 0);
-		make_call(ir, fn, 1, TYPE_VOID);
-	} else make_call(ir, fn, 0, TYPE_VOID);
-}
-
-static void syn_append_ptr (SynAppendSpec *sp, TypeId t)
-{
-	IR *ir = sp->d->ir;
-	IRDefer *df = sp->df;
-	TypeId base = type_repr(types[t].base);
-	uint32_t relfn = ir->dealloc_fn != NO_REG ? ir->dealloc_fn : ir_libc_fn(ir, 1);
-	int want_destroy = type_kind(t) == TK_PTR
-		&& type_kind(base) == TK_CLASS && !df->body_drops
-		&& class_destroy_sym(sp->d, base) != NO_SYMBOL;
-
-	if (want_destroy) {
-		uint32_t skip = ir->label_count++;
-
-		make_jump(ir, IR_JZ, sp->pregs[0], skip);
-		syn_call_destroy(sp->d, base, sp->pregs[0]);
-		make_arg(ir, sp->pregs[0], 0);
-		make_call(ir, relfn, 1, TYPE_VOID);
-		make_label(ir, skip);
-		return;
-	}
-	if (syn_release_guarded(ir, relfn)) {
-		uint32_t skip = ir->label_count++;
-
-		make_jump(ir, IR_JZ, sp->pregs[0], skip);
-		make_arg(ir, sp->pregs[0], 0);
-		make_call(ir, relfn, 1, TYPE_VOID);
-		make_label(ir, skip);
-		return;
-	}
-	make_arg(ir, sp->pregs[0], 0);
-	make_call(ir, relfn, 1, TYPE_VOID);
-}
-
-static void syn_materialize_words (SynAppendSpec *sp, uint32_t addr)
-{
-	IR *ir = sp->d->ir;
-	uint64_t off = 0;
-
-	for (uint32_t i = 0; i < sp->words; i++) {
-		make_str_ptr(ir, add_offset(ir, addr, off), sp->pregs[i],
-				syn_word_type(sp->df->var_type, i));
-		off += 8;
-	}
-}
-
-static void syn_append_class (SynAppendSpec *sp)
-{
-	IR *ir = sp->d->ir;
-	uint32_t addr = new_reg(ir, TYPE_i64);
-
-	if (sp->slot_style) {
-		make_addr_local(ir, addr, sp->param, sp->df->var_type);
-	} else {
-		uint32_t slot = new_reg(ir, sp->df->var_type);
-
-		make_addr_local(ir, addr, slot, sp->df->var_type);
-		syn_materialize_words(sp, addr);
-	}
-	if (!sp->df->body_drops)
-		syn_call_destroy(sp->d, type_repr(sp->df->var_type), addr);
-}
-
-static void syn_append_release (SynAppendSpec *sp)
-{
-	IRDefer *df = sp->df;
-	TypeId t = type_repr(df->var_type);
-	TypeKind kind = type_kind(t);
-
-	if (df->body_releases || df->body_escapes) return;
-	if (kind == TK_PTR || kind == TK_SLICE) {
-		if (df->ret_owned_seen && !df->ret_borrowed_seen)
-			syn_append_ptr(sp, t);
-	} else if (kind == TK_CLASS) syn_append_class(sp);
-}
-
-static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
+static uint32_t create_syn_fn (Destroyer *d, uint32_t idx,
+		const uint32_t *members, uint32_t n_members)
 {
 	IR *ir = d->ir;
 	IRDefer *df = ir->defers + idx;
@@ -308,25 +204,17 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx)
 	uint32_t fidx = syn_setup_fn(ir, df, name);
 	uint32_t param = syn_emit_params(d, df, ir->fns + df->fn, map, src_regs);
 
-	SynCopySpec sp = { .d = d, .df = df, .src_regs = src_regs,
-			.src_types = src_types, .src_addr = src_addr, .map = map,
-			.param = param };
+	for (uint32_t m = n_members; m > 0; m--) {
+		uint32_t mi = members[m - 1];
+		IRDefer *mf = ir->defers + mi;
+		SynCopySpec sp = { .d = d, .df = mf, .src_regs = src_regs,
+				.src_types = src_types, .src_addr = src_addr, .map = map,
+				.param = param };
 
-	syn_copy_body(&sp);
-	uint32_t words = struct_eightbytes(df->var_type)
-		? struct_eightbytes(df->var_type)
-		: 1u + (uint32_t)type_dyn_rank(df->var_type);
-	uint32_t *pregs = arena_alloc(ir->arena,
-			sizeof(uint32_t) * (words ? words : 1));
-	uint32_t np = 0;
-
-	for (uint32_t at = ir->fns[fidx].start;
-			at < ir->instr_count && ir->instrs[at].op == IR_PARAM; at++)
-		if (np < words) pregs[np++] = ir->instrs[at].dst;
-	SynAppendSpec asp = { .d = d, .df = df, .pregs = pregs, .param = param,
-			.words = words, .slot_style = syn_slot_style(ir, df) };
-
-	syn_append_release(&asp);
+		if (mf->var_reg != df->var_reg && mf->var_reg < src_regs)
+			map[mf->var_reg] = (int32_t)param;
+		syn_copy_body(&sp);
+	}
 	syn_finish_fn(ir, idx, fidx);
 	return fidx;
 }
@@ -340,14 +228,33 @@ int create_syn_defers (Destroyer *d)
 	for (uint32_t i = 0; i < ir->defer_count; i++) {
 		IRDefer *df = ir->defers + i;
 
-		if (!df->smart || !df->returns_value || df->direct_release) continue;
-		if (df->syn_fn != NO_REG) continue;
+		if (!df->smart || !df->returns_value || df->direct_release
+				|| df->early_exec || df->syn_fn != NO_REG)
+			continue;
 		IRFn *fn = ir->fns + df->fn;
 
 		if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
 				&& fn->ret_annot[df->ret_slot])
 			continue;
-		create_syn_fn(d, i);
+		uint32_t members[64];
+		uint32_t n_members = 0;
+
+		for (uint32_t j = i; j < ir->defer_count; j++) {
+			IRDefer *mj = ir->defers + j;
+
+			if (!mj->smart || !mj->returns_value || mj->direct_release
+					|| mj->early_exec || mj->syn_fn != NO_REG)
+				continue;
+			if (mj->fn != df->fn || mj->ret_slot != df->ret_slot
+					|| mj->var_reg != df->var_reg
+					|| mj->var_type != df->var_type)
+				continue;
+			if (n_members < 64) members[n_members++] = j;
+		}
+		uint32_t fidx = create_syn_fn(d, i, members, n_members);
+
+		for (uint32_t k = 0; k < n_members; k++)
+			ir->defers[members[k]].syn_fn = fidx;
 		created = 1;
 	}
 	return created;

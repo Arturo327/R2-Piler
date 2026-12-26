@@ -185,6 +185,8 @@ void add_row (FnState *st, RowSpec *r)
 	ins->dyn_reg = NO_REG;
 	ins->dyn_type = TYPE_VOID;
 	ins->guard = r->guard;
+	ins->fields_only = 0;
+	ins->pre_only = 0;
 	row_hash_add_row(st, r->id, r->point);
 }
 
@@ -447,6 +449,91 @@ static void insert_point (FnState *st, RowSpec *dth, uint32_t *point, uint8_t *b
 	}
 	while (*point > st->bstart
 			&& st->ir->instrs[st->start + *point - 1].op == IR_ARG) (*point)--;
+}
+
+int add_defer_exec_row (FnState *st, int32_t id, uint32_t reg, uint32_t point, uint32_t idx)
+{
+	Destroyer *d = st->d;
+	IRDefer *df = d->ir->defers + idx;
+
+	if (defer_row_exists(st, idx, id, point, 1)) return 0;
+	if (d->insert_count >= d->insert_cap) return 0;
+	if (point >= st->count) point = st->count ? st->count - 1 : 0;
+	Insertion *ins = d->inserts + d->insert_count++;
+
+	ins->fn = st->fidx;
+	ins->point = point;
+	ins->ident = (uint32_t)id;
+	ins->reg = reg;
+	ins->birth = d->idents[id].birth;
+	ins->off = 0;
+	ins->before = 1;
+	ins->cell = 0;
+	ins->global = 0;
+	ins->space = 0;
+	ins->edge = 0;
+	ins->skip_destroy = 0;
+	ins->sticky = 0;
+	ins->snap_owned = 0;
+	ins->snap_inited = 0;
+	ins->defer = idx;
+	ins->snap_destroy = NO_SYMBOL;
+	ins->snap_release = NULL;
+	ins->dyn_kill = 0;
+	ins->dyn_reg = NO_REG;
+	ins->dyn_type = TYPE_VOID;
+	ins->guard = 0;
+	ins->fields_only = 0;
+	ins->pre_only = 0;
+	row_hash_add_row(st, id, point);
+	row_hash_add_full(st, idx, id, point, 1);
+	df->fired = 1;
+	return 1;
+}
+
+void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point)
+{
+	Destroyer *d = st->d;
+
+	if (!st->record || st->summary || id < 0) return;
+	if (d->idents[id].pre_release < 0) return;
+	for (uint32_t i = st->insert_mark; i < d->insert_count; i++) {
+		Insertion *in = d->inserts + i;
+
+		if (in->fn == st->fidx && in->pre_only && (int32_t)in->ident == id
+				&& in->point == point)
+			return;
+	}
+	if (d->insert_count >= d->insert_cap) return;
+	RowSpec rs = { .id = id, .reg = reg, .point = point, .before = 1,
+			.owns = 1 };
+	insert_point(st, &rs, &point, &rs.before);
+	Insertion *ins = d->inserts + d->insert_count++;
+
+	ins->fn = st->fidx;
+	ins->point = point;
+	ins->ident = (uint32_t)id;
+	ins->reg = reg;
+	ins->birth = d->idents[id].birth;
+	ins->off = 0;
+	ins->before = rs.before;
+	ins->cell = 0;
+	ins->global = 0;
+	ins->space = 0;
+	ins->edge = 0;
+	ins->skip_destroy = 0;
+	ins->sticky = 0;
+	ins->snap_owned = 0;
+	ins->snap_inited = 0;
+	ins->defer = NO_DEFER;
+	ins->snap_destroy = NO_SYMBOL;
+	ins->snap_release = NULL;
+	ins->dyn_kill = 0;
+	ins->dyn_reg = NO_REG;
+	ins->dyn_type = TYPE_VOID;
+	ins->guard = 0;
+	ins->fields_only = 0;
+	ins->pre_only = 1;
 }
 
 void add_insert (FnState *st, RowSpec *dth)

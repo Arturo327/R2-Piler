@@ -1151,6 +1151,8 @@ static int defer_same_path (Sema *s, uint32_t a, uint32_t b)
 	if (na->type == NODE_DOT)
 		return na->len == nb->len && !memcmp(na->str, nb->str, na->len)
 				&& defer_same_path(s, na->child, nb->child);
+	if (na->type == NODE_DEREF)
+		return defer_same_path(s, na->child, nb->child);
 	if (na->type == NODE_INDEX) {
 		uint32_t ia;
 		uint32_t ib;
@@ -1244,7 +1246,7 @@ static uint32_t defer_path_root (Sema *s, uint32_t cur, int *cell)
 {
 	ASTNode *n = s->ast->nodes + cur;
 
-	while (n->type == NODE_DOT || n->type == NODE_INDEX) {
+	while (n->type == NODE_DOT || n->type == NODE_INDEX || n->type == NODE_DEREF) {
 		if (n->type == NODE_INDEX) {
 			for (uint32_t ix = s->ast->nodes[n->child].next_bro; ix != NO_NODE;
 					ix = s->ast->nodes[ix].next_bro)

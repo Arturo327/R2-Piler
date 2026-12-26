@@ -23,6 +23,8 @@ uint32_t sema_ref_value (Sema *s, uint32_t idx);
 uint32_t sema_make_id (Sema *s, ASTNode *src);
 
 uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type);
+uint32_t sema_declare_named (Sema *s, uint32_t decl_node, const char *name,
+		uint16_t len, SymKind kind, TypeId type);
 uint32_t sema_rename_symbol (Sema *s, uint32_t sym, const char *name, uint16_t len);
 TypeId build_fn_value (Sema *s, uint32_t idx);
 uint32_t sema_new_node (Sema *s, const ASTNode *node);

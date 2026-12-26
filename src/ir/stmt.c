@@ -71,6 +71,11 @@ static uint32_t defer_root_sym (IR *ir, uint32_t node, int64_t *off, TypeId *typ
 	uint32_t root = defer_root_sym(ir, n->child, off, type);
 	TypeId cur = type_repr(*type);
 
+	if (n->type == NODE_DEREF) {
+		if (type_kind(cur) == TK_PTR) *type = types[cur].base;
+		return root;
+	}
+
 	if (n->type == NODE_DOT) {
 		const StructField *f = find_field(cur, n->str, n->len);
 
@@ -110,8 +115,10 @@ static void defer_cell_target (IR *ir, IRDefer *d, uint32_t tnode)
 	d->var_type = type;
 	d->var_off = off;
 	d->direct_release = NULL;
+	uint8_t space = 0;
 	while (cn->type == NODE_DOT || cn->type == NODE_INDEX
-			|| cn->type == NODE_CAST) {
+			|| cn->type == NODE_CAST || cn->type == NODE_DEREF) {
+		if (cn->type == NODE_DEREF) space = 1;
 		if (cn->type != NODE_CAST) above = cur;
 		cur = cn->child;
 		cn = ir->ast->nodes + cur;
@@ -119,6 +126,7 @@ static void defer_cell_target (IR *ir, IRDefer *d, uint32_t tnode)
 	if (above != NO_NODE && ir->ast->nodes[above].type == NODE_INDEX
 			&& type_kind(type_repr(s->type)) == TK_SLICE)
 		d->var_space = 2;
+	else d->var_space = space;
 }
 
 static uint32_t defer_new_slot (IR *ir, ASTNode *n)

@@ -226,7 +226,18 @@ static TypeId pointer_compare(Sema *s, uint32_t idx, uint32_t *left, uint32_t *r
 	TypeId rp = type_ptr_repr(*r);
 
 	if (lp != TYPE_ERROR && rp != TYPE_ERROR) {
-		if (!same_pointee(*l, *r)) return pointer_mismatch(s, idx, *l, *r);
+		if (!same_pointee(*l, *r)) {
+			int ok = 0;
+
+			if (sema_implicit_cast_ok(*l, *r)) {
+				*left = force_cast(s, *left, *l, *r, &ok);
+				*l = *r;
+			} else if (sema_implicit_cast_ok(*r, *l)) {
+				*right = force_cast(s, *right, *r, *l, &ok);
+				*r = *l;
+			} else return pointer_mismatch(s, idx, *l, *r);
+			if (!ok) return pointer_mismatch(s, idx, *l, *r);
+		}
 		return TYPE_UNTYPED_INT;
 	}
 	if (lp != TYPE_ERROR && *r == TYPE_NULL) {

@@ -211,6 +211,47 @@ static void ret_escape_returned_cells (FnState *st)
 	}
 }
 
+const char *fn_ret_pre_release (IRFn *fn, uint32_t i)
+{
+	if (!fn->ret_pre_releases) return NULL;
+	uint32_t n = fn->ret_count > 1 ? fn->ret_count : 1;
+
+	return i < n ? fn->ret_pre_releases[i] : NULL;
+}
+
+static int defer_definitely_once (FnState *st, IRDefer *df, uint32_t k)
+{
+	if (df->body_start <= st->start) return 0;
+	uint32_t reg_k = df->body_start - 1u - st->start;
+
+	if (reg_k >= st->count || !st->block_of) return 0;
+	if (block_in_cycle(st, st->block_of[reg_k])) return 0;
+	return defer_reg_dominates(st, df, k, 1);
+}
+
+static void mark_return_defers (FnState *st, uint32_t k, int32_t id)
+{
+	if (id < 0) return;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (!df->smart || st->snap_ident[s] != id) continue;
+		if (!defer_definitely_once(st, df, k)) df->conditional = 1;
+	}
+}
+
+static void add_early_ret_rows (FnState *st, uint32_t k, int32_t id)
+{
+	if (id < 0) return;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (!df->smart || !df->early_exec || st->snap_ident[s] != id) continue;
+		if (df->direct_release && df->body_releases) continue;
+		add_defer_exec_row(st, id, df->var_reg, k, st->defer_list[s]);
+	}
+}
+
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
 	touch_reg(st, in->src1, k);
@@ -226,6 +267,7 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 			int32_t pid = cell_at_value(st, in->src1);
 
 			ret_track(st, 0, id, did >= 0 && id == did);
+			mark_return_defers(st, k, id);
 			if (pid >= 0) ret_track_pointee(st, 0, pid);
 			ret_mark_may_null(st, in);
 			if (st->sum.ret_borrowed && st->sum.ret_n > 0
@@ -240,6 +282,9 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 		st->d->idents[did].escaped = 1;
 		st->d->idents[did].returned = 1;
 	}
+	int32_t rid = in->src1 < st->nn ? value_ident(st, in->src1) : -1;
+	if (rid < 0) rid = did;
+	add_early_ret_rows(st, k, rid);
 	ret_escape_source(st, in->src1);
 	ret_escape_source(st, in->src2);
 	ret_escape_returned_cells(st);

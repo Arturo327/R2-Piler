@@ -300,6 +300,9 @@ int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 	p->alias_of = -1;
 	p->desc_root = -1;
 	p->pre_release = -1;
+	p->owner_id = -1;
+	p->field_next = -1;
+	p->home_reg = NO_REG;
 	p->fn = st->fidx;
 	p->kind = kind;
 	p->birth = k;
@@ -644,7 +647,7 @@ int is_cell_root (FnState *st, uint32_t root)
 
 int cell_space (FnState *st, uint32_t root, int local)
 {
-	TypeId t = st->fn->reg_types[root];
+	TypeId t = cell_root_type(st, root);
 
 	if (type_kind(t) == TK_PTR) return local;
 	if (type_kind(t) == TK_SLICE) return 1;
@@ -889,11 +892,86 @@ void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 	}
 }
 
+void field_unlink (FnState *st, int32_t fid)
+{
+	if (fid < 0 || (uint32_t)fid >= st->d->ident_count) return;
+	Ident *p = st->d->idents + fid;
+
+	if (p->owner_id < 0) return;
+	int32_t owner = p->owner_id;
+	int32_t *link = &st->d->idents[owner].field_next;
+
+	while (*link >= 0) {
+		if (*link == fid) {
+			*link = p->field_next;
+			break;
+		}
+		link = &st->d->idents[*link].field_next;
+	}
+	p->owner_id = -1;
+	p->field_next = -1;
+}
+
+static int32_t owner_of_cell (FnState *st, uint32_t root, uint8_t space)
+{
+	if (root >= st->nn) return -1;
+	if (space == 1) {
+		if (st->regs[root].prov >= 0) return st->regs[root].prov;
+		if (st->regs[root].derived >= 0) return st->regs[root].derived;
+		return -1;
+	}
+	if (st->root_init[root] >= 0) return st->root_init[root];
+	if (st->regs[root].prov >= 0) return st->regs[root].prov;
+	return -1;
+}
+
+void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off, uint8_t space, TypeId ftype)
+{
+	if (st->summary || fid < 0 || (uint32_t)fid >= st->d->ident_count)
+		return;
+	Ident *p = st->d->idents + fid;
+
+	if (p->owner_id >= 0) {
+		if (p->field_type == TYPE_ERROR || type_kind(p->field_type) == TK_VOID)
+			p->field_type = ftype;
+		return;
+	}
+	int32_t owner = owner_of_cell(st, root, space);
+
+	if (owner < 0 || owner == fid || (uint32_t)owner >= st->d->ident_count)
+		return;
+	Ident *op = st->d->idents + owner;
+
+	if (op->kind == IDENT_GLOBAL) return;
+	int32_t *link = &op->field_next;
+
+	while (*link >= 0) {
+		int32_t cur = *link;
+		Ident *cp = st->d->idents + cur;
+
+		if (cur != fid && cp->root == root && cp->field_off == off
+				&& cp->field_space == space) {
+			*link = cp->field_next;
+			cp->owner_id = -1;
+			cp->field_next = -1;
+			continue;
+		}
+		link = &cp->field_next;
+	}
+	p->owner_id = owner;
+	p->field_off = off;
+	p->field_space = space;
+	p->field_type = ftype;
+	p->field_next = op->field_next;
+	op->field_next = fid;
+}
+
 void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t space)
 {
 	int32_t at = find_cell(st, root, off, space);
 
 	if (at < 0) return;
+	field_unlink(st, (int32_t)st->cells[at].ident);
 	RowSpec dth = {
 		.id = (int32_t)st->cells[at].ident, .reg = root,
 		.off = st->cells[at].off, .use_k = k, .point = k,
@@ -975,9 +1053,24 @@ void field_rec_add (FnState *st, FieldRecSpec *r)
 	st->sum.frec_destroy[i] = destroy;
 }
 
+TypeId cell_root_type (FnState *st, uint32_t root)
+{
+	if (root < st->nn && st->regs[root].addr_global
+			&& st->regs[root].gref >= 0
+			&& (uint32_t)st->regs[root].gref < st->d->ident_count) {
+		int32_t gid = st->regs[root].gref;
+		uint32_t gi = st->d->idents[gid].root;
+
+		if (gi < st->ir->global_count)
+			return type_repr(st->ir->globals[gi].type);
+	}
+	if (root >= st->nn) return TYPE_ERROR;
+	return type_repr(st->fn->reg_types[root]);
+}
+
 TypeId field_type_at (FnState *st, uint32_t root, int64_t off)
 {
-	TypeId t = st->fn->reg_types[root];
+	TypeId t = cell_root_type(st, root);
 
 	if (type_kind(t) == TK_PTR) t = types[t].base;
 	t = type_canon(t);

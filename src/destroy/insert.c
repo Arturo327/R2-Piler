@@ -772,76 +772,342 @@ static uint32_t make_space2_base (Destroyer *d, IRBuf *b, Insertion *ins)
 	return data;
 }
 
-static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+static void emit_field_list (Destroyer *d, IRBuf *b, int32_t owner_id, uint32_t base_addr);
+static uint32_t field_addr_plus (Destroyer *d, IRBuf *b, uint32_t base, int64_t off);
+
+static void emit_field_ptr (Destroyer *d, IRBuf *b, int32_t fid, uint32_t addr)
+{
+	Ident *fp = d->idents + fid;
+	TypeId ft = type_repr(fp->field_type);
+	IR *ir = d->ir;
+	uint32_t val = new_reg(ir, ft);
+	IRInstr ld = blank(IR_LD_PTR);
+
+	ld.dst = val;
+	ld.src1 = addr;
+	ld.imm64 = 0;
+	ld.data_type = ft;
+	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+	uint32_t skip = ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	j.src1 = val;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	if (fp->inited && (fp->destroy_sym != NO_SYMBOL || fp->dyn_destroy)
+			&& !fp->dropped && !fp->released) {
+		Insertion tmp = {0};
+
+		tmp.ident = (uint32_t)fid;
+		tmp.fn = fp->fn;
+		make_heap_destroy(d, b, &tmp, fp, val);
+	}
+	if (fp->owned && !fp->dropped && !fp->released && fp->release_sym) {
+		RelCall rc = { .d = d, .b = b, .ptr = val, .sym = fp->release_sym };
+
+		rc.ins = NULL;
+		make_release(&rc);
+	}
+	emit_field_list(d, b, fid, val);
+	IRInstr l = blank(IR_LABEL);
+
+	l.target = skip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void emit_field_list (Destroyer *d, IRBuf *b, int32_t owner_id, uint32_t base_addr)
+{
+	if (owner_id < 0 || (uint32_t)owner_id >= d->ident_count) return;
+	for (int32_t f = d->idents[owner_id].field_next; f >= 0;
+			f = d->idents[f].field_next) {
+		Ident *fp = d->idents + f;
+		TypeId ft = type_repr(fp->field_type);
+		uint32_t faddr = field_addr_plus(d, b, base_addr, fp->field_off);
+
+		if (type_kind(ft) == TK_CLASS) {
+			if (fp->destroy_sym != NO_SYMBOL)
+				make_destroy(d, b, fp->destroy_sym, faddr);
+			emit_field_list(d, b, f, faddr);
+		} else if (type_kind(ft) == TK_PTR || type_kind(ft) == TK_SLICE) {
+			emit_field_ptr(d, b, f, faddr);
+		}
+	}
+}
+
+static void emit_pre_releases (Destroyer *d, IRBuf *b, Insertion *ins,
+		Ident *id, uint32_t ptr)
+{
+	for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next)
+		make_rel_call(d, b, d->pre_releases[e].sym, ins, ptr);
+}
+
+static uint32_t make_cell_addr (Destroyer *d, IRBuf *b, Insertion *ins);
+
+static uint32_t field_addr_plus (Destroyer *d, IRBuf *b, uint32_t base, int64_t off)
 {
 	IR *ir = d->ir;
 
-	if (ins->skip_destroy) return;
-	uint32_t addr = new_reg(ir, TYPE_i64);
+	if (!off) return base;
+	uint32_t c = new_reg(ir, TYPE_i64);
+	IRInstr ci = blank(IR_CONST);
 
-	if (ins->space == 2)
-		addr = make_space2_base(d, b, ins);
-	else make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	ci.dst = c;
+	ci.imm64 = off;
+	ci.data_type = TYPE_i64;
+	buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
+	uint32_t sum = new_reg(ir, TYPE_i64);
+	IRInstr ai = blank(IR_ADD);
 
-	if (ins->off) {
-		uint32_t c = new_reg(ir, TYPE_i64);
-		uint32_t sum = new_reg(ir, TYPE_i64);
-		IRInstr ci = blank(IR_CONST);
-		IRInstr ai = blank(IR_ADD);
+	ai.dst = sum;
+	ai.src1 = base;
+	ai.src2 = c;
+	ai.data_type = TYPE_i64;
+	buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
+	return sum;
+}
 
-		ci.dst = c;
-		ci.imm64 = ins->off;
-		ci.data_type = TYPE_i64;
-		buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
-		ai.dst = sum;
-		ai.src1 = addr;
-		ai.src2 = c;
-		ai.data_type = TYPE_i64;
-		buf_push(ir, b, &ai, IR_ORIGIN_NONE, NO_REG);
-		addr = sum;
+static void make_fields_only_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+{
+	uint32_t base;
+
+	if (ins->cell)
+		base = make_cell_addr(d, b, ins);
+	else if (id->kind == IDENT_STACK) {
+		base = new_reg(d->ir, TYPE_i64);
+		make_addr_ins(d->ir, b, base, ins->reg, d->ir->reg_types[ins->reg]);
+		if (ins->off) base = field_addr_plus(d, b, base, ins->off);
+	} else base = ins->reg;
+	emit_field_list(d, b, (int32_t)(id - d->idents), base);
+}
+
+static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+{
+	IR *ir = d->ir;
+	uint32_t addr;
+
+	if (ins->skip_destroy && id->field_next < 0) return;
+	if (ins->space == 2) addr = make_space2_base(d, b, ins);
+	else if (ins->space == 1) addr = ins->reg;
+	else {
+		addr = new_reg(ir, TYPE_i64);
+		make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
 	}
-	make_destroy(d, b, id->destroy_sym, addr);
+	addr = field_addr_plus(d, b, addr, ins->off);
+	if (!ins->skip_destroy) {
+		if (!id->dropped && !id->released)
+			emit_pre_releases(d, b, ins, id, addr);
+		make_destroy(d, b, id->destroy_sym, addr);
+	}
+	emit_field_list(d, b, (int32_t)(id - d->idents), addr);
+}
+
+static int reg_has_other_row (Destroyer *d, const Insertion *self, uint32_t reg)
+{
+	for (uint32_t i = 0; i < d->insert_count; i++) {
+		const Insertion *in = d->inserts + i;
+
+		if (in == self || in->fn != self->fn || in->reg != reg) continue;
+		if (in->global || in->defer != NO_DEFER || in->pre_only
+				|| in->fields_only || in->dyn_kill || in->skip_destroy)
+			continue;
+		return 1;
+	}
+	return 0;
+}
+
+static int heap_neutralize (Destroyer *d, Insertion *ins, Ident *id)
+{
+	IR *ir = d->ir;
+
+	if (ins->cell || ins->guard || ins->fields_only || ins->pre_only || ins->dyn_kill)
+		return 0;
+	if (ins->reg >= ir->reg_count) return 0;
+	if (id->kind != IDENT_HEAP) return 0;
+	TypeKind k = type_kind(type_repr(ir->reg_types[ins->reg]));
+
+	if (k != TK_PTR && k != TK_SLICE && k != TK_CLASS) return 0;
+	if (reg_has_other_row(d, ins, ins->reg)) return 1;
+	if (id->home_reg != NO_REG && id->home_reg < ir->reg_count
+			&& reg_has_other_row(d, ins, id->home_reg))
+		return 1;
+	return 0;
+}
+
+static int heap_can_destroy (const Insertion *ins, const Ident *id, uint32_t dsym)
+{
+	if (ins->guard) return ins->snap_inited && dsym != NO_SYMBOL;
+	return ident_destroy(id)
+			|| (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited);
+}
+
+static int heap_can_owned (const Insertion *ins, const Ident *id)
+{
+	if (ins->guard) return ins->snap_owned;
+	return ident_owned(id) || (ins->edge && id->owned)
+			|| (ins->skip_destroy && id->owned);
+}
+
+static uint32_t heap_ptr_load (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
+{
+	if (!ins->cell) return ins->reg;
+	uint32_t rfn = find_release(d, id->release_sym);
+	int wide = id->cell_type && types[id->cell_type].size > 8;
+
+	if (rfn != NO_REG && d->ir->fns[rfn].param_count > 1) wide = 1;
+	if (wide && !ident_pointee(id)) return ins->reg;
+	return make_cell_load(d, b, ins);
+}
+
+static uint32_t heap_guard_zero (Destroyer *d, IRBuf *b, uint32_t ptr, int neutralize)
+{
+	if (!neutralize) return NO_LABEL;
+	uint32_t skip = d->ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	j.src1 = ptr;
+	j.target = skip;
+	buf_push(d->ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	return skip;
+}
+
+static void heap_emit_fields (Destroyer *d, IRBuf *b, Ident *id, uint32_t ptr)
+{
+	if (id->field_next < 0) return;
+	uint32_t skip = NO_LABEL;
+
+	if (id->may_null) {
+		skip = d->ir->label_count++;
+		IRInstr j = blank(IR_JZ);
+
+		j.src1 = ptr;
+		j.target = skip;
+		buf_push(d->ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	}
+	emit_field_list(d, b, (int32_t)(id - d->idents), ptr);
+	if (skip != NO_LABEL) {
+		IRInstr l = blank(IR_LABEL);
+
+		l.target = skip;
+		buf_push(d->ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+	}
+}
+
+static void heap_emit_clear_reg (IR *ir, IRBuf *b, uint32_t dst, uint32_t zero)
+{
+	TypeKind dk = type_kind(type_repr(ir->reg_types[dst]));
+
+	if (dk != TK_PTR && dk != TK_SLICE && dk != TK_CLASS) return;
+	IRInstr mv = blank(IR_MOVE);
+
+	mv.dst = dst;
+	mv.src1 = zero;
+	mv.data_type = ir->reg_types[dst];
+	buf_push(ir, b, &mv, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void heap_emit_neutralize (Destroyer *d, IRBuf *b, Ident *id,
+		uint32_t ptr, uint32_t nskip)
+{
+	IR *ir = d->ir;
+	uint32_t zero = new_reg(ir, TYPE_i64);
+	IRInstr ci = blank(IR_CONST);
+
+	ci.dst = zero;
+	ci.imm64 = 0;
+	ci.data_type = TYPE_i64;
+	buf_push(ir, b, &ci, IR_ORIGIN_NONE, NO_REG);
+	uint32_t home = id->home_reg;
+
+	heap_emit_clear_reg(ir, b, ptr, zero);
+	if (home < ir->reg_count && home != NO_REG && home != ptr)
+		heap_emit_clear_reg(ir, b, home, zero);
+	IRInstr l = blank(IR_LABEL);
+
+	l.target = nskip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void heap_emit_destroy_release (Destroyer *d, IRBuf *b, Insertion *ins,
+		Ident *id, uint32_t ptr)
+{
+	int snap = ins->guard != 0;
+	uint32_t dsym = snap ? ins->snap_destroy : id->destroy_sym;
+	const char *rsym = snap ? ins->snap_release : id->release_sym;
+
+	if (!ins->skip_destroy && heap_can_destroy(ins, id, dsym))
+		make_heap_destroy(d, b, ins, id, ptr);
+	heap_emit_fields(d, b, id, ptr);
+	if (heap_can_owned(ins, id)) make_rel_call(d, b, rsym, ins, ptr);
 }
 
 static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
 {
-	IR *ir = d->ir;
-	uint32_t ptr = ins->reg;
-	int snap = ins->guard != 0;
-	uint32_t dsym = snap ? ins->snap_destroy : id->destroy_sym;
-	const char *rsym = snap ? ins->snap_release : id->release_sym;
-	int can_destroy = snap
-			? (ins->snap_inited && dsym != NO_SYMBOL)
-			: (ident_destroy(id) || (ins->edge && id->destroy_sym != NO_SYMBOL && id->inited));
-	int can_owned = snap ? ins->snap_owned
-			: (ident_owned(id) || (ins->edge && id->owned)
-				|| (ins->skip_destroy && id->owned));
-
 	if (ins->skip_destroy && ident_pointee(id)) return;
-	if (ins->cell) {
-		uint32_t rfn = find_release(d, id->release_sym);
-		int wide = id->cell_type && types[id->cell_type].size > 8;
+	uint32_t ptr = heap_ptr_load(d, b, ins, id);
+	int neutralize = heap_neutralize(d, ins, id);
+	uint32_t nskip = heap_guard_zero(d, b, ptr, neutralize);
 
-		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
-		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
-	}
-	if (!ins->skip_destroy)
-		for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next)
-			make_rel_call(d, b, d->pre_releases[e].sym, ins, ptr);
+	if (!ins->skip_destroy && !id->dropped && !id->released)
+		emit_pre_releases(d, b, ins, id, ptr);
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
-	if (!ins->skip_destroy && can_destroy) make_heap_destroy(d, b, ins, id, ptr);
-	if (can_owned) make_rel_call(d, b, rsym, ins, ptr);
+	heap_emit_destroy_release(d, b, ins, id, ptr);
+	if (neutralize) heap_emit_neutralize(d, b, id, ptr, nskip);
+}
+
+static void make_slot_kill_ptr (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+	uint32_t val = new_reg(ir, ins->dyn_type);
+	IRInstr ld = blank(IR_LD_PTR);
+	uint32_t skip = ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	ld.dst = val;
+	ld.src1 = ins->dyn_reg;
+	ld.imm64 = 0;
+	ld.data_type = ins->dyn_type;
+	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+	j.src1 = val;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	TypeId rt = type_repr(ins->dyn_type);
+	TypeId cls = type_kind(rt) == TK_PTR ? type_repr(types[rt].base) : TYPE_ERROR;
+
+	if (cls != TYPE_ERROR && type_kind(cls) == TK_CLASS
+			&& class_can_dyn_destroy(d, cls))
+		make_destroy_dyn_ins(d, b, val, cls);
+	else if (ins->snap_destroy != NO_SYMBOL)
+		make_destroy(d, b, ins->snap_destroy, val);
+	if (ins->snap_release) {
+		RelCall rc = { .d = d, .b = b, .ptr = val };
+
+		rc.sym = ins->snap_release;
+		rc.ins = ins;
+		make_release(&rc);
+	}
+	IRInstr l = blank(IR_LABEL);
+
+	l.target = skip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
 static void make_dyn_kill (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
 {
 	IR *ir = d->ir;
+	if (ins->dyn_kill == 3) {
+		if (ins->snap_destroy != NO_SYMBOL)
+			make_destroy(d, b, ins->snap_destroy, ins->dyn_reg);
+		return;
+	}
+	if (ins->dyn_kill == 2) {
+		make_slot_kill_ptr(d, b, ins);
+		return;
+	}
 	uint32_t val = new_reg(ir, ins->dyn_type);
 	IRInstr ld = blank(IR_LD_PTR);
-
 	ld.dst = val;
 	ld.src1 = ins->dyn_reg;
 	ld.imm64 = 0;
@@ -862,6 +1128,20 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	Ident *id = d->idents + ins->ident;
 
+	if (ins->pre_only) {
+		uint32_t ptr = ins->reg;
+
+		if (id->kind == IDENT_STACK) {
+			ptr = new_reg(d->ir, TYPE_i64);
+			make_addr_ins(d->ir, b, ptr, ins->reg, d->ir->reg_types[ins->reg]);
+		}
+		emit_pre_releases(d, b, ins, id, ptr);
+		return;
+	}
+	if (ins->fields_only) {
+		make_fields_only_ins(d, b, ins, id);
+		return;
+	}
 	if (ins->dyn_kill) {
 		make_dyn_kill(d, b, ins, id);
 		return;
@@ -1348,8 +1628,8 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 			make_global_ident(d, cx->b, ins);
 			*cx->touched = 1;
 		} else if (ident_owned(p) || ident_destroy(p) || ident_pointee(p)
-				|| p->pre_release >= 0 || ins->dyn_kill
-				|| ins->edge || ins->skip_destroy || ins->guard) {
+				|| p->pre_release >= 0 || ins->dyn_kill || ins->fields_only
+				|| ins->pre_only || ins->edge || ins->skip_destroy || ins->guard) {
 			uint32_t skip = NO_LABEL;
 
 			if (ins->guard) {

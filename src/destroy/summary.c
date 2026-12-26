@@ -49,6 +49,10 @@ static void setup_param_ident (FnState *st, IRInstr *in, uint32_t k, int summary
 	if (sym != NO_SYMBOL) {
 		p->inited = 1;
 		p->destroy_sym = sym;
+	} else if (type_kind(base) == TK_CLASS && types[base].has_vtable
+			&& types[base].vtable_count) {
+		p->inited = 1;
+		p->dyn_destroy = 1;
 	}
 }
 
@@ -226,19 +230,6 @@ static int infer_param_cells (FnState *st)
 		changed |= infer_param_cell_slot(st, slot);
 	return changed;
 }
-static const char *defer_ret_release (FnState *st, int32_t id)
-{
-	if (id < 0) return NULL;
-	for (uint32_t slot = 0; slot < st->defer_n; slot++) {
-		if (st->snap_ident[slot] != id) continue;
-		IRDefer *df = st->ir->defers + st->defer_list[slot];
-		if (!df->smart || !df->returns_value) continue;
-		const char *name = defer_release_name(st->d, st->defer_list[slot]);
-		if (name) return name;
-	}
-	return NULL;
-}
-
 static uint8_t ret_join_effect (FnState *st, uint32_t slot, int pointee, const char **release)
 {
 	int64_t *list = pointee ? st->sum.ret_plist : st->sum.ret_list;
@@ -300,12 +291,6 @@ static int ret_cell_infer (FnState *st, uint32_t i, TypeId t, int32_t pid, int *
 
 static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred, const char **release)
 {
-	const char *drel = defer_ret_release(st, st->sum.ret_ids[i]);
-
-	if (drel) {
-		*release = drel;
-		return IR_RET_RELEASE;
-	}
 	if (inferred) return IR_RET_NONE;
 	if (type_kind(t) == TK_CLASS) {
 		if (st->sum.ret_ids[i] == RET_CONFLICT) return IR_RET_NONE;
@@ -318,6 +303,62 @@ static uint8_t ret_slot_effect (FnState *st, uint32_t i, TypeId t, int inferred,
 	if (st->sum.ret_ids[i] >= 0) return ret_effect_from(st, st->sum.ret_ids[i], release);
 	if (st->sum.ret_ids[i] == RET_CONFLICT) return ret_join_effect(st, i, 0, release);
 	return IR_RET_NONE;
+}
+
+typedef struct RetDeferInfo {
+	uint32_t count;
+	uint32_t leader_ir;
+	int any_cond;
+	int any_direct;
+	int releases_body;
+	const char *direct;
+} RetDeferInfo;
+
+static void ret_defer_scan (FnState *st, uint32_t slot, RetDeferInfo *info)
+{
+	memset(info, 0, sizeof(*info));
+	info->leader_ir = NO_REG;
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		uint32_t ir_idx = st->defer_list[s];
+		IRDefer *df = st->ir->defers + ir_idx;
+
+		if (!df->smart || !df->returns_value || df->ret_slot != slot) continue;
+		info->count++;
+		if (info->leader_ir == NO_REG || ir_idx < info->leader_ir)
+			info->leader_ir = ir_idx;
+		if (df->conditional) info->any_cond = 1;
+		if (df->direct_release) {
+			info->any_direct = 1;
+			info->direct = df->direct_release;
+		}
+		if (df->body_releases || df->body_drops || df->body_escapes)
+			info->releases_body = 1;
+	}
+}
+
+static void write_ret_pre (FnState *st, uint32_t i, const char *pre, int *changed)
+{
+	IRFn *fn = st->fn;
+	uint32_t n = st->sum.ret_n ? st->sum.ret_n : 1;
+
+	if (!pre) {
+		if (fn->ret_pre_releases && fn->ret_pre_releases[i]) {
+			fn->ret_pre_releases[i] = NULL;
+			*changed = 1;
+		}
+		return;
+	}
+	if (!fn->ret_pre_releases) {
+		fn->ret_pre_releases = arena_alloc(st->root_arena, sizeof(char *) * n);
+		for (uint32_t j = 0; j < n; j++) fn->ret_pre_releases[j] = NULL;
+		*changed = 1;
+	}
+	const char *old = fn->ret_pre_releases[i];
+
+	if (!old || strcmp(old, pre) != 0) {
+		fn->ret_pre_releases[i] = pre;
+		*changed = 1;
+	}
 }
 
 static void write_ret_may_null (FnState *st, IRFn *fn, uint32_t i, int *changed)
@@ -354,6 +395,72 @@ static void write_ret_destroy_sym (FnState *st, uint32_t i, int *changed)
 	}
 }
 
+static const char *ret_defer_syn_name (FnState *st, uint32_t ir_idx)
+{
+	IRDefer *df = st->ir->defers + ir_idx;
+	char *raw = defer_syn_name(st->d, ir_idx, df);
+	size_t len = strlen(raw);
+	char *copy = arena_alloc(st->root_arena, len + 1);
+
+	memcpy(copy, raw, len + 1);
+	return copy;
+}
+
+static void ret_mark_early_defers (FnState *st, uint32_t slot, int early,
+		int *changed)
+{
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (!df->smart || !df->returns_value || df->ret_slot != slot) continue;
+		if (df->early_exec != early) {
+			df->early_exec = (uint8_t)early;
+			*changed = 1;
+		}
+	}
+}
+
+static void ret_apply_defer_effect (FnState *st, TypeId t,
+		const RetDeferInfo *info, uint8_t *eff, const char **release,
+		const char **pre)
+{
+	TypeKind tk = type_kind(type_repr(t));
+
+	if (info->any_direct && info->count == 1) {
+		*eff = IR_RET_RELEASE;
+		*release = info->direct;
+	} else if (info->releases_body || (tk != TK_PTR && tk != TK_CLASS)) {
+		*eff = IR_RET_RELEASE;
+		*release = ret_defer_syn_name(st, info->leader_ir);
+	} else *pre = ret_defer_syn_name(st, info->leader_ir);
+}
+
+static void write_ret_slot_result (FnState *st, uint32_t i, uint8_t eff,
+		const char *release, int *changed)
+{
+	IRFn *fn = st->fn;
+
+	if (st->sum.ret_n == 1) {
+		if (fn->ret_effect != eff) {
+			fn->ret_effect = eff;
+			*changed = 1;
+		}
+		*changed |= write_slot_release(st, i, release);
+		return;
+	}
+	if (!fn->ret_effects) {
+		fn->ret_effects = arena_alloc(st->root_arena, st->sum.ret_n);
+		memset(fn->ret_effects, IR_RET_NONE, st->sum.ret_n);
+		fn->ret_count = (uint8_t)st->sum.ret_n;
+		*changed = 1;
+	}
+	if (fn->ret_effects[i] != eff) {
+		fn->ret_effects[i] = eff;
+		*changed = 1;
+	}
+	*changed |= write_slot_release(st, i, release);
+}
+
 static int write_ret_effects (FnState *st)
 {
 	IRFn *fn = st->fn;
@@ -362,6 +469,7 @@ static int write_ret_effects (FnState *st)
 	for (uint32_t i = 0; i < st->sum.ret_n; i++) {
 		uint8_t eff;
 		const char *release = NULL;
+		const char *pre = NULL;
 		TypeId t = fn_ret_type_at(st->ir, fn, i);
 
 		write_ret_may_null(st, fn, i, &changed);
@@ -369,28 +477,21 @@ static int write_ret_effects (FnState *st)
 				&& fn->ret_annot[i]) continue;
 		int32_t pid = st->sum.ret_pointee_ids ? st->sum.ret_pointee_ids[i] : -1;
 		int inferred_cell = ret_cell_infer(st, i, t, pid, &changed);
+		RetDeferInfo info;
 
+		ret_defer_scan(st, i, &info);
+		int is_class = type_kind(type_repr(t)) == TK_CLASS;
+		int early = info.count && (info.any_cond
+				|| (is_class && !info.releases_body && !info.any_direct));
+
+		if (info.count) ret_mark_early_defers(st, i, early, &changed);
 		eff = ret_slot_effect(st, i, t, inferred_cell, &release);
+		if (info.count && !early)
+			ret_apply_defer_effect(st, t, &info, &eff, &release, &pre);
+		if (early) pre = NULL;
+		write_ret_pre(st, i, pre, &changed);
 		write_ret_destroy_sym(st, i, &changed);
-		if (st->sum.ret_n == 1) {
-			if (fn->ret_effect != eff) {
-				fn->ret_effect = eff;
-				changed = 1;
-			}
-			changed |= write_slot_release(st, i, release);
-			continue;
-		}
-		if (!fn->ret_effects) {
-			fn->ret_effects = arena_alloc(st->root_arena, st->sum.ret_n);
-			memset(fn->ret_effects, IR_RET_NONE, st->sum.ret_n);
-			fn->ret_count = (uint8_t)st->sum.ret_n;
-			changed = 1;
-		}
-		if (fn->ret_effects[i] != eff) {
-			fn->ret_effects[i] = eff;
-			changed = 1;
-		}
-		changed |= write_slot_release(st, i, release);
+		write_ret_slot_result(st, i, eff, release, &changed);
 	}
 	return changed;
 }

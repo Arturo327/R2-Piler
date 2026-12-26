@@ -9,6 +9,8 @@ void make_heap_ident (FnState *st, uint32_t reg, uint32_t k)
 		st->heap_at[k] = id;
 	}
 	st->d->idents[id].owned = 1;
+	if (reg < st->nn && local_name(st, reg, &(uint16_t){0}))
+		st->d->idents[id].home_reg = reg;
 	if (reg < st->nn) st->regs[reg].prov = id;
 }
 
@@ -229,12 +231,14 @@ void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 	} else if (at < 0) {
 		field_insert(st, root, off, id);
 	}
+	c->id = id;
 	Ident *p = st->d->idents + id;
 
 	p->inited = 1;
 	p->destroy_sym = construct_sym(st->d, field_type_at(st, root, off), sym);
 	p->dropped = 0;
 	if (at < 0) put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = space });
+	field_link(st, id, root, off, space, field_type_at(st, root, off));
 	sret_track_construct(st, root, off, id);
 }
 

@@ -585,6 +585,7 @@ static void edge_deaths_regs (FnState *st, EdgeCtx *cx)
 		int32_t id = er->prov;
 
 		if (id < 0 || er->dead || (li[r >> 6] & (1ull << (r & 63)))) continue;
+		if (st->d->idents[id].owner_id >= 0) continue;
 		if (edge_death_skip(st, cx, id)) continue;
 		RowSpec rs = { .id = id, .reg = r, .point = cx->point, .before = cx->before };
 
@@ -601,6 +602,7 @@ static void edge_deaths_cells (FnState *st, EdgeCtx *cx)
 		int32_t id = (int32_t)c->ident;
 
 		if (c->dead || (li[c->root >> 6] & (1ull << (c->root & 63)))) continue;
+		if (st->d->idents[c->ident].owner_id >= 0) continue;
 		if (c->param || (c->space == 1 && param_slot_of(st, c->root) >= 0)) continue;
 		if (edge_death_skip(st, cx, id)) continue;
 		RowSpec rs = { .id = id, .reg = c->root, .cell = 1, .off = c->off,

@@ -637,7 +637,7 @@ void check_destroy_self (Sema *s, uint32_t fn_idx, TypeId owner)
 				types[owner].name, types[parent].name);
 }
 
-static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_t *slot)
+static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_t *slot, TypeId *owner_out)
 {
 	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
 		uint32_t decl = class_decl_node(s, cls);
@@ -653,6 +653,7 @@ static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_
 			if (fn->len != cur->len || memcmp(fn->str, cur->str, cur->len)) continue;
 			if (!class_method_sig_equal(s, m, fn_idx)) continue;
 			*slot = fn->vslot;
+			*owner_out = cls;
 			return m;
 		}
 		cls = class_parent_of(cls);
@@ -729,13 +730,20 @@ static int virtual_params_ok (Sema *s, ASTNode *fn)
 	return 1;
 }
 
-static int virtual_return_ok (Sema *s, ASTNode *fn, uint32_t match, uint32_t fn_idx)
+static int virtual_return_ok (Sema *s, ASTNode *fn, uint32_t match, uint32_t fn_idx, TypeId base_owner, TypeId owner)
 {
 	uint32_t ra = s->ast->nodes[s->ast->nodes[match].child].next_bro;
 	uint32_t rb = s->ast->nodes[s->ast->nodes[fn_idx].child].next_bro;
 	TypeId ta = type_unconst_of(s->ast->nodes[ra].data_type);
 	TypeId tb = type_unconst_of(s->ast->nodes[rb].data_type);
+	int sa = self_return_decl(s, match, base_owner)
+			&& ta == TYPE_VOID && s->ast->nodes[ra].child == NO_NODE;
+	int sb = self_return_decl(s, fn_idx, owner)
+			&& tb == TYPE_VOID && s->ast->nodes[rb].child == NO_NODE;
 
+	if (sa && sb) return 1;
+	if (sa) ta = type_ptr_to(base_owner);
+	if (sb) tb = type_ptr_to(owner);
 	if (ta == tb) return 1;
 	error_report(s->err, ERR_ERROR, node_loc(fn),
 			"virtual method '%.*s' has a different return type from"
@@ -747,14 +755,15 @@ static uint16_t assign_virtual_slot (Sema *s, TypeId owner, uint32_t fn_idx)
 {
 	ASTNode *fn = s->ast->nodes + fn_idx;
 	TypeId parent = class_parent_of(owner);
+	TypeId base_owner = TYPE_ERROR;
 	uint16_t base_slot = 0;
-	uint32_t match = find_base_virtual(s, parent, fn_idx, &base_slot);
+	uint32_t match = find_base_virtual(s, parent, fn_idx, &base_slot, &base_owner);
 
 	if (!virtual_form_ok(s, fn, fn_idx)) return 0;
 	if (!virtual_private_ok(s, fn, match)) return 0;
 	if ((fn->virt || match != NO_NODE) && !virtual_params_ok(s, fn)) return 0;
 	if (match != NO_NODE) {
-		if (!virtual_return_ok(s, fn, match, fn_idx)) return 0;
+		if (!virtual_return_ok(s, fn, match, fn_idx, base_owner, owner)) return 0;
 		fn->vslot = base_slot;
 		return base_slot;
 	}
@@ -834,9 +843,8 @@ static void register_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 		error_report(s->err, ERR_ERROR, node_loc(fn), "method name is too long");
 		return;
 	}
-	uint32_t sym = sema_declare(s, fn_idx, SYMBOL_FN, s->ast->nodes[ret].data_type);
-
-	sema_rename_symbol(s, sym, qname, (uint16_t)qlen);
+	uint32_t sym = sema_declare_named(s, fn_idx, qname, (uint16_t)qlen,
+			SYMBOL_FN, s->ast->nodes[ret].data_type);
 	Symbol *method = s->table.symbols + sym;
 
 	method->owner = owner;
@@ -1006,9 +1014,8 @@ static void register_op_method (Sema *s, uint32_t fn_idx, TypeId owner)
 		error_report(s->err, ERR_ERROR, node_loc(fn), "operator name is too long");
 		return;
 	}
-	uint32_t sym = sema_declare(s, fn_idx, SYMBOL_FN, s->ast->nodes[ret].data_type);
-
-	sema_rename_symbol(s, sym, qname, (uint16_t)qlen);
+	uint32_t sym = sema_declare_named(s, fn_idx, qname, (uint16_t)qlen,
+			SYMBOL_FN, s->ast->nodes[ret].data_type);
 	Symbol *method = s->table.symbols + sym;
 
 	method->owner = owner;
@@ -1139,9 +1146,8 @@ static uint32_t add_destroy_symbol (Sema *s, uint32_t fn, TypeId owner)
 {
 	char *qname = arena_alloc(s->arena, types[owner].len + 10u);
 	int qlen = snprintf(qname, types[owner].len + 10u, "%.*s::destroy", (int)types[owner].len, types[owner].name);
-	uint32_t sym = sema_declare(s, fn, SYMBOL_FN, TYPE_VOID);
-
-	sema_rename_symbol(s, sym, qname, (uint16_t)qlen);
+	uint32_t sym = sema_declare_named(s, fn, qname, (uint16_t)qlen,
+			SYMBOL_FN, TYPE_VOID);
 	s->table.symbols[sym].owner = owner;
 	s->table.symbols[sym].fn_type = build_fn_value(s, fn);
 	s->table.symbols[sym].read = 1;

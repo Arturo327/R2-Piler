@@ -68,6 +68,8 @@ static void add_global_row (Destroyer *d, int32_t id, uint32_t fn, uint32_t poin
 	ins->dyn_reg = NO_REG;
 	ins->dyn_type = TYPE_VOID;
 	ins->guard = 0;
+	ins->fields_only = 0;
+	ins->pre_only = 0;
 }
 
 static void warn_public_globals (Destroyer *d)

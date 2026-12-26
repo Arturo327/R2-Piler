@@ -399,6 +399,14 @@ void put_cell (FnState *st, CellRef *c);
 int32_t param_slot_of (FnState *st, uint32_t reg);
 void field_rec_add (FnState *st, FieldRecSpec *r);
 TypeId field_type_at (FnState *st, uint32_t root, int64_t off);
+TypeId cell_root_type (FnState *st, uint32_t root);
+int block_in_cycle (FnState *st, uint32_t b);
+void field_unlink (FnState *st, int32_t fid);
+int add_defer_exec_row (FnState *st, int32_t id, uint32_t reg, uint32_t point, uint32_t idx);
+void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point);
+const char *fn_ret_pre_release (IRFn *fn, uint32_t i);
+void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off,
+		uint8_t space, TypeId ftype);
 void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id);
 int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);

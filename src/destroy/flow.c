@@ -405,6 +405,10 @@ static uint32_t container_delay_use (FnState *st, int32_t id, uint32_t use)
 
 static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 {
+	if (st->d->idents[id].owner_id >= 0) {
+		destroy_mark_dead(st, id);
+		return;
+	}
 	if (exit_ident_guard(st, b, id, force)) return;
 	CellRef cref = { .reg = NO_REG };
 
@@ -472,6 +476,7 @@ static void exit_deaths (FnState *st, uint32_t b)
 		Repr *rp = st->regs + r;
 
 		if (rp->dead || rp->prov < 0 || reg_live_out(st, b, r)) continue;
+		if (st->d->idents[rp->prov].owner_id >= 0) continue;
 		if (reg_traces_to_param(st, r)
 				&& !(st->d->idents[rp->prov].owned
 					&& st->d->idents[rp->prov].kind == IDENT_PARAM)
@@ -486,6 +491,7 @@ static void exit_deaths (FnState *st, uint32_t b)
 		Cell *c = st->cells + i;
 
 		if (c->dead || ident_cell_alive(st, b, (int32_t)c->ident)) continue;
+		if (st->d->idents[c->ident].owner_id >= 0) continue;
 		if ((c->param || reg_traces_to_param(st, c->root))
 				&& !(st->d->idents[c->ident].owned
 					&& st->d->idents[c->ident].kind == IDENT_PARAM)) continue;
@@ -1060,6 +1066,7 @@ static void entry_ident_insert (FnState *st, uint32_t b, RowSpec *dth)
 
 static int entry_ident_guard (FnState *st, uint32_t b, int32_t id)
 {
+	if (id >= 0 && st->d->idents[id].owner_id >= 0) return 1;
 	if (holder_live_in(st, b, id)) return 1;
 	if (has_live_alias(st, id)) return 1;
 	if (cell_param_rooted(st, id)) {
