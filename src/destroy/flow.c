@@ -1171,6 +1171,7 @@ static void entry_deaths_roots (FnState *st, uint32_t b, uint64_t *li)
 			int32_t id = ps->out_root[r];
 
 			if (id < 0 || (li[r >> 6] & (1ull << (r & 63)))) continue;
+			if (root_live_merge(st, b, r)) continue;
 			if (st->d->idents[id].dropped
 					|| (st->d->idents[id].released
 						&& !st->d->idents[id].may_released)) continue;

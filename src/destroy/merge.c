@@ -18,7 +18,7 @@ static int same_slot_stack (FnState *st, uint32_t r, int32_t a, int32_t b)
 
 static int heap_same_owner (const Ident *x, const Ident *y)
 {
-	return x->kind == IDENT_HEAP && y->kind == IDENT_HEAP
+	return x != y && x->kind == IDENT_HEAP && y->kind == IDENT_HEAP
 			&& x->destroy_sym == y->destroy_sym
 			&& release_same(x->release_sym, y->release_sym);
 }
@@ -28,6 +28,70 @@ static void drop_heap_root (Ident *y)
 	y->escaped = 1;
 	y->unproven = 1;
 	y->dropped = 1;
+}
+
+static int heap_join_dynamic_t (FnState *st, TypeId t, int32_t pid, int32_t xid)
+{
+	if (pid < 0 || xid < 0 || pid == xid) return 0;
+	Ident *x = st->d->idents + pid;
+	Ident *y = st->d->idents + xid;
+
+	if (x->kind != IDENT_HEAP || y->kind != IDENT_HEAP) return 0;
+	if (!x->inited || !y->inited) return 0;
+	if (x->destroy_sym == NO_SYMBOL || y->destroy_sym == NO_SYMBOL)
+		return 0;
+	if (!release_same(x->release_sym, y->release_sym)) return 0;
+	t = type_repr(t);
+	if (type_kind(t) != TK_PTR) return 0;
+	TypeId cls = type_canon(type_unconst_of(types[t].base));
+
+	if (type_kind(cls) != TK_CLASS) return 0;
+	if (types[cls].has_vtable && types[cls].vtable_count) return 1;
+	return class_destroy_sym(st->d, cls) != NO_SYMBOL;
+}
+
+static void heap_keep_dynamic_t (FnState *st, TypeId t, int32_t keep, int32_t drop)
+{
+	Ident *k = st->d->idents + keep;
+	Ident *o = st->d->idents + drop;
+
+	t = type_repr(t);
+	TypeId cls = type_kind(t) == TK_PTR
+			? type_canon(type_unconst_of(types[t].base)) : TYPE_ERROR;
+
+	drop_heap_root(o);
+	o->unproven = 0;
+	o->returned = 1;
+	k->escaped = 0;
+	k->dropped = 0;
+	k->released = 0;
+	k->unproven = 0;
+	if (cls != TYPE_ERROR && types[cls].has_vtable
+			&& types[cls].vtable_count)
+		k->concrete = 0;
+	else {
+		uint32_t dsym = cls != TYPE_ERROR
+				? class_destroy_sym(st->d, cls) : NO_SYMBOL;
+
+		if (dsym != NO_SYMBOL) k->destroy_sym = dsym;
+		k->concrete = 1;
+	}
+}
+
+static int heap_merge_pair (FnState *st, TypeId t, int32_t pid, int32_t xid)
+{
+	if (pid < 0 || xid < 0) return -1;
+	int keep = pid < xid ? pid : xid;
+	int drop = pid < xid ? xid : pid;
+
+	if (heap_same_owner(st->d->idents + pid, st->d->idents + xid)) {
+		drop_heap_root(st->d->idents + drop);
+		st->d->idents[drop].unproven = 0;
+		return keep;
+	}
+	if (!heap_join_dynamic_t(st, t, pid, xid)) return -1;
+	heap_keep_dynamic_t(st, t, keep, drop);
+	return keep;
 }
 
 static void merge_roots_dead_mark (FnState *st, uint32_t r, int32_t other_r)
@@ -43,7 +107,7 @@ static void merge_roots_dead_mark (FnState *st, uint32_t r, int32_t other_r)
 		st->d->idents[other_r].dropped = 1;
 }
 
-static int root_live_merge (FnState *st, uint32_t b, uint32_t root)
+int root_live_merge (FnState *st, uint32_t b, uint32_t root)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
 
@@ -73,85 +137,31 @@ static void merge_roots (FnState *st, uint32_t b, int32_t *other)
 			st->root_init[r] = -1;
 			continue;
 		}
-		if (st->root_init[r] == other[r]) continue;
-		if (st->root_init[r] < 0 || other[r] < 0) {
-			int32_t keep = st->root_init[r] >= 0 ? st->root_init[r] : other[r];
+		int32_t cur = st->root_init[r];
+		if (cur == other[r]) continue;
+		if (cur < 0 || other[r] < 0) {
+			int32_t keep = cur >= 0 ? cur : other[r];
 
 			st->d->idents[keep].may_null = 1;
 			st->root_init[r] = keep;
 			continue;
 		}
-		if (same_slot_stack(st, r, st->root_init[r], other[r])) {
+		if (same_slot_stack(st, r, cur, other[r])) {
 			st->d->idents[other[r]].escaped = 0;
 			continue;
 		}
-		if (heap_same_owner(st->d->idents + st->root_init[r],
-				st->d->idents + other[r])) {
-			drop_heap_root(st->d->idents + other[r]);
+		int keep = heap_merge_pair(st, st->fn->reg_types[r], cur, other[r]);
+
+		if (keep >= 0) {
+			st->root_init[r] = keep;
 			continue;
 		}
-		if (st->root_init[r] >= 0) {
-			st->d->idents[st->root_init[r]].escaped = 1;
-			st->d->idents[st->root_init[r]].unproven = 1;
-		}
-		if (other[r] >= 0) {
-			st->d->idents[other[r]].escaped = 1;
-			st->d->idents[other[r]].unproven = 1;
-		}
+		st->d->idents[cur].escaped = 1;
+		st->d->idents[cur].unproven = 1;
+		st->d->idents[other[r]].escaped = 1;
+		st->d->idents[other[r]].unproven = 1;
 		st->root_init[r] = -1;
 	}
-}
-
-static int cell_same (const Cell *a, const Cell *b)
-{
-	return a->root == b->root && a->off == b->off && a->ident == b->ident
-		&& a->birth == b->birth && a->dead == b->dead && a->space == b->space;
-}
-
-static uint32_t cell_hash (const Cell *c)
-{
-	uint64_t h = 2166136261ull;
-
-	h = (h ^ c->root) * 1099511628211ull;
-	h = (h ^ (uint64_t)c->off) * 1099511628211ull;
-	h = (h ^ (uint64_t)(uint32_t)c->ident) * 1099511628211ull;
-	h = (h ^ c->birth) * 1099511628211ull;
-	h = (h ^ c->dead) * 1099511628211ull;
-	h = (h ^ c->space) * 1099511628211ull;
-	h ^= h >> 29;
-	return (uint32_t)h;
-}
-
-static uint32_t cell_index_cap (uint32_t n)
-{
-	uint32_t cap = 16;
-
-	while (cap < n * 2) cap <<= 1;
-	return cap;
-}
-
-static void cell_index_fill (uint32_t *tab, const Cell *arr, uint32_t n)
-{
-	uint32_t cap = cell_index_cap(n);
-
-	memset(tab, 0, sizeof(uint32_t) * cap);
-	for (uint32_t i = 0; i < n; i++) {
-		uint32_t at = cell_hash(arr + i) & (cap - 1);
-
-		while (tab[at]) at = (at + 1) & (cap - 1);
-		tab[at] = i + 1;
-	}
-}
-
-static int cell_index_has (const Cell *arr, const uint32_t *tab, uint32_t cap, const Cell *c)
-{
-	uint32_t at = cell_hash(c) & (cap - 1);
-
-	while (tab[at]) {
-		if (cell_same(arr + tab[at] - 1, c)) return 1;
-		at = (at + 1) & (cap - 1);
-	}
-	return 0;
 }
 
 static void cell_escape_mark (FnState *st, const Cell *c)
@@ -160,34 +170,92 @@ static void cell_escape_mark (FnState *st, const Cell *c)
 	st->d->idents[c->ident].unproven = 1;
 }
 
+static TypeId cell_value_type (FnState *st, const Cell *c)
+{
+	if (c->root >= st->nn) return TYPE_ERROR;
+	TypeId rt = type_repr(st->fn->reg_types[c->root]);
+
+	if (c->space == 1) {
+		if (type_kind(rt) != TK_PTR) return TYPE_ERROR;
+		return type_repr(types[rt].base);
+	}
+	if (c->space == 2) {
+		if (type_kind(rt) != TK_SLICE && type_kind(rt) != TK_ARRAY)
+			return TYPE_ERROR;
+		return type_repr(type_flat_element(rt));
+	}
+	if (type_kind(rt) == TK_STRUCT || type_kind(rt) == TK_CLASS) {
+		TypeId ft = field_type_at(st, c->root, c->off);
+
+		return ft == TYPE_ERROR ? TYPE_ERROR : type_repr(ft);
+	}
+	if (type_kind(rt) == TK_ARRAY || type_kind(rt) == TK_SLICE)
+		return type_repr(type_flat_element(rt));
+	return TYPE_ERROR;
+}
+
+static int cell_slot_match (const Cell *a, const Cell *b)
+{
+	return a->root == b->root && a->off == b->off
+			&& a->space == b->space && a->dead == b->dead;
+}
+
+static int cell_merge_ident (FnState *st, Cell *c, const Cell *o)
+{
+	if (c->ident == o->ident) return 1;
+	Ident *x = st->d->idents + c->ident;
+	Ident *y = st->d->idents + o->ident;
+
+	if (x->kind == IDENT_HEAP && y->kind == IDENT_HEAP) {
+		TypeId t = cell_value_type(st, c);
+		int keep = heap_merge_pair(st, t, (int)c->ident, (int)o->ident);
+
+		if (keep >= 0) {
+			c->ident = (uint32_t)keep;
+			return 1;
+		}
+	}
+	cell_escape_mark(st, c);
+	cell_escape_mark(st, o);
+	return 0;
+}
+
 static void merge_cells (FnState *st, uint32_t b, Cell *other, uint32_t other_n)
 {
 	uint64_t *li = st->cfg.blocks[b].live_in;
-	uint32_t stacktab[128];
-	uint32_t cap = cell_index_cap(other_n);
-	uint32_t *tab = stacktab;
+	uint8_t used[CELL_CAP];
 
-	cell_index_fill(tab, other, other_n);
-
+	memset(used, 0, other_n);
 	for (uint32_t i = st->ncell; i-- > 0;) {
 		Cell *c = st->cells + i;
 		int live = (li[c->root >> 6] & (1ull << (c->root & 63))) != 0;
-		int found = other_n && cell_index_has(other, tab, cap, c);
+		int32_t found = -1;
 
-		if (!c->dead && live && !found) cell_escape_mark(st, c);
-		if (c->dead || !live || !found) {
-			st->ncell--;
-			st->cells[i] = st->cells[st->ncell];
-		}
+		if (!c->dead && live)
+			for (uint32_t j = 0; j < other_n; j++)
+				if (!used[j] && cell_slot_match(c, other + j)) {
+					found = (int32_t)j;
+					break;
+				}
+		if (!c->dead && live && found >= 0) {
+			used[found] = 1;
+			Cell *o = other + found;
+
+			if (cell_merge_ident(st, c, o)) {
+				if (o->use_k > c->use_k) c->use_k = o->use_k;
+				if (o->birth < c->birth) c->birth = o->birth;
+				continue;
+			}
+		} else if (!c->dead && live) cell_escape_mark(st, c);
+		st->ncell--;
+		st->cells[i] = st->cells[st->ncell];
 	}
-	cap = cell_index_cap(st->ncell);
-	cell_index_fill(tab, st->cells, st->ncell);
 	for (uint32_t i = 0; i < other_n; i++) {
 		Cell *c = other + i;
 		int live = (li[c->root >> 6] & (1ull << (c->root & 63))) != 0;
 
-		if (!c->dead && live && !(st->ncell && cell_index_has(st->cells, tab, cap, c)))
-			cell_escape_mark(st, c);
+		if (used[i]) continue;
+		if (!c->dead && live) cell_escape_mark(st, c);
 	}
 }
 
@@ -261,6 +329,12 @@ static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
 	int32_t xid = x->prov >= 0 ? x->prov : x->derived;
 
 	if (merge_null_pref(st, a, x, ps, pid, xid)) return -2;
+	if (pid >= 0 && pid == xid) {
+		a->prov = pid;
+		a->derived = -1;
+		a->dead = 0;
+		return -2;
+	}
 	if (same_slot_stack(st, r, pid, xid)) {
 		st->d->idents[xid].escaped = 0;
 		a->prov = pid;
@@ -268,11 +342,10 @@ static int merge_pred_keep (FnState *st, uint32_t p, uint32_t r)
 		a->dead = 0;
 		return -2;
 	}
-	if (pid >= 0 && xid >= 0
-			&& heap_same_owner(st->d->idents + pid, st->d->idents + xid)) {
-		drop_heap_root(st->d->idents + xid);
-		st->d->idents[xid].unproven = 0;
-		a->prov = pid;
+	int keep = heap_merge_pair(st, st->fn->reg_types[r], pid, xid);
+
+	if (keep >= 0) {
+		a->prov = keep;
 		a->derived = -1;
 		a->dead = 0;
 		return -2;

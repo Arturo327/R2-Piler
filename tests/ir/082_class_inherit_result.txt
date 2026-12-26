@@ -89,3 +89,6 @@ fn main(0 params, 20 regs) : i64
     ret.i64 r19
     ret
 
+fn __r2_empty_destroy_(0 params, 0 regs) : void
+    ret
+

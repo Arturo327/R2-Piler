@@ -769,37 +769,97 @@ uint32_t ir_class_destroy_sym (IR *ir, TypeId cls)
 	return NO_SYMBOL;
 }
 
+static char *empty_destroy_name (IR *ir)
+{
+	char *name = arena_alloc(ir->arena, strlen(ir->mod) + 24);
+
+	snprintf(name, strlen(ir->mod) + 24, "__r2_empty_destroy_%s", ir->mod);
+	return name;
+}
+
+static uint32_t find_empty_destroy_fn (IR *ir)
+{
+	char *name = empty_destroy_name(ir);
+
+	for (uint32_t i = 0; i < ir->fn_count; i++)
+		if (ir->fns[i].sym && !strcmp(ir->fns[i].sym, name)) return i;
+	return NO_REG;
+}
+
+static uint32_t create_empty_destroy_fn (IR *ir)
+{
+	uint32_t found = find_empty_destroy_fn(ir);
+
+	if (found != NO_REG) return found;
+	char *name = empty_destroy_name(ir);
+	IRFn fn = {0};
+
+	fn.name = name;
+	fn.sym = name;
+	fn.len = (uint16_t)strlen(name);
+	fn.ret_type = TYPE_VOID;
+	fn.is_pub = 1;
+	fn.reg_types = arena_alloc(ir->arena, sizeof(TypeId));
+	fn.reg_types[0] = TYPE_VOID;
+	fn.reg_cap = 1;
+	uint32_t id = push_fn(ir, &fn);
+	IRInstr r = blank_instr;
+
+	ir->fns[id].start = ir->instr_count;
+	r.op = IR_RET;
+	r.src1 = NO_REG;
+	r.data_type = TYPE_VOID;
+	push_instr_origin(ir, &r, IR_ORIGIN_NONE, NO_REG);
+	ir->fns[id].count = ir->instr_count - ir->fns[id].start;
+	return id;
+}
+
+static TypeId any_destroy_fn_type (IR *ir)
+{
+	for (uint32_t i = 0; i < ir->symtab->count; i++) {
+		uint32_t decl = ir->symtab->symbols[i].decl;
+
+		if (decl == NO_NODE || decl >= ir->ast->count) continue;
+		if (ir->ast->nodes[decl].flags & NODE_FLAG_DESTROY)
+			return ir->symtab->symbols[i].fn_type;
+	}
+	return TYPE_ERROR;
+}
+
+static uint32_t ir_dyn_destroy_select (IR *ir, uint32_t callee, TypeId fn_type, uint8_t origin)
+{
+	uint32_t empty = find_empty_destroy_fn(ir);
+
+	if (empty == NO_REG) return callee;
+	uint32_t fb = make_fn_addr(ir, empty, fn_type);
+	IRInstr sel = blank_instr;
+
+	sel.op = IR_SELECT;
+	sel.dst = new_reg(ir, fn_type);
+	sel.src1 = callee;
+	sel.src2 = fb;
+	sel.cond = callee;
+	sel.data_type = fn_type;
+	push_instr_origin(ir, &sel, origin, NO_REG);
+	return sel.dst;
+}
+
 int ir_make_dyn_destroy (IR *ir, uint32_t ptr, TypeId cls, uint8_t origin)
 {
 	cls = type_canon(type_unconst_of(cls));
 	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
 	if (!types[cls].has_vtable || !types[cls].vtable_count) return 0;
 	uint32_t sym = ir_class_destroy_sym(ir, cls);
+	TypeId fn_type = sym != NO_SYMBOL && sym < ir->symtab->count
+			? ir->symtab->symbols[sym].fn_type : any_destroy_fn_type(ir);
 
-	if (sym == NO_SYMBOL || sym >= ir->symtab->count) return 0;
-	if (!destroy_has_self(ir, sym)) return 0;
-	TypeId fn_type = ir->symtab->symbols[sym].fn_type;
 	if (fn_type == TYPE_ERROR || fn_type >= type_count) return 0;
 	TypeId sig = types[fn_type].base;
-	TypeId vptr_t = type_ptr_to(TYPE_VOID);
-	uint32_t vptr = new_reg(ir, vptr_t);
-	IRInstr ld = blank_instr;
+	uint32_t vptr = make_ld_ptr_off(ir, ptr, type_vptr_offset(cls), type_ptr_to(TYPE_VOID));
+	uint32_t callee = make_ld_ptr_off(ir, vptr, 0, fn_type);
 
-	ld.op = IR_LD_PTR;
-	ld.dst = vptr;
-	ld.src1 = ptr;
-	ld.imm64 = type_vptr_offset(cls);
-	ld.data_type = vptr_t;
-	push_instr(ir, &ld);
-	uint32_t callee = new_reg(ir, fn_type);
-
-	ld = blank_instr;
-	ld.op = IR_LD_PTR;
-	ld.dst = callee;
-	ld.src1 = vptr;
-	ld.imm64 = 0;
-	ld.data_type = fn_type;
-	push_instr(ir, &ld);
+	if (sym == NO_SYMBOL)
+		callee = ir_dyn_destroy_select(ir, callee, fn_type, origin);
 	make_arg(ir, ptr, 0);
 	IRInstr call = blank_instr;
 
@@ -858,6 +918,14 @@ uint32_t ir_vtable_global (IR *ir, TypeId cls)
 void ir_declare_vtables (IR *ir)
 {
 	uint32_t idx = ir->ast->nodes[0].child;
+
+	for (uint32_t t = 0; t < type_count; t++) {
+		if (type_kind(t) == TK_CLASS && types[t].has_vtable
+				&& ir_class_destroy_sym(ir, t) == NO_SYMBOL) {
+			create_empty_destroy_fn(ir);
+			break;
+		}
+	}
 
 	while (idx != NO_NODE) {
 		ASTNode *n = ir->ast->nodes + idx;

@@ -391,7 +391,7 @@ static void store_reassign_root (FnState *st, int32_t root, uint32_t k)
 	int32_t old = st->root_init[root];
 	Ident *op = st->d->idents + old;
 
-	if (st->record && !op->dropped && !op->escaped && !op->exit_scheduled
+	if (st->record && !op->dropped && !op->escaped
 			&& !alias_exit_pending(st, old, k)) {
 		RowSpec dth = {
 			.id = old, .reg = (uint32_t)root, .off = 0, .use_k = k, .point = k,
@@ -1185,11 +1185,96 @@ static void dyn_store_invalidate (FnState *st, IRInstr *in, int32_t root, int32_
 	if (in->op == IR_STR_GLOBAL) dyn_invalidate_global(st, in->target);
 }
 
+static int store_global_src_ident (FnState *st, IRInstr *in, int32_t *pid)
+{
+	if (!(in->src2 < st->nn)) return 0;
+	int32_t sr = st->regs[in->src2].load_root;
+
+	if (sr < 0 || (uint32_t)sr >= st->nn) return 0;
+	*pid = st->root_init[sr];
+	if (*pid < 0 || (uint32_t)*pid >= st->d->ident_count) return 0;
+	Ident *p = st->d->idents + *pid;
+
+	return p->kind == IDENT_STACK && p->inited && p->destroy_sym != NO_SYMBOL;
+}
+
+static void store_global_take_class (FnState *st, int32_t gid, uint32_t gi, int32_t pid, uint32_t k)
+{
+	Ident *p = st->d->idents + pid;
+	Ident *gp = st->d->idents + gid;
+
+	gp->owned |= p->owned;
+	gp->inited |= p->inited;
+	gp->concrete = p->concrete;
+	gp->destroy_sym = p->destroy_sym;
+	gp->release_sym = p->release_sym;
+	gp->escaped = 0;
+	gp->released = 0;
+	gp->dropped = 0;
+	gp->returned = 0;
+	p->escaped = 1;
+	p->returned = 1;
+	p->in_container = 1;
+	if (st->d->global_value) st->d->global_value[gi] = pid;
+	touch_ident(st, pid, k);
+	touch_ident(st, gid, k);
+}
+
+static int store_global_class_copy (FnState *st, IRInstr *in, int32_t root, int64_t off, uint32_t k)
+{
+	if (!st->record) return 0;
+	if (root < 0 || (uint32_t)root >= st->nn || off != 0) return 0;
+	if (!st->regs[root].addr_global || st->regs[root].gref < 0) return 0;
+	if (!st->ir || st->ir->globals == NULL) return 0;
+	int32_t gid = st->regs[root].gref;
+	if ((uint32_t)gid >= st->d->ident_count) return 0;
+	uint32_t gi = st->d->idents[gid].root;
+	if (gi >= st->ir->global_count) return 0;
+	if (type_kind(type_repr(st->ir->globals[gi].type)) != TK_CLASS) return 0;
+	int32_t pid;
+
+	if (!store_global_src_ident(st, in, &pid)) return 0;
+	Ident *p = st->d->idents + pid;
+	Ident *gp = st->d->idents + gid;
+	int32_t prev = st->d->global_value ? st->d->global_value[gi] : -1;
+
+	if (prev == pid) {
+		p->escaped = 1;
+		p->returned = 1;
+		p->in_container = 1;
+		return 1;
+	}
+	if ((gp->owned || gp->inited) && gp->destroy_sym != NO_SYMBOL
+			&& !gp->dropped && !gp->released) {
+		int held = prev >= 0 ? global_prev_held(st, prev, gid, k) : 0;
+
+		if (!held) global_kill_row(st, gid, gi, k);
+	}
+	store_global_take_class(st, gid, gi, pid, k);
+	return 1;
+}
+
+static void handle_store_ident_value (FnState *st, IRInstr *in, CellRef *cref, int32_t id, int32_t root)
+{
+	uint32_t k = cref->k;
+
+	cref->id = id;
+	cref->reg = in->src2;
+	cref->was_escaped = st->d->idents[id].escaped;
+	handle_store_ident(st, cref);
+	if (st->d->idents[id].escaped && !st->d->idents[id].escape_why
+			&& store_cast_loss(st, in, root))
+		st->d->idents[id].escape_why = ESC_WHY_CAST;
+	store_transfer_mark(st, in, cref);
+	dyn_slot_store(st, in, cref, id, k);
+}
+
 static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t root, int64_t off)
 {
 	uint32_t k = cref->k;
 	int32_t id = store_value_id(st, in);
 
+	if (store_global_class_copy(st, in, root, off, k)) return;
 	dyn_store_invalidate(st, in, root, id, k);
 	if (id >= 0 && root < 0 && dyn_mark(st, in->src1, id, k)) {
 		dyn_invalidate_container(st, dyn_slot_root(st, in, root));
@@ -1202,15 +1287,7 @@ static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t
 		return;
 	}
 	if (id >= 0) {
-		cref->id = id;
-		cref->reg = in->src2;
-		cref->was_escaped = st->d->idents[id].escaped;
-		handle_store_ident(st, cref);
-		if (st->d->idents[id].escaped && !st->d->idents[id].escape_why
-				&& store_cast_loss(st, in, root))
-			st->d->idents[id].escape_why = ESC_WHY_CAST;
-		store_transfer_mark(st, in, cref);
-		dyn_slot_store(st, in, cref, id, k);
+		handle_store_ident_value(st, in, cref, id, root);
 		return;
 	}
 	int32_t inner = -1;

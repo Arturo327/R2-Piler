@@ -661,12 +661,13 @@ void ret_track (FnState *st, uint32_t i, int32_t id, int is_value)
 	if (id >= 0 && st->sum.ret_dsym && st->d->idents[id].inited
 			&& st->d->idents[id].destroy_sym != NO_SYMBOL) {
 		uint32_t dsym = st->d->idents[id].destroy_sym;
+		int concrete = st->d->idents[id].concrete != 0;
 
 		if (st->sum.ret_dsym_state[i] == 0) {
-			st->sum.ret_dsym_state[i] = 1;
+			st->sum.ret_dsym_state[i] = concrete ? 1 : 2;
 			st->sum.ret_dsym[i] = dsym;
 		} else if (st->sum.ret_dsym_state[i] == 1
-				&& st->sum.ret_dsym[i] != dsym)
+				&& (!concrete || st->sum.ret_dsym[i] != dsym))
 			st->sum.ret_dsym_state[i] = 2;
 	}
 	ret_list_add(st, i, id, 0);

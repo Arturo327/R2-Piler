@@ -5,8 +5,6 @@
 #define MAX_PARAMS 255
 
 static void check_statement (Sema *s, uint32_t idx);
-static int stmt_returns (Sema *s, uint32_t idx);
-static int stmt_guarantees (Sema *s, uint32_t idx, int super_mode);
 static int stmt_terminates (Sema *s, uint32_t idx);
 static int jump_exits_loop (Sema *s, uint32_t idx, uint32_t depth);
 
@@ -161,13 +159,13 @@ void check_fn_dec (Sema *s, uint32_t idx)
 	if (count > MAX_PARAMS)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "too many parameters (max %d)", MAX_PARAMS);
 	maybe_inject_base_init(s, idx);
-	if (method_returns_self(s) && !stmt_returns(s, body))
+	if (method_returns_self(s) && !stmt_guarantees(s, body, 0))
 		append_self_return(s, body);
 	check_block_body(s, body);
 	s->curr_fn = saved_fn;
 
 	if (s->curr_ret != TYPE_VOID && s->curr_ret != TYPE_ERROR
-			&& !stmt_returns(s, body))
+			&& !stmt_guarantees(s, body, 0))
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "function may reach the end without returning");
 	s->depth--;
 	pop_scope(s, mark);
@@ -271,7 +269,7 @@ static int check_elif_chain (Sema *s, uint32_t idx, uint8_t *snap, uint8_t *acc,
 		}
 		check_body(s, body);
 
-		if (!stmt_returns(s, body))
+		if (!stmt_guarantees(s, body, 0))
 			symtab_intersect_flags(&s->table, acc, mark);
 		sema_load_flags(s, snap, mark);
 		idx = s->ast->nodes[idx].next_bro;
@@ -304,7 +302,7 @@ static void check_if (Sema *s, uint32_t idx)
 	symtab_save_flags(&s->table, snap, mark);
 	sema_clear_pending(s);
 	check_body(s, body);
-	if (!stmt_returns(s, body))
+	if (!stmt_guarantees(s, body, 0))
 		symtab_save_flags(&s->table, acc, mark);
 	sema_load_flags(s, snap, mark);
 
@@ -534,7 +532,7 @@ static void check_switch_body (Sema *s, uint32_t body, uint8_t *snap, uint8_t *a
 {
 	sema_clear_pending(s);
 	check_body(s, body);
-	if (!stmt_returns(s, body))
+	if (!stmt_guarantees(s, body, 0))
 		symtab_intersect_flags(&s->table, acc, mark);
 	sema_load_flags(s, snap, mark);
 }
@@ -708,10 +706,13 @@ static int is_super_call_stmt (Sema *s, uint32_t idx)
 			&& n->str && n->len == 5 && memcmp(n->str, "super", 5) == 0;
 }
 
+int sr_exit_without_super (Sema *s, uint32_t idx);
+
 static int block_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	uint32_t stmt = s->ast->nodes[idx].child;
 	while (stmt != NO_NODE) {
+		if (super_mode && sr_exit_without_super(s, stmt)) return 0;
 		if (stmt_guarantees(s, stmt, super_mode)) return 1;
 		if (super_mode && stmt_terminates(s, stmt)) return 0;
 		stmt = s->ast->nodes[stmt].next_bro;
@@ -724,16 +725,21 @@ static int if_guarantees (Sema *s, uint32_t idx, int super_mode)
 	uint32_t then_body = s->ast->nodes[s->ast->nodes[idx].child].next_bro;
 	uint32_t branch = s->ast->nodes[then_body].next_bro;
 	int has_else = 0;
+	int cc = const_cond_value(s, s->ast->nodes[idx].child);
 
-	if (super_mode && const_cond_value(s, s->ast->nodes[idx].child) == 1)
-		return stmt_guarantees(s, then_body, super_mode);
-	if (!stmt_guarantees(s, then_body, super_mode)) return 0;
+	if (super_mode && cc == 1) return stmt_guarantees(s, then_body, super_mode);
+	if ((cc != 0 || !super_mode) && !stmt_guarantees(s, then_body, super_mode)) return 0;
 
 	while (branch != NO_NODE) {
 		ASTNode *b = s->ast->nodes + branch;
 		uint32_t body = (b->type == NODE_ELIF)
 				? s->ast->nodes[b->child].next_bro : b->child;
+		int ec = super_mode && b->type == NODE_ELIF
+				? const_cond_value(s, b->child) : -1;
+
+		if (ec == 0) { branch = b->next_bro; continue; }
 		if (!stmt_guarantees(s, body, super_mode)) return 0;
+		if (ec == 1) return 1;
 		if (b->type == NODE_ELSE) has_else = 1;
 		branch = b->next_bro;
 	}
@@ -816,29 +822,32 @@ static int for_guarantees_super (Sema *s, uint32_t idx)
 	return !jump_exits_loop(s, body, 1) && loop_else_guarantees(s, idx, 1);
 }
 
-static int stmt_guarantees (Sema *s, uint32_t idx, int super_mode)
+static int stmt_super_guarantees (Sema *s, uint32_t idx, ASTNode *n)
+{
+	switch (n->type)
+	{
+	case NODE_BLOCK: return block_guarantees(s, idx, 1);
+	case NODE_IF: return if_guarantees(s, idx, 1);
+	case NODE_SWITCH: return switch_guarantees(s, idx, 1);
+	case NODE_WHILE: return while_guarantees_super(s, idx);
+	case NODE_DO_WHILE: {
+		uint32_t body = loop_body_index(s, idx);
+
+		return stmt_guarantees(s, body, 1)
+				|| (!jump_exits_loop(s, body, 1)
+				&& loop_else_guarantees(s, idx, 1));
+	}
+	case NODE_FOR: return for_guarantees_super(s, idx);
+	default: return is_super_call_stmt(s, idx);
+	}
+}
+
+int stmt_guarantees (Sema *s, uint32_t idx, int super_mode)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t cond;
 
-	if (super_mode) {
-		switch (n->type)
-		{
-		case NODE_BLOCK: return block_guarantees(s, idx, 1);
-		case NODE_IF: return if_guarantees(s, idx, 1);
-		case NODE_SWITCH: return switch_guarantees(s, idx, 1);
-		case NODE_WHILE: return while_guarantees_super(s, idx);
-		case NODE_DO_WHILE: {
-			uint32_t body = loop_body_index(s, idx);
-			return stmt_guarantees(s, body, 1)
-					|| (!jump_exits_loop(s, body, 1)
-					&& loop_else_guarantees(s, idx, 1));
-		}
-		case NODE_FOR: return for_guarantees_super(s, idx);
-		default: return is_super_call_stmt(s, idx);
-		}
-	}
-
+	if (super_mode) return stmt_super_guarantees(s, idx, n);
 	switch (n->type)
 	{
 	case NODE_RET: return 1;
@@ -864,16 +873,6 @@ static int stmt_guarantees (Sema *s, uint32_t idx, int super_mode)
 				|| loop_else_guarantees(s, idx, 0));
 	default: return 0;
 	}
-}
-
-static inline int stmt_returns (Sema *s, uint32_t idx)
-{
-	return stmt_guarantees(s, idx, 0);
-}
-
-int stmt_guarantees_super (Sema *s, uint32_t idx)
-{
-	return stmt_guarantees(s, idx, 1);
 }
 
 typedef struct SuperRange {
@@ -946,8 +945,11 @@ static SuperRange sr_if (Sema *s, uint32_t idx)
 		ASTNode *b = s->ast->nodes + branch;
 		uint32_t body = b->type == NODE_ELIF
 				? s->ast->nodes[b->child].next_bro : b->child;
+		int ec = b->type == NODE_ELIF ? const_cond_value(s, b->child) : -1;
 
+		if (ec == 0) { branch = b->next_bro; continue; }
 		sr_union(&out, sr_stmt(s, body));
+		if (ec == 1) return out;
 		if (b->type == NODE_ELSE) has_else = 1;
 		branch = b->next_bro;
 	}
@@ -1042,15 +1044,26 @@ static SuperRange sr_stmt (Sema *s, uint32_t idx)
 int stmt_may_repeat_super (Sema *s, uint32_t idx)
 {
 	SuperRange r = sr_stmt(s, idx);
+	int repeat = (r.fall & 4) || (r.ret & 4);
 
-	return (r.fall & 4) || (r.ret & 4) || (r.brk & 4) || (r.cont & 4);
+	repeat |= (r.brk & 4) || (r.cont & 4);
+	return repeat;
+}
+
+int sr_exit_without_super (Sema *s, uint32_t idx)
+{
+	SuperRange r = sr_stmt(s, idx);
+	int exits = (r.ret & 1) || (r.brk & 1);
+
+	return exits || (r.cont & 1);
 }
 
 static int stmt_terminates (Sema *s, uint32_t idx)
 {
 	uint8_t type = s->ast->nodes[idx].type;
+	int jump = type == NODE_BREAK || type == NODE_CONTINUE;
 
-	return type == NODE_BREAK || type == NODE_CONTINUE || stmt_returns(s, idx);
+	return jump || stmt_guarantees(s, idx, 0);
 }
 
 static void warn_no_effect (Sema *s, uint32_t idx, TypeId type)

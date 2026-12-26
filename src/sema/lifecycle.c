@@ -58,7 +58,7 @@ static uint32_t address_value (Sema *s, uint32_t value, TypeId cls)
 	return addr;
 }
 
-static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
+static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls, int *is_ptr_out)
 {
 	uint32_t t = s->ast->nodes[idx].child;
 	TypeId type = check_expr(s, t);
@@ -71,6 +71,7 @@ static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
 		return 0;
 	}
 	*cls = target_class(type, &is_ptr);
+	*is_ptr_out = is_ptr;
 	if (*cls == TYPE_ERROR) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"'drop' requires a class or a pointer to a class, not %s",
@@ -90,7 +91,7 @@ static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
 	return 1;
 }
 
-static int reset_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
+static int reset_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls, int *is_ptr_out)
 {
 	uint32_t t = (uint32_t)s->ast->nodes[idx].u64;
 	TypeId type = check_expr(s, t);
@@ -108,6 +109,7 @@ static int reset_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls)
 		return 0;
 	}
 	*cls = target_class(type, &is_ptr);
+	*is_ptr_out = is_ptr;
 	if (*cls == TYPE_ERROR) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"'reset' requires a class or a pointer to a class, not %s",
@@ -122,22 +124,22 @@ void check_drop (Sema *s, uint32_t idx)
 {
 	uint32_t target;
 	TypeId cls;
+	int is_ptr = 0;
 
-	if (!drop_target(s, idx, &target, &cls)) {
+	if (!drop_target(s, idx, &target, &cls, &is_ptr)) {
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}
 	uint32_t destroy = class_destroy_node(s, cls);
 
-	if (destroy == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no destructor; 'drop' is not available",
-				types[cls].name);
+	if (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'drop' is not available", types[cls].name);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}
 	s->ast->nodes[idx].child = target;
-	s->ast->nodes[idx].sym = s->ast->nodes[destroy].sym;
+	s->ast->nodes[idx].sym = destroy == NO_NODE ? NO_SYMBOL
+			: s->ast->nodes[destroy].sym;
 	s->ast->nodes[idx].data_type = TYPE_VOID;
 }
 
@@ -178,32 +180,31 @@ void check_reset (Sema *s, uint32_t idx)
 {
 	uint32_t target;
 	TypeId cls;
+	int is_ptr = 0;
 	uint32_t args = s->ast->nodes[idx].child;
 
-	if (!reset_target(s, idx, &target, &cls)) {
+	if (!reset_target(s, idx, &target, &cls, &is_ptr)) {
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}
 	uint32_t destroy = class_destroy_node(s, cls);
 	uint32_t init = class_init_node(s, cls);
 
-	if (destroy == NO_NODE)
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no destructor; 'reset' is not available",
-				types[cls].name);
+	if (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable))
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'reset' is not available", types[cls].name);
 	if (init == NO_NODE)
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no initializer; 'reset' is not available",
-				types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'reset' is not available", types[cls].name);
 
 	if (!check_reset_args(s, idx, cls, &init, &args)
-			|| destroy == NO_NODE || init == NO_NODE) {
+			|| (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable))
+			|| init == NO_NODE) {
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}
 	s->ast->nodes[target].next_bro = args;
 	s->ast->nodes[idx].child = target;
 	s->ast->nodes[idx].u64 = s->ast->nodes[init].sym;
-	s->ast->nodes[idx].sym = s->ast->nodes[destroy].sym;
+	s->ast->nodes[idx].sym = destroy == NO_NODE ? NO_SYMBOL
+			: s->ast->nodes[destroy].sym;
 	s->ast->nodes[idx].data_type = TYPE_VOID;
 }

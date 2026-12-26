@@ -534,8 +534,7 @@ static void join_ret (FnState *st, IRInstr *in, uint32_t *set, uint32_t n, uint3
 
 	if (in->dst >= st->nn) return;
 	int scan = join_ret_scan(st, set, n, eff);
-	int uniform = scan & 1;
-	int any = scan & 2;
+	int uniform = scan & 1, any = scan & 2;
 	int may_null = join_any_may_null(st, set, n);
 	if (uniform && eff == IR_RET_NONE) return;
 	if (uniform && eff == IR_RET_DELETE) {
@@ -622,6 +621,7 @@ typedef struct CallCtx {
 	int32_t vararg_start;
 	int sret;
 	uint8_t dyn_destroy;
+	uint8_t reset_init;
 } CallCtx;
 
 static uint32_t param_slot_next (ASTNode *pn)
@@ -807,26 +807,51 @@ static void arg_apply_cell (CallCtx *cx, Pending *p, uint8_t cell)
 	}
 }
 
+static int arg_was_dropped (FnState *st, uint32_t reg)
+{
+	Repr *r;
+	int32_t id;
+
+	if (!(reg < st->nn)) return 0;
+	r = st->regs + reg;
+	id = r->prov >= 0 ? r->prov : r->derived;
+	if (id < 0 && r->alias >= 0 && (uint32_t)r->alias < st->nn)
+		id = st->root_init[r->alias];
+	return id >= 0 && st->d->idents[id].dropped;
+}
+
+static uint8_t call_arg_eff (CallCtx *cx, Pending *p)
+{
+	FnState *st = cx->st;
+	IRFn *fn = cx->fn;
+
+	if (cx->dyn_destroy && p->slot == 0) return IR_EFFECT_DROPPED;
+	if (fn && p->slot == 0 && arg_was_dropped(st, p->val)
+			&& fn->decl != NO_NODE && fn->decl < st->ir->ast->count
+			&& (st->ir->ast->nodes[fn->decl].flags & NODE_FLAG_INIT))
+		return IR_EFFECT_REINIT;
+	if (fn && fn->has_effects && fn->param_effects && p->slot < fn->effect_count)
+		return fn->param_effects[p->slot];
+	if (fn && fn->has_vararg_effect && p->slot >= fn->param_count)
+		return fn->vararg_effect;
+	if (cx->joined) return join_eff(st, cx->jset, cx->jn, p->slot);
+	return IR_EFFECT_ESCAPE;
+}
+
 static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 {
 	FnState *st = cx->st;
 	IRFn *fn = cx->fn;
-	uint8_t eff = IR_EFFECT_ESCAPE;
 
 	touch_reg(st, p->val, cx->k);
 	if (p->val < st->nn && st->regs[p->val].alias >= 0
 			&& (uint32_t)st->regs[p->val].alias < st->nn)
 		st->regs[st->regs[p->val].alias].fn_of = -1;
 	if (i == 0) cx->first_arg = p->val;
-	if (cx->dyn_destroy && p->slot == 0)
-		eff = IR_EFFECT_DROPPED;
-	else if (fn && fn->has_effects && fn->param_effects && p->slot < fn->effect_count)
-		eff = fn->param_effects[p->slot];
-	else if (fn && fn->has_vararg_effect && p->slot >= fn->param_count)
-		eff = fn->vararg_effect;
-	else if (cx->joined)
-		eff = join_eff(st, cx->jset, cx->jn, p->slot);
+	if (cx->reset_init && p->slot == 0) return;
+	uint8_t eff = call_arg_eff(cx, p);
 	uint8_t cell = arg_cell_kind(cx, fn, p);
+
 	if (fn && fn->ret_alias_valid && p->slot == fn->ret_alias_arg) {
 		cx->alias_val = (int32_t)p->val;
 		return;
@@ -913,6 +938,179 @@ static void nop_destroy_call (CallCtx *cx)
 			ai->op = IR_NOP;
 			ai->src1 = NO_REG;
 		}
+}
+
+static uint32_t fn_reg_root (FnState *st, uint32_t reg)
+{
+	for (uint32_t hop = 0; hop < 8 && (reg < st->nn); hop++) {
+		Repr *r = st->regs + reg;
+
+		if (r->alias >= 0) return (uint32_t)r->alias;
+		if (r->origin >= 0 && (uint32_t)r->origin != reg) {
+			reg = (uint32_t)r->origin;
+			continue;
+		}
+		return reg;
+	}
+	return reg;
+}
+
+static uint32_t ir_def_index (IR *ir, IRFn *fn, uint32_t before, uint32_t reg)
+{
+	for (uint32_t i = before; i > 0; i--) {
+		uint32_t at = fn->start + i - 1;
+
+		if (ir->instrs[at].dst == reg) return i - 1;
+	}
+	return NO_REG;
+}
+
+static int ir_reg_returns_root (IR *ir, IRFn *fn, uint32_t before, uint32_t reg, uint32_t root)
+{
+	for (uint32_t hop = 0; hop < 12; hop++) {
+		if (reg == root) return 1;
+		uint32_t di = ir_def_index(ir, fn, before, reg);
+
+		if (di == NO_REG) {
+			uint32_t at = fn->start + before;
+
+			if (at < ir->instr_count && ir->instrs[at].op == IR_RET
+					&& ir->instrs[at].src1 == reg) {
+				for (uint32_t j = 0; j < before; j++)
+					if (ir->instrs[fn->start + j].dst == root
+							&& ir->instrs[fn->start + j].op
+								== IR_PARAM) return root == reg;
+			}
+			return 0;
+		}
+		IRInstr *in = ir->instrs + fn->start + di;
+
+		if (in->op == IR_MOVE || in->op == IR_EXTEND || in->op == IR_CVT) {
+			reg = in->src1;
+			before = di;
+			continue;
+		}
+		if (in->op == IR_ADDR_LOCAL)
+			return in->src1 == root;
+		if (in->op == IR_LD_PTR || in->op == IR_LD_LOCAL) {
+			reg = in->src1;
+			before = di;
+			continue;
+		}
+		return 0;
+	}
+	return 0;
+}
+
+static int fn_returns_root (IR *ir, IRFn *fn, uint32_t root)
+{
+	for (uint32_t i = 0; i < fn->count; i++) {
+		IRInstr *in = ir->instrs + fn->start + i;
+
+		if (in->op != IR_RET || in->src1 == NO_REG) continue;
+		if (ir_reg_returns_root(ir, fn, i, in->src1, root)) return 1;
+	}
+	return 0;
+}
+
+static int fn_is_release_call (FnState *st, IRFn *fn)
+{
+	if (!fn) return 0;
+	if (fn_is_class_destroy(st, fn)) return 1;
+	if (!fn->sym) return 0;
+	if (strcmp(fn->sym, "free") == 0) return 1;
+	if (st->ir->dealloc_fn != NO_REG
+			&& fn == st->ir->fns + st->ir->dealloc_fn) return 1;
+	return 0;
+}
+
+static uint32_t pending_arg0 (FnState *st, uint32_t slot)
+{
+	for (uint32_t i = 0; i < st->arg_n; i++)
+		if (st->args[i].slot == slot) return st->args[i].val;
+	return NO_REG;
+}
+
+static int32_t reset_arg_ident (FnState *st, uint32_t reg)
+{
+	if (reg >= st->nn) return -1;
+	Repr *r = st->regs + reg;
+	int32_t id = r->prov >= 0 ? r->prov : r->derived;
+
+	if (id >= 0) return id;
+	if (r->alias >= 0 && (uint32_t)r->alias < st->nn) {
+		id = st->root_init[r->alias];
+		if (id >= 0) return id;
+		int32_t at = find_cell(st, (uint32_t)r->alias, r->alias_off, 0);
+
+		if (at >= 0) return (int32_t)st->cells[at].ident;
+	}
+	return -1;
+}
+
+static void reset_rebind_ident (FnState *st, int32_t old, int32_t nid)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		Repr *rp = st->regs + r;
+
+		if (rp->prov == old) { rp->prov = nid; rp->dead = 0; rp->may_dead = 0; }
+		if (rp->derived == old) { rp->derived = nid; rp->dead = 0; rp->may_dead = 0; }
+		if (st->root_init[r] == old) st->root_init[r] = nid;
+		if (st->root_ids[r] == old) st->root_ids[r] = nid;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if ((int32_t)st->cells[i].ident == old) {
+			st->cells[i].ident = (uint32_t)nid;
+			st->cells[i].dead = 0;
+		}
+}
+
+static void reset_prepare_init (FnState *st, CallCtx *cx, uint32_t arg)
+{
+	if (arg == NO_REG || arg >= st->nn) return;
+	int32_t old = reset_arg_ident(st, arg);
+
+	if (old < 0 || (uint32_t)old >= st->d->ident_count) return;
+	Ident *oldp = st->d->idents + old;
+
+	if (oldp->kind != IDENT_HEAP) return;
+	int32_t nid = cx->k < st->count ? st->root_site[cx->k] : -1;
+
+	if (nid < 0) {
+		nid = new_ident(st, oldp->kind, cx->k, oldp->root);
+		if (nid >= 0 && cx->k < st->count) st->root_site[cx->k] = nid;
+	}
+	if (nid < 0) return;
+	Ident *np = st->d->idents + nid;
+	uint32_t dsym = cx->fn ? cx->fn->destroy_sym : oldp->destroy_sym;
+
+	np->owned = oldp->owned;
+	np->release_sym = oldp->release_sym;
+	np->may_null = oldp->may_null;
+	np->pointee_owned = oldp->pointee_owned;
+	np->inited = 1;
+	np->destroy_sym = dsym;
+	np->concrete = 1;
+	reset_rebind_ident(st, old, nid);
+	oldp->dropped = 1;
+	oldp->unproven = 0;
+	cx->reset_init = 1;
+}
+
+static int defer_clone_suppress (FnState *st, CallCtx *cx)
+{
+	IR *ir = st->ir;
+	IRFn *fn = cx->fn;
+	uint32_t k = cx->k;
+
+	if (ir->origins[st->start + k] != IR_ORIGIN_DEFER_CLONE) return 0;
+	if (!fn_is_release_call(st, fn)) return 0;
+	uint32_t arg = pending_arg0(st, 0);
+
+	if (arg == NO_REG || arg >= st->nn) return 0;
+	uint32_t root = fn_reg_root(st, arg);
+
+	return fn_returns_root(ir, st->fn, root);
 }
 
 static void call_destroy_nop (CallCtx *cx)
@@ -1159,46 +1357,75 @@ static void track_assign_init (FnState *st, IRFn *fn, CallCtx *cx, uint32_t k)
 			class_sym_of(st->d, st->fn->reg_types[ar->alias]), k);
 }
 
+static IRFn *call_resolve_fn (FnState *st, IRInstr *in, int *ind)
+{
+	IRFn *fn = *ind ? NULL : st->ir->fns + in->target;
+
+	if (*ind && in->src1 < st->nn && st->regs[in->src1].fn_of >= 0
+			&& (uint32_t)st->regs[in->src1].fn_of < st->ir->fn_count) {
+		fn = st->ir->fns + st->regs[in->src1].fn_of;
+		*ind = 0;
+	}
+	return fn;
+}
+
+static int call_skip_defer_clone (FnState *st, CallCtx *cx)
+{
+	if (!defer_clone_suppress(st, cx)) return 0;
+	st->in_args = 1;
+	for (uint32_t i = 0; i < st->arg_n; i++)
+		touch_reg(st, st->args[i].val, cx->k);
+	st->in_args = 0;
+	nop_destroy_call(cx);
+	st->arg_n = 0;
+	return 1;
+}
+
+static void call_tail (FnState *st, CallCtx *cx, int ind)
+{
+	st->in_args = 0;
+	st->arg_n = 0;
+	call_destroy_nop(cx);
+	call_finish_ret(cx, ind);
+}
+
 void apply_call (FnState *st, IRInstr *in, uint32_t k)
 {
 	dyn_invalidate_call(st);
 	int ind = in->op == IR_CALL_IND;
-	IRFn *fn = ind ? NULL : st->ir->fns + in->target;
+	IRFn *fn = call_resolve_fn(st, in, &ind);
+	CallCtx cx = { .st = st, .in = in, .k = k, .fn = fn,
+			.alias_val = -1, .sret_reg = NO_REG, .first_arg = NO_REG,
+			.n_args = st->arg_n };
 
-	if (ind && in->src1 < st->nn && st->regs[in->src1].fn_of >= 0
-			&& (uint32_t)st->regs[in->src1].fn_of < st->ir->fn_count) {
-		fn = st->ir->fns + st->regs[in->src1].fn_of;
-		ind = 0;
-	}
-	CallCtx cx;
-	memset(&cx, 0, sizeof(cx));
-	cx.st = st;
-	cx.in = in;
-	cx.k = k;
-	cx.fn = fn;
-	cx.alias_val = -1;
-	cx.sret_reg = NO_REG;
-	cx.first_arg = NO_REG;
-	cx.n_args = st->arg_n;
 	cx.vararg_start = typed_vararg_start(st->ir, fn);
 	cx.joined = ind && ind_join_set(st, k, &cx.jset, &cx.jn);
 	uint32_t rnode = fn ? fn_ret_node(st->ir, fn) : NO_NODE;
 
 	cx.sret = rnode != NO_NODE && fn_uses_sret(st->ir, rnode);
-	cx.dyn_destroy = ind
-			&& st->ir->origins[st->start + k] == IR_ORIGIN_DYN_DESTROY;
+	uint8_t origin = st->ir->origins[st->start + k];
+	int reset_destroy = origin == IR_ORIGIN_RESET_DESTROY;
+	int reset_init = origin == IR_ORIGIN_RESET_INIT;
+
+	cx.dyn_destroy = ind && (origin == IR_ORIGIN_DYN_DESTROY
+			|| origin == IR_ORIGIN_RESET_DESTROY);
 	if (ind) touch_reg(st, in->src1, k);
 	retarget_destroy_call(st, fn, in);
+	uint32_t reset_arg = pending_arg0(st, 0);
+	int32_t reset_drop_id = reset_destroy
+			? reset_arg_ident(st, reset_arg) : -1;
+
+	if (reset_init) reset_prepare_init(st, &cx, reset_arg);
+	if (call_skip_defer_clone(st, &cx)) return;
 	st->in_args = 1;
 	call_apply_args(&cx);
+	if (reset_drop_id >= 0)
+		fire_drop_defers(st, reset_drop_id, reset_arg, k, 1);
 	track_assign_init(st, fn, &cx, k);
 	if (fn) apply_field_transfers(st, fn, k);
 	if (fn) apply_release_records(st, fn, k);
 	if (ind && !cx.joined && !cx.dyn_destroy)
 		for (uint32_t i = 0; i < st->arg_n; i++)
 			ind_mark_arg(st, st->args[i].val);
-	st->in_args = 0;
-	st->arg_n = 0;
-	call_destroy_nop(&cx);
-	call_finish_ret(&cx, ind);
+	call_tail(st, &cx, ind);
 }

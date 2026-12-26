@@ -1,0 +1,10 @@
+tests/sema/235_super_dead_const_ok_src.r2:9:7: WARNING: condition is always false
+      9 |                 if (0) { } else { super(x); }
+        |                     ^
+tests/sema/235_super_dead_const_ok_src.r2:10:7: WARNING: condition is always false
+     10 |                 if (0) { super(x); super(x); } elif (0) { super(x + 1); super(x + 1); } else { self.y = x; }
+        |                     ^
+tests/sema/235_super_dead_const_ok_src.r2:10:40: WARNING: condition is always false
+     10 |                 if (0) { super(x); super(x); } elif (0) { super(x + 1); super(x + 1); } else { self.y = x; }
+        |                                                      ^
+0 errors, 3 warnings

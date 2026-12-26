@@ -71,12 +71,49 @@ static void make_destroy_guarded (Destroyer *d, IRBuf *b, uint32_t sym, uint32_t
 	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
+static TypeId any_destroy_fn_type (IR *ir)
+{
+	for (uint32_t i = 0; i < ir->symtab->count; i++) {
+		uint32_t decl = ir->symtab->symbols[i].decl;
+
+		if (decl == NO_NODE || decl >= ir->ast->count) continue;
+		if (ir->ast->nodes[decl].flags & NODE_FLAG_DESTROY)
+			return ir->symtab->symbols[i].fn_type;
+	}
+	return TYPE_ERROR;
+}
+
 static int class_can_dyn_destroy (Destroyer *d, TypeId cls)
 {
 	cls = type_canon(type_unconst_of(cls));
 	if (cls >= type_count || type_kind(cls) != TK_CLASS) return 0;
 	if (!types[cls].has_vtable || !types[cls].vtable_count) return 0;
-	return class_destroy_sym(d, cls) != NO_SYMBOL;
+	return any_destroy_fn_type(d->ir) != TYPE_ERROR;
+}
+
+static void dyn_call_guarded (Destroyer *d, IRBuf *b, uint32_t ptr, uint32_t callee, TypeId fn_type)
+{
+	IR *ir = d->ir;
+	uint32_t skip = ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	j.src1 = callee;
+	j.target = skip;
+	buf_push(ir, b, &j, IR_ORIGIN_NONE, NO_REG);
+	IRInstr arg = blank(IR_ARG);
+	arg.src1 = ptr;
+	arg.target = 0;
+	buf_push(ir, b, &arg, IR_ORIGIN_NONE, NO_REG);
+	IRInstr call = blank(IR_CALL_IND);
+	call.dst = NO_REG;
+	call.src1 = callee;
+	call.target = types[fn_type].base;
+	call.argc = 1;
+	call.data_type = TYPE_VOID;
+	buf_push(ir, b, &call, IR_ORIGIN_NONE, NO_REG);
+	IRInstr l = blank(IR_LABEL);
+	l.target = skip;
+	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
 static void make_destroy_dyn_ins (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId cls)
@@ -85,9 +122,8 @@ static void make_destroy_dyn_ins (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId c
 
 	cls = type_canon(type_unconst_of(cls));
 	uint32_t sym = class_destroy_sym(d, cls);
-
-	if (sym == NO_SYMBOL || sym >= ir->symtab->count) return;
-	TypeId fn_type = ir->symtab->symbols[sym].fn_type;
+	TypeId fn_type = sym != NO_SYMBOL && sym < ir->symtab->count
+			? ir->symtab->symbols[sym].fn_type : any_destroy_fn_type(ir);
 
 	if (fn_type == TYPE_ERROR || fn_type >= type_count) return;
 	TypeId vptr_t = type_ptr_to(TYPE_VOID);
@@ -106,19 +142,7 @@ static void make_destroy_dyn_ins (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId c
 	ld.src1 = vptr;
 	ld.data_type = fn_type;
 	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
-	IRInstr arg = blank(IR_ARG);
-
-	arg.src1 = ptr;
-	arg.target = 0;
-	buf_push(ir, b, &arg, IR_ORIGIN_NONE, NO_REG);
-	IRInstr call = blank(IR_CALL_IND);
-
-	call.dst = NO_REG;
-	call.src1 = callee;
-	call.target = types[fn_type].base;
-	call.argc = 1;
-	call.data_type = TYPE_VOID;
-	buf_push(ir, b, &call, IR_ORIGIN_NONE, NO_REG);
+	dyn_call_guarded(d, b, ptr, callee, fn_type);
 }
 
 static void make_destroy_dyn_guarded (Destroyer *d, IRBuf *b, uint32_t ptr, TypeId cls)
@@ -144,6 +168,37 @@ static TypeId ptr_class_type (IR *ir, uint32_t reg)
 	if (type_kind(t) == TK_PTR) t = type_repr(types[t].base);
 	if (type_kind(t) != TK_CLASS) return TYPE_ERROR;
 	return t;
+}
+
+static void make_heap_destroy (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, uint32_t ptr)
+{
+	int snap = ins->guard != 0;
+	uint32_t dsym = snap ? ins->snap_destroy : id->destroy_sym;
+	TypeId cls = ptr_class_type(d->ir, ptr);
+	int dyn = !id->concrete && class_can_dyn_destroy(d, cls);
+
+	if (dyn && id->may_null) make_destroy_dyn_guarded(d, b, ptr, cls);
+	else if (dyn) make_destroy_dyn_ins(d, b, ptr, cls);
+	else if (id->may_null) make_destroy_guarded(d, b, dsym, ptr);
+	else make_destroy(d, b, dsym, ptr);
+}
+
+static void make_global_scalar_destroy (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, uint32_t val)
+{
+	IR *ir = d->ir;
+	TypeId t = ir->reg_types[val];
+	int use_snap = ins->edge && (ins->snap_owned || ins->snap_inited);
+	uint32_t dsym = use_snap ? ins->snap_destroy : id->destroy_sym;
+	TypeId rt = type_repr(t);
+	TypeId pcls = type_kind(rt) == TK_PTR ? type_repr(types[rt].base) : TYPE_ERROR;
+	int dyn = !use_snap && !id->concrete && pcls != TYPE_ERROR
+			&& class_can_dyn_destroy(d, pcls);
+	int guarded = id->may_null || ins->edge || ins->fn == ir->destroy_fn;
+
+	if (dyn && guarded) make_destroy_dyn_guarded(d, b, val, pcls);
+	else if (dyn) make_destroy_dyn_ins(d, b, val, pcls);
+	else if (guarded) make_destroy_guarded(d, b, dsym, val);
+	else make_destroy(d, b, dsym, val);
 }
 
 static uint32_t make_cell_load2 (Destroyer *d, IRBuf *b, Insertion *ins, uint32_t val, TypeId ptr_t)
@@ -441,6 +496,15 @@ static void make_release (RelCall *rc)
 		make_call_ins(ir, b, fn, 1);
 	}
 	rel_label(d, b, skip);
+}
+
+static void make_rel_call (Destroyer *d, IRBuf *b, const char *sym, const Insertion *ins, uint32_t ptr)
+{
+	RelCall rc = { .d = d, .b = b, .ptr = ptr };
+
+	rc.sym = sym;
+	rc.ins = ins;
+	make_release(&rc);
 }
 
 static void make_pointee_release (Destroyer *d, IRBuf *b, uint32_t ptr, const char *sym, const Insertion *ins)
@@ -761,35 +825,15 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 		if (rfn != NO_REG && ir->fns[rfn].param_count > 1) wide = 1;
 		if (!wide || ident_pointee(id)) ptr = make_cell_load(d, b, ins);
 	}
-	if (!ins->skip_destroy) {
-		for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next) {
-			RelCall prc = { .d = d, .b = b, .ptr = ptr };
-
-			prc.sym = d->pre_releases[e].sym;
-			prc.ins = ins;
-			make_release(&prc);
-		}
-	}
+	if (!ins->skip_destroy)
+		for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next)
+			make_rel_call(d, b, d->pre_releases[e].sym, ins, ptr);
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
-	if (!ins->skip_destroy && can_destroy) {
-		TypeId cls = ptr_class_type(ir, ptr);
-		int dyn = !id->concrete && class_can_dyn_destroy(d, cls);
-
-		if (dyn && id->may_null) make_destroy_dyn_guarded(d, b, ptr, cls);
-		else if (dyn) make_destroy_dyn_ins(d, b, ptr, cls);
-		else if (id->may_null) make_destroy_guarded(d, b, dsym, ptr);
-		else make_destroy(d, b, dsym, ptr);
-	}
-	if (can_owned) {
-		RelCall rc = { .d = d, .b = b, .ptr = ptr };
-
-		rc.sym = rsym;
-		rc.ins = ins;
-		make_release(&rc);
-	}
+	if (!ins->skip_destroy && can_destroy) make_heap_destroy(d, b, ins, id, ptr);
+	if (can_owned) make_rel_call(d, b, rsym, ins, ptr);
 }
 
 static void make_dyn_kill (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
@@ -1123,28 +1167,12 @@ static void make_global_scalar_ident (Destroyer *d, IRBuf *b, Insertion *ins, Id
 	make_global_ins(&sp);
 	if (use_snap ? (ins->snap_inited && dsym != NO_SYMBOL)
 			: (ident_destroy(id)
-				|| (ins->edge && id->inited && dsym != NO_SYMBOL))) {
-		TypeId rt = type_repr(t);
-		TypeId pcls = type_kind(rt) == TK_PTR
-				? type_repr(types[rt].base) : TYPE_ERROR;
-		int dyn = !use_snap && !id->concrete && pcls != TYPE_ERROR
-				&& class_can_dyn_destroy(d, pcls);
-
-		if (dyn && (id->may_null || ins->edge || ins->fn == ir->destroy_fn))
-			make_destroy_dyn_guarded(d, b, val, pcls);
-		else if (dyn) make_destroy_dyn_ins(d, b, val, pcls);
-		else if (id->may_null || ins->edge || ins->fn == ir->destroy_fn)
-			make_destroy_guarded(d, b, dsym, val);
-		else make_destroy(d, b, dsym, val);
-	}
+				|| (ins->edge && id->inited && dsym != NO_SYMBOL)))
+		make_global_scalar_destroy(d, b, ins, id, val);
 	if (use_snap ? !ins->snap_owned
 			: (!ident_owned(id) && !(ins->edge && id->owned)))
 		return;
-	RelCall rc = { .d = d, .b = b, .ptr = val };
-
-	rc.sym = rsym;
-	rc.ins = ins;
-	make_release(&rc);
+	make_rel_call(d, b, rsym, ins, val);
 }
 
 static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
@@ -1257,9 +1285,7 @@ static void make_defer_body_once (Destroyer *d, IRBuf *b, Insertion *ins, IRDefe
 			.holder = holder, .cell_target = df->cell_target,
 			.holder_is_addr = holder_is_addr, .origin_from_src = 1 };
 
-	clone_range(&cs, ir->instrs + df->body_start,
-			ir->origins + df->body_start,
-			ir->origin_ids + df->body_start, df->body_count);
+	clone_range(&cs, ir->instrs + df->body_start, ir->origins + df->body_start, ir->origin_ids + df->body_start, df->body_count);
 }
 
 static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
@@ -1340,12 +1366,6 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 	}
 }
 
-static uint32_t defer_reg_point (IRDefer *df, uint32_t start)
-{
-	if (df->body_start <= start) return NO_REG;
-	return df->body_start - 1u - start;
-}
-
 static void emit_defer_inits (Destroyer *d, IRBuf *b, uint32_t f)
 {
 	IR *ir = d->ir;
@@ -1372,7 +1392,7 @@ static void emit_defer_incs (Destroyer *d, IRBuf *b, uint32_t f, uint32_t start,
 		IRDefer *df = ir->defers + i;
 
 		if (df->fn != f || !df->smart || !df->conditional) continue;
-		if (defer_reg_point(df, start) != k) continue;
+		if (df->body_start <= start || df->body_start - 1u - start != k) continue;
 		uint32_t one = sweep_const(d, b, 1);
 		uint32_t sum = new_reg(ir, TYPE_i64);
 		SweepBinSpec sp = { .d = d, .b = b, .op = IR_ADD, .dst = sum,
@@ -1397,7 +1417,7 @@ static uint32_t next_defer_inc (Destroyer *d, uint32_t f, uint32_t start, uint32
 		IRDefer *df = ir->defers + i;
 
 		if (df->fn != f || !df->smart || !df->conditional) continue;
-		uint32_t rk = defer_reg_point(df, start);
+		uint32_t rk = df->body_start <= start ? NO_REG : df->body_start - 1u - start;
 
 		if (rk == NO_REG || rk <= k) continue;
 		if (best == NO_REG || rk < best) best = rk;
@@ -1453,6 +1473,26 @@ static uint32_t next_guard_set (Destroyer *d, uint32_t f, uint32_t k)
 	return best;
 }
 
+static void rebuild_set_regs (IR *ir, IRFn *fn)
+{
+	ir->reg_types = fn->reg_types;
+	ir->reg_type_cap = fn->reg_cap;
+	ir->addressed = fn->addressed;
+	ir->addressed_cap = fn->addressed_cap;
+	ir->reg_count = fn->reg_count;
+}
+
+static void rebuild_finish (IR *ir, IRFn *fn, IRBuf *b, int touched)
+{
+	fn->count = b->count - fn->start;
+	fn->reg_count = ir->reg_count;
+	fn->reg_cap = ir->reg_type_cap;
+	fn->reg_types = ir->reg_types;
+	fn->addressed = ir->addressed;
+	fn->addressed_cap = ir->addressed_cap;
+	if (touched) fn->no_tail = 1;
+}
+
 static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 {
 	IR *ir = d->ir;
@@ -1461,11 +1501,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	uint32_t count = fn->count;
 	int touched = 0;
 
-	ir->reg_types = fn->reg_types;
-	ir->reg_type_cap = fn->reg_cap;
-	ir->addressed = fn->addressed;
-	ir->addressed_cap = fn->addressed_cap;
-	ir->reg_count = fn->reg_count;
+	rebuild_set_regs(ir, fn);
 	fn->start = b->count;
 	emit_guard_inits(d, b, f);
 	emit_defer_inits(d, b, f);
@@ -1495,13 +1531,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	}
 	emit_guard_sets(d, b, f, count);
 	make_point(&pc, count, 1);
-	fn->count = b->count - fn->start;
-	fn->reg_count = ir->reg_count;
-	fn->reg_cap = ir->reg_type_cap;
-	fn->reg_types = ir->reg_types;
-	fn->addressed = ir->addressed;
-	fn->addressed_cap = ir->addressed_cap;
-	if (touched) fn->no_tail = 1;
+	rebuild_finish(ir, fn, b, touched);
 }
 
 void insert_destroyers (Destroyer *d)

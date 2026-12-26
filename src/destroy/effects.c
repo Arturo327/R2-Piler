@@ -4,7 +4,6 @@
 #include "ir/internal.h"
 #include "sema/common.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 
 static uint32_t class_destroy_scan (Destroyer *d, TypeId cls)

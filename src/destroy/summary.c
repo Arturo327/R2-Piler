@@ -334,6 +334,26 @@ static void write_ret_may_null (FnState *st, IRFn *fn, uint32_t i, int *changed)
 	}
 }
 
+static void write_ret_destroy_sym (FnState *st, uint32_t i, int *changed)
+{
+	IRFn *fn = st->fn;
+
+	if (!st->sum.ret_dsym_state || st->sum.ret_dsym_state[i] == 0) return;
+	if (!fn->ret_destroy_syms) {
+		uint32_t n = st->sum.ret_n ? st->sum.ret_n : 1;
+
+		fn->ret_destroy_syms = arena_alloc(st->root_arena, sizeof(uint32_t) * n);
+		for (uint32_t j = 0; j < n; j++) fn->ret_destroy_syms[j] = NO_SYMBOL;
+	}
+	uint32_t want = st->sum.ret_dsym_state[i] == 1
+			? st->sum.ret_dsym[i] : NO_SYMBOL;
+
+	if (fn->ret_destroy_syms[i] != want) {
+		fn->ret_destroy_syms[i] = want;
+		*changed = 1;
+	}
+}
+
 static int write_ret_effects (FnState *st)
 {
 	IRFn *fn = st->fn;
@@ -351,22 +371,7 @@ static int write_ret_effects (FnState *st)
 		int inferred_cell = ret_cell_infer(st, i, t, pid, &changed);
 
 		eff = ret_slot_effect(st, i, t, inferred_cell, &release);
-		if (st->sum.ret_dsym_state && st->sum.ret_dsym_state[i] != 0) {
-			if (!fn->ret_destroy_syms) {
-				uint32_t n = st->sum.ret_n ? st->sum.ret_n : 1;
-
-				fn->ret_destroy_syms = arena_alloc(st->root_arena,
-						sizeof(uint32_t) * n);
-				for (uint32_t j = 0; j < n; j++)
-					fn->ret_destroy_syms[j] = NO_SYMBOL;
-			}
-			uint32_t want = st->sum.ret_dsym_state[i] == 1
-					? st->sum.ret_dsym[i] : NO_SYMBOL;
-			if (fn->ret_destroy_syms[i] != want) {
-				fn->ret_destroy_syms[i] = want;
-				changed = 1;
-			}
-		}
+		write_ret_destroy_sym(st, i, &changed);
 		if (st->sum.ret_n == 1) {
 			if (fn->ret_effect != eff) {
 				fn->ret_effect = eff;

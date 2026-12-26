@@ -224,6 +224,15 @@ static int ret_cls_ptr (Destroyer *d, TypeId canon)
 			&& class_destroy_sym(d, types[canon].base) != NO_SYMBOL;
 }
 
+static int legacy_ret_destroy (Destroyer *d, IRFn *fn, uint32_t slot)
+{
+	ImportFx *m;
+
+	if (!fn->sym || !d->sema->import_fx_count) return 0;
+	m = sema_find_import_fx(d->sema, fn->sym, (uint16_t)strlen(fn->sym));
+	return m && slot < m->ret_count && m->ret_present && m->ret_present[slot];
+}
+
 static void ret_marker (RetCellSpec *sp)
 {
 	Destroyer *d = sp->d;
@@ -240,7 +249,7 @@ static void ret_marker (RetCellSpec *sp)
 	if (fx->mark != FX_MARK_OWNS)
 		decl_bad(d, rn, "only 'own' is allowed on return types");
 	else if (is_del) {
-		if (!cls_ptr)
+		if (!cls_ptr && !legacy_ret_destroy(d, fn, sp->slot))
 			decl_bad(d, rn, "'own(delete)' requires a pointer to a class with a destructor");
 		else {
 			*sp->eff = IR_RET_DELETE;
@@ -449,8 +458,7 @@ void apply_import_fx (Destroyer *d, IRFn *fn)
 	IR *ir = d->ir;
 
 	if (!fn->sym || !d->sema->import_fx_count) return;
-	ImportFx *m = sema_find_import_fx(d->sema, fn->sym,
-			(uint16_t)strlen(fn->sym));
+	ImportFx *m = sema_find_import_fx(d->sema, fn->sym, (uint16_t)strlen(fn->sym));
 
 	if (!m) return;
 	if (m->has_fx) {
@@ -472,13 +480,11 @@ void apply_import_fx (Destroyer *d, IRFn *fn)
 		fn->ret_alias_arg = m->ret_alias;
 	}
 	if (!m->ret_count) return;
-	fn->ret_destroy_syms = arena_alloc(ir->arena,
-			sizeof(uint32_t) * m->ret_count);
+	fn->ret_destroy_syms = arena_alloc(ir->arena, sizeof(uint32_t) * m->ret_count);
 	for (uint32_t i = 0; i < m->ret_count; i++) {
 		fn->ret_destroy_syms[i] = NO_SYMBOL;
 		if (!m->ret_present[i]) continue;
-		fn->ret_destroy_syms[i] = import_ret_sym(d, m->ret_destroy[i],
-				m->ret_destroy_len[i]);
+		fn->ret_destroy_syms[i] = import_ret_sym(d, m->ret_destroy[i], m->ret_destroy_len[i]);
 	}
 }
 

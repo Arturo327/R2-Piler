@@ -1,9 +1,9 @@
+#include <stdio.h>
 #include "destroy/destroy.h"
 #include "destroy/effects_internal.h"
 #include "ir/internal.h"
 #include "sema/common.h"
 
-#include <stdio.h>
 #include <string.h>
 
 const char *defer_release_name (Destroyer *d, uint32_t idx)

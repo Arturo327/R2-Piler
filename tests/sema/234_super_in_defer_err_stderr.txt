@@ -1,0 +1,4 @@
+tests/sema/234_super_in_defer_err_src.r2:9:9: ERROR: 'super(...)' inside a 'defer' body does not count as the base initializer call
+      9 |                 defer super(x);
+        |                       ^~~~~
+1 error, 0 warnings

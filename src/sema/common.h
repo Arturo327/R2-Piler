@@ -110,12 +110,14 @@ uint32_t class_decl_node (Sema *s, TypeId cls);
 uint32_t class_method_node_at (Sema *s, TypeId cls, const char *name, uint16_t len, uint32_t after);
 void mark_read (Sema *s, uint32_t idx);
 uint32_t class_op_node (Sema *s, TypeId cls, uint8_t op);
+int self_return_decl (Sema *s, uint32_t fn_idx, TypeId owner);
+int unary_canon (uint8_t op);
 int method_returns_self (Sema *s);
 uint32_t make_self_id (Sema *s, uint32_t use);
 TypeId check_super_expr (Sema *s, uint32_t idx);
 TypeId check_super_call (Sema *s, uint32_t idx);
 void maybe_inject_base_init (Sema *s, uint32_t fn_idx);
-int stmt_guarantees_super (Sema *s, uint32_t idx);
+int stmt_guarantees (Sema *s, uint32_t idx, int super_mode);
 int stmt_may_repeat_super (Sema *s, uint32_t idx);
 void check_destroy_self (Sema *s, uint32_t fn_idx, TypeId owner);
 

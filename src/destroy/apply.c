@@ -226,7 +226,7 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k)
 
 	param_own_finish(st, fn, slot, &c);
 }
-static void fire_drop_defers (FnState *st, int32_t id, uint32_t reg, uint32_t k, int owns)
+void fire_drop_defers (FnState *st, int32_t id, uint32_t reg, uint32_t k, int owns)
 {
 	RowSpec dth = { .id = id, .reg = reg, .off = 0, .use_k = k, .point = k,
 			.cell = 0, .before = 1, .owns = (uint8_t)owns, .sticky = 1 };
@@ -366,8 +366,11 @@ void touch_reg (FnState *st, uint32_t reg, uint32_t k)
 	Repr *r = st->regs + reg;
 
 	int32_t warn_id = r->prov >= 0 ? r->prov : r->gref;
+	IRInstr *in = st->ir->instrs + st->start + k;
+	int vptr_store = in->op == IR_STR_PTR && in->src2 < st->nn
+			&& st->regs[in->src2].addr_global;
 
-	if (!st->in_args && r->dead && warn_id >= 0) {
+	if (!st->in_args && r->dead && warn_id >= 0 && !vptr_store) {
 		Ident *p = st->d->idents + warn_id;
 
 		if (!p->warned && (p->released || p->dropped))
@@ -577,6 +580,7 @@ void handle_const (FnState *st, IRInstr *in, uint32_t k)
 
 void handle_addr_local (FnState *st, IRInstr *in, uint32_t k)
 {
+	close_temp_slot(st, in->src1, k);
 	touch_reg(st, in->src1, k);
 	kill_reg(st, in->dst, k);
 	if (!(in->dst < st->nn) || !(in->src1 < st->nn)) return;
@@ -654,26 +658,20 @@ static int ident_in_family (Destroyer *d, int32_t j, int32_t prev)
 	return 0;
 }
 
-static int reg_held_after (FnState *st, uint32_t r, uint32_t k)
-{
-	return reg_live_out(st, st->block_of[k], r) || reg_used_after(st, r, k);
-}
-
 static int global_reg_held (FnState *st, uint32_t r, int32_t prev, int32_t gid, uint32_t k)
 {
 	Repr *rp = st->regs + r;
 	int32_t j = rp->prov >= 0 ? rp->prov : rp->derived;
 
 	if (rp->dead) return 0;
-	if (j >= 0 && ident_in_family(st->d, j, prev))
-		return reg_held_after(st, r, k);
-	if (rp->gref == gid) return reg_held_after(st, r, k);
-	if (st->root_init[r] == prev || st->root_ids[r] == prev)
-		return reg_held_after(st, r, k);
-	return 0;
+	int match = j >= 0 && ident_in_family(st->d, j, prev);
+	match |= rp->gref == gid;
+	match |= st->root_init[r] == prev || st->root_ids[r] == prev;
+	return match && (reg_live_out(st, st->block_of[k], r)
+			|| reg_used_after(st, r, k));
 }
 
-static int global_prev_held (FnState *st, int32_t prev, int32_t gid, uint32_t k)
+int global_prev_held (FnState *st, int32_t prev, int32_t gid, uint32_t k)
 {
 	for (uint32_t r = 0; r < st->nn; r++)
 		if (global_reg_held(st, r, prev, gid, k)) return 1;
@@ -691,7 +689,7 @@ static int global_prev_held (FnState *st, int32_t prev, int32_t gid, uint32_t k)
 	return 0;
 }
 
-static void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t k)
+void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t k)
 {
 	Destroyer *d = st->d;
 

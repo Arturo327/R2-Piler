@@ -8,3 +8,5 @@ ident 1: fn 3, stack, birth +17, death +65, line 14:1, name 'v'
 ident 2: fn 3, stack, birth +43, death +73, line 17:1, name 'p'
 insert 0: fn 3, stack id 1 defer 0 before +31
 insert 1: fn 3, stack id 2 defer 1 before +58
+insert 2: fn 3, stack id 1 defer 0 at +71
+insert 3: fn 3, stack id 2 defer 1 at +74

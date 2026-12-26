@@ -814,15 +814,25 @@ static uint32_t adjust_destroy_ptr (IR *ir, uint32_t ptr, TypeId cls, uint32_t s
 
 static void gen_drop (IR *ir, ASTNode *n)
 {
-	if (n->sym == NO_SYMBOL) return;
-
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + n->child);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
 	if (ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) return;
+	if (n->sym == NO_SYMBOL) return;
 	ptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
 	make_arg(ir, ptr, 0);
 	make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
+}
+
+static void tag_reset_init_call (IR *ir, uint32_t from, uint32_t init_sym)
+{
+	uint32_t init_id = ir->symtab->symbols[init_sym].ir_id;
+	uint32_t at = NO_REG;
+
+	for (uint32_t i = from; i < ir->instr_count; i++)
+		if (ir->instrs[i].op == IR_CALL && ir->instrs[i].target == init_id)
+			at = i;
+	if (at != NO_REG) ir->origins[at] = IR_ORIGIN_RESET_INIT;
 }
 
 static void gen_reset (IR *ir, ASTNode *n)
@@ -832,20 +842,23 @@ static void gen_reset (IR *ir, ASTNode *n)
 	uint32_t ptr = gen_expr(ir, target);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
-	if (n->sym != NO_SYMBOL
-			&& !ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) {
+	if (!ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_RESET_DESTROY)
+			&& n->sym != NO_SYMBOL) {
 		uint32_t dptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
 
 		make_arg(ir, dptr, 0);
 		make_call(ir, ir->symtab->symbols[n->sym].ir_id, 1, TYPE_VOID);
+		ir->origins[ir->instr_count - 1] = IR_ORIGIN_RESET_DESTROY;
 	}
 	if ((uint32_t)n->u64 != NO_SYMBOL) {
 		ASTNode call = *n;
+		uint32_t from = ir->instr_count;
 
 		call.child = args;
 		call.sym = (uint32_t)n->u64;
 		call.data_type = cls;
 		gen_ctor_call(ir, &call, ptr);
+		tag_reset_init_call(ir, from, (uint32_t)n->u64);
 	}
 }
 

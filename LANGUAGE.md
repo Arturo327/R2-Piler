@@ -1228,7 +1228,9 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
     - Lo mismo vale para `drop` y para la parte de destrucción de `reset`.
   - Si el compilador no puede seguir la procedencia, se conserva el comportamiento por tipo:
     - con una clase polimórfica (con vtable), `drop`, `delete`, `reset` y la destrucción
-      automática despachan al destructor de la clase dinámica;
+      automática despachan al destructor de la clase dinámica aunque la clase estática no
+      declare `destroy`: un objeto de la clase exacta sin destructor no ejecuta nada (en
+      `delete` solo se libera);
     - con una clase sin vtable se usa el destructor del tipo estático.
   - Y no se comprueba `NULL` en runtime (un `delete p` con `p == NULL` y destructor peta; sin
     destructor, `free(NULL)` sigue siendo válido).
@@ -1369,6 +1371,10 @@ class Vec {
   retorno o con `: void` se trata como si devolviera `ptr Clase`: el compilador inserta `return
   self;` al final del cuerpo y convierte los `return;` explícitos en `return self;`.
   - Así `c.m().n()` encadena llamadas.
+  - El `ptr` devuelto es el de la **clase del receptor**: un método `void`→`self` heredado de
+    `B` llamado sobre un receptor `D` (valor o `ptr D`) devuelve `ptr D`, así que encadena con
+    métodos propios de `D` (`d.m().onlyd()`); un retorno explícito `: ptr B` sigue siendo
+    `ptr B`.
   - No aplica a operadores (`op`), ni a `init`/`destroy`, ni a funciones asociadas sin `self`.
   - La firma pública (y la de la cabecera C/C++) es `ptr Clase`, no `void`.
 - **Inicializador `init`**: se declara dentro de la clase **sin** `fn` y **sin** tipo de
@@ -1519,13 +1525,15 @@ class Vec {
     expresión `ptr Clase` (incluida `make()`;
   - `drop` sobre un puntero de `new` deja la reserva sin liberar, fuga intencional).
   - Exige que la clase tenga destructor (`class 'X' has no destructor; 'drop' is not
-    available`); sobre un parámetro o `self` es error (son prestados) y sobre un target `const`
-    también.
+    available`), salvo que el target sea un `ptr` a una clase con vtable (el punto 3.6): en ese
+    caso despacha al destructor de la clase dinámica, y un objeto de la clase exacta sin
+    destructor no hace nada.
+  - Sobre un parámetro o `self` es error (son prestados) y sobre un target `const` también.
   - `reset target(args);` exige un target lvalue (`variable`, campo, `a[i]` o `@p`) de tipo
-    clase o `ptr Clase`, que la clase tenga **destructor e inicializador**, y hace `destroy` y
-    después `init` sobre el mismo slot (la dirección se evalúa una sola vez); los argumentos se
-    chequean contra `init` sin `self` (defaults, argumentos con nombre, `&T` y variádicos
-    tipados incluidos).
+    clase o `ptr Clase`, que la clase tenga **destructor e inicializador** (misma excepción de
+    `ptr` con vtable que `drop`, el punto 3.6), y hace `destroy` y después `init` sobre el mismo
+    slot (la dirección se evalúa una sola vez); los argumentos se chequean contra `init` sin
+    `self` (defaults, argumentos con nombre, `&T` y variádicos tipados incluidos).
   - Sobre parámetros y `self` sí vale (termina con el objeto inicializado); el target no puede
     ser `const`.
   - Ninguna de las dos comprueba `NULL` en runtime: un target nulo con destructor peta, como en
@@ -1676,6 +1684,9 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
     `init` de la base (seleccionados por sobrecarga).
   - Si `super(...)` se usa sobre una base sin `init` es error (`base class 'B' has no
     initializer`).
+  - `super(...)` dentro del cuerpo de un `defer` es error (`'super(...)' inside a 'defer' body
+    does not count as the base initializer call`): no cuenta como llamada al inicializador y
+    no se inyecta ningún `super()`.
   - La construcción en un destino fresco (`var`, global, `static`, `new`, `reset`, retorno)
     inicializa el `vptr` de la clase derivada y pasa la dirección correcta al `init`
     heredado.
@@ -1814,6 +1825,9 @@ pub fn main () : i64 {
 - El cuerpo de un `defer` no puede contener `return` ni otro `defer`.
 - `break` y `continue` solo pueden salir de bucles abiertos dentro del propio cuerpo; `switch`
   sí está permitido (el punto 6).
+- Si un `defer` plano ejecuta `drop`/`delete` sobre una local que la función devuelve por valor
+  o como puntero, esa liberación no se ejecuta: las copias por valor y los alias son la misma
+  identidad, que sobrevive en el llamador y se destruye allí una sola vez.
 
 **`defer (x)` corre cuando muere el valor de `x`, no al salir del bloque.** Hace tres cosas a la
 vez:
@@ -1847,6 +1861,9 @@ pub fn main () : i64 {
   `x`: el cuerpo corre antes del `destroy` y del `free` que ya hacen esas sentencias (cuerpo →
   destroy → free). En `reset` la caja vieja se destruye después del cuerpo, y el `init` de la
   nueva no vuelve a disparar el cuerpo.
+- **En un `destroy`, `defer (self)` corre al terminar la cadena completa de destructores**, es
+  decir, después de los `destroy` de las clases base, porque la identidad no desaparece hasta
+  ahí.
 - **El orden entre `defer (x)` de variables distintas no es LIFO.** Cada cuerpo corre cuando
   muere su propia identidad, así que el orden entre identidades distintas es el de su muerte,
   no el inverso al de declaración. El orden LIFO solo rige entre varios `defer (x)` sobre la
@@ -1932,6 +1949,10 @@ al alcanzarlos degrada sin romper el programa (nunca destruye dos veces):
     la variable destruye el objeto que la variable tenga en tiempo de ejecución, venga de
     la rama que venga; la otra identidad queda marcada como escapada a efectos de
     `--leak-report`.
+    - Esto incluye los `return` con ternario o con ramas: el llamador recibe la identidad
+      conservada y la destruye al morir el valor devuelto (un solo `destroy`, sin fuga).
+    - Si el tipo estático no tiene vtable y las identidades unidas tienen destructores
+      distintos, la destrucción usa el destructor del tipo estático (el punto 3.6).
 - **Elementos de slices y variádicas tipadas**: lo que la callee hace con los elementos (leer,
   liberar, descartar o guardar) se infiere de su cuerpo y se aplica en el llamador, así que
   no hay doble destrucción. Sin marcador en una variádica tipada de una función con cuerpo,

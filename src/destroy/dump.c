@@ -1,6 +1,6 @@
+#include <stdio.h>
 #include "destroy/destroy.h"
 
-#include <stdio.h>
 
 static const char *ident_kind (const Ident *id)
 {

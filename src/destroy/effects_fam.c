@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "destroy/destroy.h"
 #include "destroy/effects_internal.h"
 #include "ir/internal.h"

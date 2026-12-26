@@ -38,8 +38,10 @@ void root_stack_ident (FnState *st, uint32_t root, uint32_t sym, uint32_t k)
 	int32_t id = k < st->count ? st->root_site[k] : -1;
 	int32_t old = st->root_init[root];
 
-	root_stack_prev_death(st, root, old, k);
-	if (old >= 0) st->root_gen[root]++;
+	if (old >= 0 && old != id) {
+		root_stack_prev_death(st, root, old, k);
+		st->root_gen[root]++;
+	}
 	if (sym == 0) sym = NO_SYMBOL;
 
 	if (id < 0) {

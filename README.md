@@ -15,9 +15,6 @@ tested.
 The only working backend is **x86-64**; ARM, RISC-V and the interpreter are
 not implemented.
 
-The test suite currently has 872 fixtures covering the compiler stages and
-language features, including 108 end-to-end assembly programs.
-
 See **Features** below for a language overview, and [LANGUAGE.md](LANGUAGE.md)
 for the full specification.
 
