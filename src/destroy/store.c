@@ -794,6 +794,17 @@ static int dyn_prev_held (FnState *st, int32_t id, uint32_t k)
 	return 0;
 }
 
+static void kill_clear_escape (Destroyer *d, int32_t id)
+{
+	if (id < 0 || (uint32_t)id >= d->ident_count) return;
+	Ident *p = d->idents + id;
+
+	p->escaped = 0;
+	p->escape_why = ESC_WHY_NONE;
+	p->returned = 0;
+	p->warned = 0;
+}
+
 static void dyn_emit_kill (FnState *st, int32_t prev, uint32_t addr, TypeId vt, uint32_t k)
 {
 	Destroyer *d = st->d;
@@ -827,6 +838,7 @@ static void dyn_emit_kill (FnState *st, int32_t prev, uint32_t addr, TypeId vt, 
 	ins->pre_only = 0;
 	d->idents[prev].exit_scheduled = 1;
 	destroy_mark_dead(st, prev);
+	kill_clear_escape(d, prev);
 }
 
 static void dyn_slot_update (FnState *st, DynKey *key, int32_t id, uint32_t k)
@@ -1131,6 +1143,7 @@ static void emit_slot_kill (FnState *st, IRInstr *in, TypeId slot, int32_t gid, 
 	ins->pre_only = 0;
 	if (kind == TK_CLASS)
 		ins->snap_destroy = slot_destroy_sym(st, slot, prev, np);
+	if (prev) kill_clear_escape(d, (int32_t)(prev - d->idents));
 }
 
 static int global_slot_force_cycle (FnState *st, uint32_t k)

@@ -409,6 +409,7 @@ void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off,
 		uint8_t space, TypeId ftype);
 void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id);
 int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
+int32_t release_param_slot (FnState *st, uint32_t root, int64_t off);
 int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
 void record_release (FnState *st, uint32_t reg, uint32_t k);
 void record_rel_site (FnState *st, int32_t id, uint32_t k);

@@ -660,29 +660,23 @@ static void make_sweep (Destroyer *d, IRBuf *b, Insertion *ins)
 
 	make_addr_ins(ir, b, base, ins->reg, rt);
 	uint32_t idx = new_reg(ir, TYPE_i64);
-	uint32_t zero = sweep_const(d, b, 0);
-
-	SweepBinSpec sp = { .d = d, .b = b, .op = IR_MOVE, .dst = idx, .a = zero, .c = NO_REG };
-	sweep_bin(&sp);
 	uint32_t cnt = sweep_const(d, b, (int64_t)count);
 	uint32_t eszr = sweep_const(d, b, (int64_t)esz);
 	uint32_t one = sweep_const(d, b, 1);
 	uint32_t ltop = ir->label_count++;
 	uint32_t lend = ir->label_count++;
 	uint32_t lnext = ir->label_count++;
+	SweepBinSpec sp = { .d = d, .b = b, .op = IR_MOVE, .dst = idx, .a = cnt, .c = NO_REG };
 
-	sweep_label(d, b, ltop);
-	uint32_t cond = new_reg(ir, TYPE_i64);
-
-	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_LT, .dst = cond, .a = idx, .c = cnt };
 	sweep_bin(&sp);
-	sweep_jump(d, b, IR_JZ, cond, lend);
+	sweep_label(d, b, ltop);
+	sweep_jump(d, b, IR_JZ, idx, lend);
+	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_SUB, .dst = idx, .a = idx, .c = one };
+	sweep_bin(&sp);
 	SweepCtx cx = { .d = d, .b = b, .ins = ins, .id = id, .elem = elem,
 			.base = base, .idx = idx, .eszr = eszr, .lnext = lnext };
 
 	sweep_one(&cx);
-	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_ADD, .dst = idx, .a = idx, .c = one };
-	sweep_bin(&sp);
 	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
 	sweep_label(d, b, lend);
 }
@@ -730,28 +724,22 @@ static void make_sweep_class (Destroyer *d, IRBuf *b, Insertion *ins)
 
 	make_addr_ins(ir, b, base, ins->reg, rt);
 	uint32_t idx = new_reg(ir, TYPE_i64);
-	uint32_t zero = sweep_const(d, b, 0);
-
-	SweepBinSpec sp = { .d = d, .b = b, .op = IR_MOVE, .dst = idx, .a = zero, .c = NO_REG };
-	sweep_bin(&sp);
 	uint32_t cnt = sweep_const(d, b, (int64_t)count);
 	uint32_t eszr = sweep_const(d, b, (int64_t)esz);
 	uint32_t one = sweep_const(d, b, 1);
 	uint32_t ltop = ir->label_count++;
 	uint32_t lend = ir->label_count++;
+	SweepBinSpec sp = { .d = d, .b = b, .op = IR_MOVE, .dst = idx, .a = cnt, .c = NO_REG };
 
-	sweep_label(d, b, ltop);
-	uint32_t cond = new_reg(ir, TYPE_i64);
-
-	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_LT, .dst = cond, .a = idx, .c = cnt };
 	sweep_bin(&sp);
-	sweep_jump(d, b, IR_JZ, cond, lend);
+	sweep_label(d, b, ltop);
+	sweep_jump(d, b, IR_JZ, idx, lend);
+	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_SUB, .dst = idx, .a = idx, .c = one };
+	sweep_bin(&sp);
 	SweepClassCtx cx = { .d = d, .b = b, .id = id, .base = base,
 			.idx = idx, .eszr = eszr };
 
 	sweep_class_one(&cx);
-	sp = (SweepBinSpec){ .d = d, .b = b, .op = IR_ADD, .dst = idx, .a = idx, .c = one };
-	sweep_bin(&sp);
 	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
 	sweep_label(d, b, lend);
 }
@@ -1268,27 +1256,21 @@ static void gsweep_array (GlobalSweep *gs, uint32_t base, TypeId t)
 
 	if (!esz || !count) return;
 	uint32_t idx = new_reg(ir, TYPE_i64);
-	uint32_t zero = sweep_const(gs->d, gs->b, 0);
-	SweepBinSpec sp = { .d = gs->d, .b = gs->b, .op = IR_MOVE,
-			.dst = idx, .a = zero, .c = NO_REG };
-
-	sweep_bin(&sp);
 	uint32_t cnt = sweep_const(gs->d, gs->b, (int64_t)count);
 	uint32_t eszr = sweep_const(gs->d, gs->b, (int64_t)esz);
 	uint32_t one = sweep_const(gs->d, gs->b, 1);
 	uint32_t ltop = ir->label_count++;
 	uint32_t lend = ir->label_count++;
-	sweep_label(gs->d, gs->b, ltop);
-	uint32_t cond = new_reg(ir, TYPE_i64);
+	SweepBinSpec sp = { .d = gs->d, .b = gs->b, .op = IR_MOVE,
+			.dst = idx, .a = cnt, .c = NO_REG };
 
-	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_LT,
-			.dst = cond, .a = idx, .c = cnt };
 	sweep_bin(&sp);
-	sweep_jump(gs->d, gs->b, IR_JZ, cond, lend);
-	make_global_sweep(gs, gsweep_elem_addr(gs, base, idx, eszr), leaf);
-	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_ADD,
+	sweep_label(gs->d, gs->b, ltop);
+	sweep_jump(gs->d, gs->b, IR_JZ, idx, lend);
+	sp = (SweepBinSpec){ .d = gs->d, .b = gs->b, .op = IR_SUB,
 			.dst = idx, .a = idx, .c = one };
 	sweep_bin(&sp);
+	make_global_sweep(gs, gsweep_elem_addr(gs, base, idx, eszr), leaf);
 	sweep_jump(gs->d, gs->b, IR_JMP, NO_REG, ltop);
 	sweep_label(gs->d, gs->b, lend);
 }

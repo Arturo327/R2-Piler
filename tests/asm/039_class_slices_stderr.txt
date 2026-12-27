@@ -1,0 +1,4 @@
+tests/asm/039_class_slices_src.r2:93:14: WARNING: 'a' is overwritten through a dynamic index; the previous class element is not destroyed automatically; destroy it explicitly before overwriting
+     93 |                 a[f333_gv] = f333_Caja(3);
+        |                            ^
+0 errors, 1 warning

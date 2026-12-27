@@ -11,8 +11,8 @@ fn C::destroy(1 params, 1 regs) : void
     r0 = param.ptr C #0
     ret
 
-fn main(0 params, 21 regs) : i64
-    r20 = const.i64 2
-    ret.i64 r20
+fn main(0 params, 20 regs) : i64
+    r19 = const.i64 2
+    ret.i64 r19
     ret
 

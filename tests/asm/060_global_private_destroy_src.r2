@@ -9,5 +9,6 @@ class C {
 var p : ptr C = new C(4);
 
 pub fn main () : i64 {
-	return p.x;
+	if (p.x != 4) { return 1; }
+	return 0;
 }

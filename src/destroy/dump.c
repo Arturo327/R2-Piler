@@ -34,6 +34,7 @@ static const char *param_effect_name (uint8_t e)
 	case IR_EFFECT_DROPPED: return "dropped";
 	case IR_EFFECT_REINIT: return "reinit";
 	case IR_EFFECT_NONE: return "none";
+	case IR_EFFECT_MAYBE_RELEASED: return "maybe";
 	default: return "escape";
 	}
 }
@@ -71,6 +72,7 @@ static const char *escape_why_name (const Ident *id)
 	if (id->escape_why == ESC_WHY_SLICE) return "dyn-index";
 	if (id->escape_why == ESC_WHY_DYNIDX) return "dyn-array-index";
 	if (id->escape_why == ESC_WHY_JOIN) return "join";
+	if (id->escape_why == ESC_WHY_MAYBE) return "maybe";
 	return NULL;
 }
 

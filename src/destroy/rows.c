@@ -368,6 +368,13 @@ static int add_defer_row_one (FnState *st, DeferRowCtx *cx, uint32_t s)
 	if (cx->aid == cx->id && st->snap_ident[s] == cx->id
 			&& has_live_alias(st, cx->id))
 		return 0;
+	TypeKind dtk = type_kind(type_repr(df->var_type));
+
+	if ((dtk == TK_SLICE || dtk == TK_STRUCT || dtk == TK_ARRAY)
+			&& df->var_reg < st->nn
+			&& st->snap_gen[s] != st->root_gen[df->var_reg]
+			&& (st->snap_ident[s] == cx->id || st->snap_ident[s] == cx->aid))
+		return 0;
 	if (df->body_drops) cx->drops = 1;
 	if (cx->aid != cx->id && st->snap_ident[s] == cx->aid) {
 		if (st->snap_gen[s] != cx->p->alias_gen

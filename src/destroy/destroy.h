@@ -18,7 +18,8 @@ enum {
 	ESC_WHY_INDIRECT,
 	ESC_WHY_SLICE,
 	ESC_WHY_JOIN,
-	ESC_WHY_DYNIDX
+	ESC_WHY_DYNIDX,
+	ESC_WHY_MAYBE
 };
 
 typedef struct Ident {

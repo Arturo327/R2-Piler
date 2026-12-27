@@ -172,6 +172,7 @@ static const char *fx_effect_name (uint8_t eff)
 	case IR_EFFECT_RELEASED: return "released";
 	case IR_EFFECT_DROPPED: return "dropped";
 	case IR_EFFECT_REINIT: return "reinit";
+	case IR_EFFECT_MAYBE_RELEASED: return "maybe";
 	default: return "escape";
 	}
 }

@@ -23,8 +23,8 @@ fn main(0 params, 13 regs) : i64
     arg r3 #0
     call C::destroy
     r4 = addr_local.C r0
-    arg r4 #0
-    call C::destroy
+    nop
+    nop
     r5 = const.i64 2
     arg r4 #0
     arg r5 #1
@@ -40,8 +40,8 @@ fn main(0 params, 13 regs) : i64
     arg r9 #0
     call C::destroy
     r10 = move.ptr C r7
-    arg r10 #0
-    call C::destroy
+    nop
+    nop
     arg r10 #0
     call free
     r11 = addr_local.C r0

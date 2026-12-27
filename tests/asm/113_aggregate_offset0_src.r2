@@ -52,7 +52,7 @@ fn sl () : i64 {
 	var x : i64 = a[0].y;
 	var w : i64 = a[1].y;
 	if (x != 9 || w != 4) return 1;
-	if (hits != 94) return 2;
+	if (hits != 49) return 2;
 	return 0;
 }
 

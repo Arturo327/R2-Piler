@@ -620,6 +620,10 @@ const char *ident_name (FnState *st, int32_t id, uint16_t *len)
 
 			if (name) return name;
 		}
+	if (p->name) {
+		*len = p->name_len;
+		return p->name;
+	}
 	return NULL;
 }
 
@@ -1177,7 +1181,7 @@ static int32_t chain_param_slot (FnState *st, int32_t id)
 	return -1;
 }
 
-static int32_t release_param_slot (FnState *st, uint32_t root, int64_t off)
+int32_t release_param_slot (FnState *st, uint32_t root, int64_t off)
 {
 	int32_t slot = param_slot_of(st, root);
 	Repr *r = st->regs + root;

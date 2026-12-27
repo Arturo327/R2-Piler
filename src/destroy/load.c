@@ -145,6 +145,17 @@ void resolve_cell_root (FnState *st, IRInstr *in, CellRef *c, int write)
 	}
 }
 
+static void slice_touch_siblings (FnState *st, int32_t root, uint32_t k)
+{
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *c = st->cells + i;
+
+		if (c->dead || c->space != 2 || (int32_t)c->root != root) continue;
+		c->use_k = k;
+		touch_ident(st, (int32_t)c->ident, k);
+	}
+}
+
 static void load_apply_cell (FnState *st, IRInstr *in, CellRef *c, int32_t at, uint32_t k)
 {
 	TypeKind dk = type_kind(type_repr(st->fn->reg_types[in->dst]));
@@ -157,6 +168,7 @@ static void load_apply_cell (FnState *st, IRInstr *in, CellRef *c, int32_t at, u
 	st->regs[in->dst].load_root = (int32_t)c->root;
 	st->regs[in->dst].load_off = c->off;
 	touch_ident(st, (int32_t)st->cells[at].ident, k);
+	if (c->space == 2) slice_touch_siblings(st, (int32_t)c->root, k);
 }
 
 static int load_is_vptr (FnState *st, uint32_t root, int64_t off, TypeId t)
@@ -401,6 +413,28 @@ static uint32_t dyn_leaf_count (TypeId t)
 	return n;
 }
 
+static void warn_dyn_class_overwrite (FnState *st, int32_t root, uint32_t k)
+{
+	if (st->summary || k >= st->count) return;
+	IRInstr *in = st->ir->instrs + st->start + k;
+	uint16_t line = in->line ? in->line : 1;
+	uint16_t col = in->col ? in->col : 1;
+	uint16_t len = 0;
+	const char *name = local_name(st, (uint32_t)root, &len);
+
+	if (name)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, len },
+				"'%.*s' is overwritten through a dynamic index; the"
+				" previous class element is not destroyed automatically;"
+				" destroy it explicitly before overwriting",
+				(int)len, name);
+	else
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
+				"class array is overwritten through a dynamic index; the"
+				" previous class element is not destroyed automatically;"
+				" destroy it explicitly before overwriting");
+}
+
 static int dyn_class_container (FnState *st, int32_t root, Ident *v, uint32_t k)
 {
 	if (!st->elem_any || (uint32_t)root >= st->nn) return 0;
@@ -421,6 +455,7 @@ static int dyn_class_container (FnState *st, int32_t root, Ident *v, uint32_t k)
 	st->d->idents[cid].destroy_sym = v->destroy_sym;
 	st->d->idents[cid].cell_type =
 		type_flat_element(st->fn->reg_types[root]);
+	warn_dyn_class_overwrite(st, root, k);
 	return 1;
 }
 

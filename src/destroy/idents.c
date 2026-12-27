@@ -309,9 +309,12 @@ void destroy_mark_dead (FnState *st, int32_t id)
 
 void mark_live (FnState *st, int32_t id)
 {
-	for (uint32_t r = 0; r < st->nn; r++)
+	for (uint32_t r = 0; r < st->nn; r++) {
 		if (st->regs[r].prov == id || st->regs[r].derived == id
 				|| st->regs[r].gref == id) st->regs[r].dead = 0;
+		if (st->root_init && st->root_init[r] == id) st->regs[r].dead = 0;
+		if (st->root_ids && st->root_ids[r] == id) st->regs[r].dead = 0;
+	}
 	for (uint32_t i = 0; i < st->ncell; i++)
 		if ((int32_t)st->cells[i].ident == id) st->cells[i].dead = 0;
 }

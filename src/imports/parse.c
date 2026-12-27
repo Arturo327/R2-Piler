@@ -304,7 +304,8 @@ static int fx_code_of (const char *name, size_t len)
 	} tab[] = {
 		{ "escape", IR_EFFECT_ESCAPE }, { "none", IR_EFFECT_NONE },
 		{ "released", IR_EFFECT_RELEASED }, { "dropped", IR_EFFECT_DROPPED },
-		{ "reinit", IR_EFFECT_REINIT }
+		{ "reinit", IR_EFFECT_REINIT },
+		{ "maybe", IR_EFFECT_MAYBE_RELEASED }
 	};
 
 	for (uint32_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {

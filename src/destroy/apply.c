@@ -26,14 +26,17 @@ static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t 
 	Repr *r = st->regs + reg;
 	IRInstr *in = st->ir->instrs + st->start + k;
 	const char *what = NULL;
+	int loaded_global = 0;
 
 	if (!in->line) return;
 	if (r->gref == -2) what = "a string literal";
 	else if (r->gref >= 0) {
 		Ident *gp = st->d->idents + r->gref;
 
-		if (!(gp->owned || (gp->pub && gp->is_const && gp->inited)))
-			what = "a global or static variable";
+		if (!(gp->owned || (gp->pub && gp->is_const && gp->inited))) {
+			if (r->addr_global) what = "a global or static variable";
+			else loaded_global = 1;
+		}
 	}
 	else if (r->alias >= 0) what = "a local variable";
 	else if (r->prov >= 0 && st->d->idents[r->prov].kind == IDENT_STACK)
@@ -45,11 +48,18 @@ static void warn_bad_release (FnState *st, uint32_t reg, IRFn *callee, uint32_t 
 	else if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn
 			&& type_kind(st->fn->reg_types[r->load_root]) == TK_SLICE)
 		what = bad_release_slice(st, r, k);
-	if (!what) return;
-	error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
-			"passing a pointer to %s to '%.*s', which releases it;"
-			" the memory does not come from the allocator",
-			what, (int)callee->len, callee->name);
+	if (!what && !loaded_global) return;
+	if (loaded_global)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
+				"passing a pointer loaded from a global or static variable to '%.*s',"
+				" which releases it; the compiler cannot prove the memory comes"
+				" from the allocator",
+				(int)callee->len, callee->name);
+	else
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ in->line, in->col ? in->col : 1, 1 },
+				"passing a pointer to %s to '%.*s', which releases it;"
+				" the memory does not come from the allocator",
+				what, (int)callee->len, callee->name);
 }
 
 static void release_value (FnState *st, uint32_t reg, IRFn *callee, uint32_t k)
@@ -281,8 +291,15 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 		}
 		if (r->alias >= 0 && st->root_init[r->alias] >= 0) {
 			int32_t rid = st->root_init[r->alias];
+			Ident *p = st->d->idents + rid;
 
-			st->d->idents[rid].dropped = 1;
+			p->dropped = 1;
+			if (!p->by && callee) {
+				p->by = callee->name;
+				p->by_len = callee->len;
+			}
+			destroy_mark_dead(st, rid);
+			st->regs[r->alias].dead = 1;
 			record_rel_site(st, rid, k);
 			add_pre_only_row(st, rid, reg, k);
 			fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
@@ -344,6 +361,54 @@ static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 	make_stack_ident(st, reg, sym, k);
 }
 
+static void warn_maybe_release (FnState *st, int32_t id, IRFn *callee, uint32_t k)
+{
+	IRInstr *in = st->ir->instrs + st->start + k;
+	uint16_t len = 0;
+	const char *name = ident_name(st, id, &len);
+	uint16_t line = in->line ? in->line : 1;
+	uint16_t col = in->col ? in->col : 1;
+
+	if (name)
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, len },
+				"'%.*s' is passed to '%.*s', which releases it only on"
+				" some paths; it may leak on the others and will not be"
+				" released automatically",
+				(int)len, name, (int)callee->len, callee->name);
+	else
+		error_report(st->d->sema->err, ERR_WARNING, (ErrorLoc){ line, col, 1 },
+				"owned value is passed to '%.*s', which releases it only"
+				" on some paths; it may leak on the others and will not"
+				" be released automatically",
+				(int)callee->len, callee->name);
+}
+
+static void maybe_release_value (FnState *st, uint32_t reg, IRFn *callee, uint32_t k, int cells)
+{
+	Repr *r = st->regs + reg;
+	int32_t id = value_ident(st, reg);
+
+	if (id < 0 && r->alias >= 0 && st->root_init)
+		id = st->root_init[r->alias];
+	uint8_t owned = 0;
+	uint8_t first = 0;
+
+	if (id >= 0) {
+		Ident *p = st->d->idents + id;
+
+		owned = p->owned || (p->kind == IDENT_STACK && p->inited);
+		first = p->escape_why != ESC_WHY_MAYBE;
+		if (!owned || p->returned || p->borrowed || p->released || p->dropped)
+			owned = 0;
+		if (st->summary && !p->may_released) p->may_released = 1;
+	}
+	escape_arg(st, r, cells, reg);
+	if (id >= 0) st->d->idents[id].escape_why = ESC_WHY_MAYBE;
+	if (owned && first && st->record && !st->summary && callee
+			&& k < st->count)
+		warn_maybe_release(st, id, callee, k);
+}
+
 void apply_effect (FnState *st, EffectSpec *e)
 {
 	uint32_t reg = e->reg;
@@ -364,6 +429,9 @@ void apply_effect (FnState *st, EffectSpec *e)
 		break;
 	case IR_EFFECT_REINIT: reinit_value(st, reg, sym, k); break;
 	case IR_EFFECT_NONE: break;
+	case IR_EFFECT_MAYBE_RELEASED:
+		maybe_release_value(st, reg, callee, k, cells);
+		break;
 	default: escape_arg(st, st->regs + reg, cells, reg); break;
 	}
 }
@@ -374,6 +442,7 @@ static void warn_dead_use (FnState *st, int32_t id, uint32_t k, Ident *p)
 	uint16_t len = 0;
 	const char *name = in->line ? ident_name(st, id, &len) : NULL;
 
+	if (!name && p->root < st->nn) name = local_name(st, p->root, &len);
 	if (!name || !st->record || st->d->defer_mode == DESTROY_DEFER_ONLY) return;
 	p->warned = 1;
 	const char *by = p->by ? p->by : "?";
@@ -400,17 +469,38 @@ void touch_reg (FnState *st, uint32_t reg, uint32_t k)
 	Repr *r = st->regs + reg;
 
 	int32_t warn_id = r->prov >= 0 ? r->prov : r->gref;
+
+	if (warn_id < 0 && st->root_init && reg < st->nn)
+		warn_id = st->root_init[reg];
 	IRInstr *in = st->ir->instrs + st->start + k;
 	int vptr_store = in->op == IR_STR_PTR && in->src2 < st->nn
 			&& st->regs[in->src2].addr_global;
+	uint8_t org = st->ir->origins[st->start + k];
 
-	if (!st->in_args && r->dead && warn_id >= 0 && !vptr_store) {
+	if (warn_id >= 0 && !st->d->idents[warn_id].name) {
+		if (r->prov >= 0 || r->gref >= 0) {
+			uint16_t len = 0;
+			const char *name = local_name(st, reg, &len);
+
+			if (!name && r->load_root >= 0)
+				name = local_name(st, (uint32_t)r->load_root, &len);
+			if (!name && r->alias >= 0)
+				name = local_name(st, (uint32_t)r->alias, &len);
+			if (name) {
+				st->d->idents[warn_id].name = name;
+				st->d->idents[warn_id].name_len = len;
+			}
+		}
+	}
+	if (!st->in_args && r->dead && warn_id >= 0 && !vptr_store
+			&& org != IR_ORIGIN_LIFECYCLE_TARGET) {
 		Ident *p = st->d->idents + warn_id;
 
 		if (!p->warned && (p->released || p->dropped))
 			warn_dead_use(st, warn_id, k, p);
 	}
-	if (!st->in_args && r->may_dead && warn_id >= 0) {
+	if (!st->in_args && r->may_dead && warn_id >= 0
+			&& org != IR_ORIGIN_LIFECYCLE_TARGET) {
 		Ident *p = st->d->idents + warn_id;
 
 		if (!p->warned && p->may_released && !p->released && !p->dropped)
@@ -420,17 +510,6 @@ void touch_reg (FnState *st, uint32_t reg, uint32_t k)
 	if (r->derived >= 0) touch_ident(st, r->derived, k);
 	if (r->gref >= 0) touch_ident(st, r->gref, k);
 	if (r->alias >= 0) touch_root(st, (uint32_t)r->alias, k);
-	if (warn_id >= 0 && !st->d->idents[warn_id].name) {
-		uint16_t len = 0;
-		const char *name = local_name(st, reg, &len);
-
-		if (!name && r->load_root >= 0)
-			name = local_name(st, (uint32_t)r->load_root, &len);
-		if (name) {
-			st->d->idents[warn_id].name = name;
-			st->d->idents[warn_id].name_len = len;
-		}
-	}
 	st->use_k[reg] = k;
 }
 

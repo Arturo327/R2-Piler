@@ -73,7 +73,7 @@ pub fn f185_main() : i64 {
 }
 
 pub fn main() : i64 {
-	if ((f183_main() & 255) != 37) { return 1; }
+	if ((f183_main() & 255) != 27) { return 1; }
 	if ((f184_main() & 255) != 9) { return 2; }
 	if ((f185_main() & 255) != 133) { return 3; }
 	return 0;

@@ -1,4 +1,7 @@
 tests/opt/048_lifecycle_src.r2:4:11: WARNING: unused parameter 'self'
       4 |         destroy (self) { }
         |                  ^~~~
-0 errors, 1 warning
+tests/opt/048_lifecycle_src.r2:12:2: WARNING: 'c' was dropped by 'C::destroy'; use after dropping
+     12 |         return c.x;
+        |         ^
+0 errors, 2 warnings

@@ -822,9 +822,12 @@ static uint32_t adjust_destroy_ptr (IR *ir, uint32_t ptr, TypeId cls, uint32_t s
 
 static void gen_drop (IR *ir, ASTNode *n)
 {
+	uint32_t from = ir->instr_count;
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + n->child);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
+	for (uint32_t i = from; i < ir->instr_count; i++)
+		ir->origins[i] = IR_ORIGIN_LIFECYCLE_TARGET;
 	if (ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_DYN_DESTROY)) return;
 	if (n->sym == NO_SYMBOL) return;
 	ptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);
@@ -847,9 +850,12 @@ static void gen_reset (IR *ir, ASTNode *n)
 {
 	ASTNode *target = ir->ast->nodes + n->child;
 	uint32_t args = target->next_bro;
+	uint32_t from = ir->instr_count;
 	uint32_t ptr = gen_expr(ir, target);
 	TypeId cls = typed_class_ptr(ir, n->child);
 
+	for (uint32_t i = from; i < ir->instr_count; i++)
+		ir->origins[i] = IR_ORIGIN_LIFECYCLE_TARGET;
 	if (!ir_make_dyn_destroy(ir, ptr, cls, IR_ORIGIN_RESET_DESTROY)
 			&& n->sym != NO_SYMBOL) {
 		uint32_t dptr = adjust_destroy_ptr(ir, ptr, cls, n->sym);

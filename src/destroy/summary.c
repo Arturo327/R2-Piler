@@ -98,8 +98,8 @@ static void setup_ret (FnState *st)
 
 static uint8_t ident_effect (const Ident *p)
 {
+	if (p->may_released) return IR_EFFECT_MAYBE_RELEASED;
 	if (p->escaped) return IR_EFFECT_ESCAPE;
-	if (p->may_released) return IR_EFFECT_ESCAPE;
 	if (p->released) return IR_EFFECT_RELEASED;
 	if (p->dropped) return IR_EFFECT_DROPPED;
 	if (p->inited) return IR_EFFECT_REINIT;
@@ -848,7 +848,8 @@ static int write_pointee_inferred (FnState *st)
 		if (!tracked) continue;
 		Ident *p = st->d->idents + st->sum.param_pointee_ids[slot];
 
-		if (p->escaped) eff = IR_EFFECT_ESCAPE;
+		if (p->may_released) eff = IR_EFFECT_MAYBE_RELEASED;
+		else if (p->escaped) eff = IR_EFFECT_ESCAPE;
 		else if (p->released) eff = IR_EFFECT_RELEASED;
 		else if (p->dropped) eff = IR_EFFECT_DROPPED;
 		if (fn->param_pointee_inferred[slot] != eff) {

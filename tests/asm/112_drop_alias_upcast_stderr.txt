@@ -1,0 +1,4 @@
+tests/asm/112_drop_alias_upcast_src.r2:21:2: WARNING: 'd' was dropped by 'D::destroy'; use after dropping
+     21 |         if (d.x != 3) return 2;
+        |         ^
+0 errors, 1 warning

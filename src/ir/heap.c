@@ -201,7 +201,10 @@ void gen_delete (IR *ir, ASTNode *n)
 		uint32_t callee = gen_expr(ir, ir->ast->nodes + child);
 
 		child = ir->ast->nodes[child].next_bro;
+		uint32_t from = ir->instr_count;
 		uint32_t ptr = gen_expr(ir, ir->ast->nodes + child);
+		for (uint32_t i = from; i < ir->instr_count; i++)
+			ir->origins[i] = IR_ORIGIN_LIFECYCLE_TARGET;
 		ASTNode *operand = ir->ast->nodes + child;
 
 		gen_destroy_call(ir, n->sym, destructor_ptr(ir, operand, ptr, n->sym), class_of_ptr_node(operand));
@@ -209,7 +212,10 @@ void gen_delete (IR *ir, ASTNode *n)
 		make_call_ind(ir, callee, sig, 1, TYPE_VOID);
 		return;
 	}
+	uint32_t from = ir->instr_count;
 	uint32_t ptr = gen_expr(ir, ir->ast->nodes + child);
+	for (uint32_t i = from; i < ir->instr_count; i++)
+		ir->origins[i] = IR_ORIGIN_LIFECYCLE_TARGET;
 	ASTNode *operand = ir->ast->nodes + child;
 
 	gen_destroy_call(ir, n->sym, destructor_ptr(ir, operand, ptr, n->sym), class_of_ptr_node(operand));

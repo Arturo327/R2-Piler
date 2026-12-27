@@ -1,12 +1,13 @@
 import "core";
-extern fn write (fd : i64, buf : ptr u8, n : u64) : i64;
-arr buf1 : u8[1] = {68};
+
 class C {
 	x : i64;
 	init (self, v : i64) { self.x = v; }
-	destroy () { write(1, buf1, 1); }
+	destroy () { core::exit(37); }
 }
+
 var _c : C = C(1);
+
 pub fn main () : i64 {
 	core::exit(3);
 	return 0;

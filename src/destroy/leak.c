@@ -635,6 +635,7 @@ static void leak_ident_warn (LeakWarnSpec *sp)
 
 	if (d->defer_mode == DESTROY_TRACKED && p->escaped && !p->returned
 			&& p->escape_why != ESC_WHY_JOIN
+			&& p->escape_why != ESC_WHY_MAYBE
 			&& !p->defer_only && (p->owned || p->inited)
 			&& !leak_ident_has_alias(d, (int32_t)id)
 				&& !leak_ident_emitted(d, (int32_t)id)

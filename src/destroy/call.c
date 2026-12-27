@@ -763,7 +763,8 @@ static int elem_what_for (CallCtx *cx, Pending *p, uint8_t eff, uint8_t cell)
 	if (cell == 4) return ELEM_DROPPED;
 	if (eff == IR_EFFECT_RELEASED) return ELEM_RELEASED;
 	if (eff == IR_EFFECT_DROPPED) return ELEM_DROPPED;
-	if (eff == IR_EFFECT_ESCAPE) return ELEM_ESCAPE;
+	if (eff == IR_EFFECT_ESCAPE || eff == IR_EFFECT_MAYBE_RELEASED)
+		return ELEM_ESCAPE;
 	return 0;
 }
 
@@ -1340,7 +1341,7 @@ static void apply_release_records (FnState *st, IRFn *fn, uint32_t k)
 			mark_field_released(st, root, off, k);
 			continue;
 		}
-		int32_t slot = param_slot_of(st, (uint32_t)root);
+		int32_t slot = release_param_slot(st, (uint32_t)root, off);
 
 		if (slot < 0) continue;
 		TypeId ft = field_type_at(st, (uint32_t)root, off);
@@ -1391,6 +1392,17 @@ static int call_skip_defer_clone (FnState *st, CallCtx *cx)
 	return 1;
 }
 
+static int call_skip_dropped_destroy (FnState *st, CallCtx *cx)
+{
+	if (!fn_is_class_destroy(st, cx->fn)) return 0;
+	uint32_t arg = pending_arg0(st, 0);
+
+	if (arg == NO_REG || !arg_was_dropped(st, arg)) return 0;
+	nop_destroy_call(cx);
+	st->arg_n = 0;
+	return 1;
+}
+
 static void call_tail (FnState *st, CallCtx *cx, int ind)
 {
 	st->in_args = 0;
@@ -1427,6 +1439,7 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 
 	if (reset_init) reset_prepare_init(st, &cx, reset_arg);
 	if (call_skip_defer_clone(st, &cx)) return;
+	if (call_skip_dropped_destroy(st, &cx)) return;
 	st->in_args = 1;
 	call_apply_args(&cx);
 	if (reset_drop_id >= 0)
