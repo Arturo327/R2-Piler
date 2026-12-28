@@ -1261,8 +1261,10 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
     error y hay que usar `delete(deallocator) p;`.
   - `drop`/`reset` (el punto 3.7) son las formas explícitas de destruir sin liberar y de
     reinicializar.
-  - Liberar un slice que apunta a memoria local, liberar dos veces, usar memoria tras `delete`
-    o destruir dos veces es comportamiento indefinido (el punto 12).
+  - `drop` repetido no vuelve a destruir; `delete` tras `drop` libera la memoria sin repetir
+    el destructor; `reset` tras `drop` omite el destructor viejo y reinicializa (el punto 3.7).
+  - Liberar un slice que apunta a memoria local, liberar dos veces la misma memoria o usar
+    memoria tras `delete` es comportamiento indefinido (el punto 12).
 - **Marcadores de propiedad**: en parámetros `extern`, en las interfaces públicas de los
   módulos y en los retornos de funciones `pub`/`export`, el tipo puede llevar `borrow`,
   `consume` u `own` justo antes del nivel de puntero al que se aplica.
@@ -1524,6 +1526,7 @@ class Vec {
   - `expr` puede ser un valor de clase lvalue (variable, campo, `a[i]`, `@p`) o cualquier
     expresión `ptr Clase` (incluida `make()`;
   - `drop` sobre un puntero de `new` deja la reserva sin liberar, fuga intencional).
+  - `drop` repetido sobre un objeto ya destruido es un no-op: no vuelve a llamar a `destroy`.
   - Exige que la clase tenga destructor (`class 'X' has no destructor; 'drop' is not
     available`), salvo que el target sea un `ptr` a una clase con vtable (el punto 3.6): en ese
     caso despacha al destructor de la clase dinámica, y un objeto de la clase exacta sin
@@ -1534,6 +1537,9 @@ class Vec {
     `ptr` con vtable que `drop`, el punto 3.6), y hace `destroy` y después `init` sobre el mismo
     slot (la dirección se evalúa una sola vez); los argumentos se chequean contra `init` sin
     `self` (defaults, argumentos con nombre, `&T` y variádicos tipados incluidos).
+  - Si el target de `reset` ya recibió `drop`, se omite el `destroy` viejo y se hace solo
+    `init` sobre el mismo slot; si es un puntero ya pasado por `drop`, `delete` libera la
+    memoria sin volver a llamar al destructor.
   - Sobre parámetros y `self` sí vale (termina con el objeto inicializado); el target no puede
     ser `const`.
   - Ninguna de las dos comprueba `NULL` en runtime: un target nulo con destructor peta, como en
@@ -1749,6 +1755,9 @@ en el punto 3.6 (`new`/`delete`), el punto 3.7 (`init`/`destroy`/`drop`/`reset`)
   vivo, la destrucción se inserta justo ahí.
 - Las copias por valor de una clase y los alias de puntero cuentan como handles de la misma
   identidad: hay un solo `destroy`, tras morir el último handle.
+- Al morir un agregado (array o slice de clases), sus elementos se destruyen en orden inverso
+  al de índice: de mayor a menor, coherente con el orden LIFO de locales y de la cadena
+  derivada→base; el mismo orden rige los barridos de globales.
 
 | Valor propio | Al morir se... |
 |---|---|
@@ -2346,9 +2355,10 @@ Un ejemplo inválido típico es usar `i++` dentro de una expresión (`x = i++;`)
   - El operando no se modifica ni se pone a `NULL`: sigue conteniendo la dirección liberada.
 - **`drop expr;` / `reset target(args);`** — destrucción y reinicialización explícitas de una
   clase (el punto 3.7). `drop` llama solo a `destroy` (sin liberar); `reset` exige destructor e
-  inicializador y hace `destroy` + `init` sobre el mismo lvalue. `drop`/`reset` sobre parámetros
-  tienen reglas de préstamo: `drop`/`delete` no valen sobre parámetros (incluido `self`), pero
-  `reset` sí.
+  inicializador y hace `destroy` + `init` sobre el mismo lvalue (salvo que el target ya venga
+  de `drop`, en cuyo caso omite el `destroy` viejo). `drop`/`reset` sobre parámetros tienen
+  reglas de préstamo: `drop`/`delete` no valen sobre parámetros (incluido `self`), pero `reset`
+  sí.
 - **`defer stmt`** — ejecuta `stmt` al salir del scope (en `return`, `break`, `continue` y al
   llegar al final), en orden LIFO si hay varios.
   - El cuerpo no puede contener `return` ni otro `defer`
@@ -3247,9 +3257,10 @@ No se añade ninguna lógica para evitarlo; el resultado es lo que haga el hardw
   `new(mi_alloc(...))` liberado con `delete x;`), un `free` doble, usar memoria después de
   `delete`, o desajustar el allocator de `new(expr) ...` con el deallocator de `delete(expr)
   x;`.
-  - Tampoco hay seguimiento del ciclo de vida: destruir dos veces (`drop` y luego `delete`, dos
-    `drop`, un `reset` de un objeto ya destruido), leer después de `drop` o usar un objeto que
-    nunca se inicializó es comportamiento indefinido si el destructor depende de esos bytes.
+  - El destructor no se repite en `drop`/`delete`/`reset` sobre un valor ya destruido (el punto
+    3.7), pero leer después de `drop` (la compilación avisa) o usar un objeto que nunca se
+    inicializó es comportamiento indefinido si el destructor o el programa dependen de esos
+    bytes; liberar dos veces la misma memoria o usar memoria tras `delete` también lo es.
   - No hay comprobaciones de `NULL` ni de propiedad.
 - **Llamar a un `ptr fn` inválido** (`NULL`, uno sin inicializar, o uno cuya firma real no
   coincide con la del tipo): no se comprueba nada en runtime.

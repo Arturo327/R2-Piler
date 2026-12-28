@@ -626,23 +626,25 @@ int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off)
 	return st->regs[d->src1].alias;
 }
 
-static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k, int32_t srcroot)
+static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k, int32_t srcroot, uint8_t space)
 {
 	TypeId ft = field_type_at(st, (uint32_t)root, off);
 	int32_t tid = st->root_init[srcroot];
 
 	if (ft == TYPE_ERROR || type_kind(ft) != TK_CLASS) return 0;
 	if (type_canon(ft) != type_canon(st->fn->reg_types[srcroot])) return 0;
-	int32_t at = find_cell(st, (uint32_t)root, off, 0);
+	int32_t at = find_cell(st, (uint32_t)root, off, space);
 	uint32_t sym = st->d->idents[tid].destroy_sym;
 
-	if (at >= 0 && (int32_t)st->cells[at].ident != tid) {
-		kill_cell(st, (uint32_t)root, off, k, 0);
-		field_forget(st, (uint32_t)root, off);
-	}
+	if (at >= 0) {
+		if ((int32_t)st->cells[at].ident != tid) {
+			kill_cell(st, (uint32_t)root, off, k, space);
+			field_forget(st, (uint32_t)root, off);
+		}
+	} else field_forget(st, (uint32_t)root, off);
 	st->d->idents[tid].escaped = 1;
-	make_field_ident(st, &(CellRef){ .root = (uint32_t)root, .off = off, .k = k }, sym);
-	at = find_cell(st, (uint32_t)root, off, 0);
+	make_field_ident(st, &(CellRef){ .root = (uint32_t)root, .off = off, .k = k, .space = space }, sym);
+	at = find_cell(st, (uint32_t)root, off, space);
 	if (at >= 0) {
 		Ident *fid = st->d->idents + st->cells[at].ident;
 
@@ -652,7 +654,7 @@ static int copy_class_field (FnState *st, int32_t root, int64_t off, uint32_t k,
 	return 1;
 }
 
-void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off)
+void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off, uint8_t space)
 {
 	if (root < 0 || !(in->src2 < st->nn)) return;
 	int32_t srcroot = st->regs[in->src2].load_root;
@@ -664,7 +666,7 @@ void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int6
 		if (soff != 0) srcroot = -1;
 	}
 	if (srcroot >= 0 && srcroot != root && st->root_init[srcroot] >= 0
-			&& copy_class_field(st, root, off, k, srcroot))
+			&& copy_class_field(st, root, off, k, srcroot, space))
 		return;
 	if (class_copy_child(st, root, in->src2, k, -1)) return;
 	srcroot = st->regs[in->src2].load_root;

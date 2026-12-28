@@ -49,8 +49,9 @@ for src in "$dir"/*_src.r2; do
 	[ -f "${base}_exit.txt" ] || { skipped=$((skipped + 1)); continue; }
 	want=$(cat "${base}_exit.txt")
 	ok=1
-	check_one -O0 "$src" "$want" || ok=0
-	check_one -O2 "$src" "$want" || ok=0
+	for opt in -O0 -O1 -O2 -O3; do
+		check_one "$opt" "$src" "$want" || ok=0
+	done
 	if [ "$ok" -eq 1 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); fi
 done
 echo "$passed passed, $failed failed, $skipped skipped (tracked oracle)"

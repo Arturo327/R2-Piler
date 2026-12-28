@@ -75,6 +75,7 @@ typedef struct Ident {
 	uint32_t home_reg;
 	int32_t owner_id;
 	int32_t field_next;
+	int32_t field_child;
 	int64_t field_off;
 	TypeId field_type;
 	uint32_t hoist_pred;
@@ -106,6 +107,11 @@ typedef struct Insertion {
 	uint32_t guard;
 	uint8_t fields_only;
 	uint8_t pre_only;
+	uint8_t capture;
+	uint8_t arm_write;
+	uint32_t pre_idx;
+	uint32_t arm_global;
+	uint32_t arm_idx;
 } Insertion;
 
 typedef struct LoopGuard {
@@ -136,6 +142,10 @@ typedef struct RelSite {
 typedef struct PreRelease {
 	const char *sym;
 	int32_t next;
+	uint32_t arm_global;
+	uint32_t guard_reg;
+	TypeId val_type;
+	uint8_t releases;
 } PreRelease;
 
 typedef struct Destroyer {

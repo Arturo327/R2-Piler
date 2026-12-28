@@ -23,26 +23,30 @@ for src in "$dir"/*_src.r2; do
 		while IFS= read -r arg; do set -- "$@" "$arg"; done < "${base}_args.txt"
 	fi
 	ok=1
-	"$bin" -p std -X "$src" -o "$tmp_asm" --no-r2i >"$tmp_out" 2>"$tmp_err"
-	if [ $? -ne 0 ]; then
-		echo "FAIL $src: r2p -X exited nonzero"; cat "$tmp_err"; ok=0
-	fi
-	if [ "$ok" -eq 1 ]; then
-		gcc -fsanitize=address "$tmp_asm" -o "$tmp_exe" 2>"$tmp_err"
+	for opt in -O0 -O1 -O2 -O3; do
+		one=1
+		"$bin" -p std -X "$opt" "$src" -o "$tmp_asm" --no-r2i >"$tmp_out" 2>"$tmp_err"
 		if [ $? -ne 0 ]; then
-			echo "FAIL $src: gcc -fsanitize=address failed:"; cat "$tmp_err"; ok=0
+			echo "FAIL $src $opt: r2p -X exited nonzero"; cat "$tmp_err"; one=0
 		fi
-	fi
-	if [ "$ok" -eq 1 ]; then
-		ASAN_OPTIONS=detect_leaks=0 timeout 10 "$tmp_exe" "$@" \
-			>"$tmp_out" 2>"$tmp_run"
-		code=$?
-		if [ "$code" -eq 124 ]; then
-			echo "FAIL $src: -X binary timed out after 10s"; ok=0
-		elif grep -q "AddressSanitizer" "$tmp_run"; then
-			echo "FAIL $src: AddressSanitizer report under -X:"; cat "$tmp_run"; ok=0
+		if [ "$one" -eq 1 ]; then
+			gcc -fsanitize=address "$tmp_asm" -o "$tmp_exe" 2>"$tmp_err"
+			if [ $? -ne 0 ]; then
+				echo "FAIL $src $opt: gcc -fsanitize=address failed:"; cat "$tmp_err"; one=0
+			fi
 		fi
-	fi
+		if [ "$one" -eq 1 ]; then
+			ASAN_OPTIONS=detect_leaks=0 timeout 10 "$tmp_exe" "$@" \
+				>"$tmp_out" 2>"$tmp_run"
+			code=$?
+			if [ "$code" -eq 124 ]; then
+				echo "FAIL $src $opt: -X binary timed out after 10s"; one=0
+			elif grep -q "AddressSanitizer" "$tmp_run"; then
+				echo "FAIL $src $opt: AddressSanitizer report under -X:"; cat "$tmp_run"; one=0
+			fi
+		fi
+		[ "$one" -eq 0 ] && ok=0
+	done
 	if [ "$ok" -eq 1 ]; then
 		passed=$((passed + 1))
 	else

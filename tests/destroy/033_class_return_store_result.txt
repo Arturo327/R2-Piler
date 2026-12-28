@@ -1,0 +1,29 @@
+defer 0: fn 4, node 60, tracked 'c' syn _r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0 pre slot 0 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects H::init: 0=none 1=escape ret=none
+effects make: 0=none ret=drop
+effects read_array: ret=none
+effects main: ret=none
+pre-defers make: 0:_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0 slot=0 arm=@_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm
+ident 0: fn 0, global 'p033_mark', birth +1, death +40, line 1:1
+ident 1: fn 3, stack escaped, birth +7, death +8, line 11:1
+ident 2: fn 3, stack free+destroy, birth +9, death +9, line 11:1
+ident 3: fn 4, stack escaped, birth +5, death +20, line 19:1
+ident 4: fn 5, stack destroy, birth +8, death +14, line 26:1
+ident 5: fn 6, stack destroy, birth +4, death +4, line 31:1
+ident 6: fn 6, stack destroy, birth +9, death +11, line 32:1
+ident 7: fn 6, stack destroy, birth +16, death +18, line 34:1
+ident 8: fn 6, stack destroy, birth +23, death +23, line 36:1
+ident 9: fn 6, stack destroy, birth +28, death +30, line 37:1
+insert 0: fn 4, arm-write defer 0 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm before +21
+insert 1: fn 5, capture pre 0 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm at +7
+insert 2: fn 5, stack destroy id 4 at +14
+insert 3: fn 6, capture pre 1 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm at +8
+insert 4: fn 6, stack destroy id 5 before +9
+insert 5: fn 6, capture pre 2 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm at +15
+insert 6: fn 6, stack destroy id 6 before +16
+insert 7: fn 6, stack destroy id 7 at +18
+insert 8: fn 6, capture pre 3 arm @_r2_d_5tests7destroy26033_class_return_store_src_4make_1c_0_arm at +27
+insert 9: fn 6, stack destroy id 8 before +28
+insert 10: fn 6, stack destroy id 9 at +30

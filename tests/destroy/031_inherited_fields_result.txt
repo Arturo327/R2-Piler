@@ -1,0 +1,27 @@
+effects Inner::init: 0=reinit 1=escape ret=none
+effects Inner::destroy: 0=dropped ret=none
+effects Base::init: 0=reinit ret=none
+effects Base::destroy: 0=dropped ret=none
+effects Der::init: 0=reinit ret=none
+effects Der::destroy: 0=dropped ret=none
+effects Outer::init: 0=reinit ret=none
+effects Outer::destroy: 0=dropped ret=none
+effects main: ret=none
+ident 0: fn 0, global 'p031_sum', birth +1, death +14, line 1:1
+ident 1: fn 0, global 'p031_cnt', birth +3, death +14, line 1:1
+ident 2: fn 0, global 'p031_bodies', birth +5, death +16, line 1:1
+ident 3: fn 3, stack escaped, birth +6, death +7, line 13:1
+ident 4: fn 3, stack free+destroy, birth +8, death +8, line 13:1
+ident 5: fn 5, stack destroy, birth +3, death +3, line 19:1
+ident 6: fn 5, stack escaped, birth +11, death +12, line 19:1
+ident 7: fn 5, stack destroy, birth +13, death +13, line 19:1
+ident 8: fn 7, stack escaped, birth +6, death +7, line 26:1
+ident 9: fn 7, stack free+destroy, birth +8, death +8, line 26:1
+ident 10: fn 7, stack escaped, birth +16, death +17, line 26:1
+ident 11: fn 7, stack destroy, birth +18, death +18, line 26:1
+ident 12: fn 9, stack, birth +2, death +5, line 31:1, by 'Der::destroy'
+ident 13: fn 9, stack destroy, birth +2, death +5, line 31:1
+ident 14: fn 9, stack destroy, birth +2, death +2, line 31:1
+ident 15: fn 9, stack, birth +8, death +11, line 33:1, by 'Outer::destroy'
+ident 16: fn 9, stack destroy, birth +8, death +11, line 33:1
+ident 17: fn 9, stack destroy, birth +8, death +8, line 33:1

@@ -253,7 +253,7 @@ static void schedule_owner_fields (FnState *st, int32_t id, uint32_t k)
 	if (!st->record || st->summary || id < 0) return;
 	Ident *p = st->d->idents + id;
 
-	if (p->field_next < 0) return;
+	if (p->field_child < 0) return;
 	uint32_t point = k + 1;
 	RowSpec dth = { .id = id, .reg = p->root, .off = 0, .use_k = point,
 			.point = point, .cell = 0, .before = 1, .owns = 1 };
@@ -273,6 +273,38 @@ static void schedule_owner_fields (FnState *st, int32_t id, uint32_t k)
 	}
 }
 
+static void drop_mark_by (Ident *p, IRFn *callee)
+{
+	if (p->by || !callee) return;
+	p->by = callee->name;
+	p->by_len = callee->len;
+}
+
+static void drop_global_value (FnState *st, int32_t gref, uint32_t k, IRFn *callee)
+{
+	Ident *g = st->d->idents + gref;
+
+	global_diag(st, gref, k);
+	g->dropped = 1;
+	global_by(g, callee);
+	destroy_mark_dead(st, gref);
+}
+
+static void drop_alias_value (FnState *st, Repr *r, uint32_t reg, uint32_t k, IRFn *callee)
+{
+	int32_t rid = st->root_init[r->alias];
+	Ident *p = st->d->idents + rid;
+
+	p->dropped = 1;
+	drop_mark_by(p, callee);
+	destroy_mark_dead(st, rid);
+	st->regs[r->alias].dead = 1;
+	record_rel_site(st, rid, k);
+	add_pre_only_row(st, rid, reg, k);
+	fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
+	schedule_owner_fields(st, rid, k);
+}
+
 static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 {
 	record_release(st, reg, k);
@@ -280,31 +312,9 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 	int32_t id = value_ident(st, reg);
 
 	if (id < 0) {
-		if (r->gref >= 0) {
-			Ident *g = st->d->idents + r->gref;
-
-			global_diag(st, r->gref, k);
-			g->dropped = 1;
-			global_by(g, callee);
-			destroy_mark_dead(st, r->gref);
-			return;
-		}
-		if (r->alias >= 0 && st->root_init[r->alias] >= 0) {
-			int32_t rid = st->root_init[r->alias];
-			Ident *p = st->d->idents + rid;
-
-			p->dropped = 1;
-			if (!p->by && callee) {
-				p->by = callee->name;
-				p->by_len = callee->len;
-			}
-			destroy_mark_dead(st, rid);
-			st->regs[r->alias].dead = 1;
-			record_rel_site(st, rid, k);
-			add_pre_only_row(st, rid, reg, k);
-			fire_drop_defers(st, rid, (uint32_t)r->alias, k, 1);
-			schedule_owner_fields(st, rid, k);
-		}
+		if (r->gref >= 0) drop_global_value(st, r->gref, k, callee);
+		else if (r->alias >= 0 && st->root_init[r->alias] >= 0)
+			drop_alias_value(st, r, reg, k, callee);
 		return;
 	}
 	Ident *p = st->d->idents + id;
@@ -312,16 +322,77 @@ static void drop_value (FnState *st, uint32_t reg, uint32_t k, IRFn *callee)
 	release_elem_cells(st, r, k);
 	p->dropped = 1;
 	record_rel_site(st, id, k);
-	if (!p->by && callee) {
-		p->by = callee->name;
-		p->by_len = callee->len;
-	}
+	drop_mark_by(p, callee);
 	destroy_mark_dead(st, id);
 	if (p->owner_id >= 0) field_unlink(st, id);
 	add_pre_only_row(st, id, reg, k);
 	if (!has_holder(st, id))
 		fire_drop_defers(st, id, reg, k, r->prov >= 0);
 	schedule_owner_fields(st, id, k);
+}
+
+static int32_t global_ref_of (FnState *st, uint32_t reg, int64_t *off)
+{
+	*off = 0;
+	for (uint32_t hop = 0; hop < 16 && reg < st->nn; hop++) {
+		Repr *r = st->regs + reg;
+
+		if (r->gref >= 0) return r->gref;
+		if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn) {
+			*off += r->load_off;
+			reg = (uint32_t)r->load_root;
+			continue;
+		}
+		if (r->alias >= 0 && (uint32_t)r->alias < st->nn) {
+			*off += r->alias_off;
+			reg = (uint32_t)r->alias;
+			continue;
+		}
+		if (r->origin >= 0 && (uint32_t)r->origin != reg) {
+			reg = (uint32_t)r->origin;
+			continue;
+		}
+		break;
+	}
+	return -1;
+}
+
+static int reinit_global_field (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
+{
+	int64_t off = 0;
+	int32_t gid = global_ref_of(st, reg, &off);
+
+	if (gid < 0 || (uint32_t)gid >= st->d->ident_count) return 0;
+	uint32_t gi = st->d->idents[gid].root;
+
+	if (gi >= st->ir->global_count) return 0;
+	IRGlobal *gl = st->ir->globals + gi;
+	TypeKind gk = type_kind(type_repr(gl->type));
+
+	if (gk != TK_STRUCT && gk != TK_ARRAY) return 0;
+	TypeId ft = agg_type_at(gl->type, off);
+
+	if (ft == TYPE_ERROR || type_kind(type_repr(ft)) != TK_CLASS) return 0;
+	uint32_t dsym = construct_sym(st->d, ft, sym);
+	int32_t fid = new_ident(st, IDENT_STACK, k, gi);
+
+	if (fid < 0) return 1;
+	Ident *fp = st->d->idents + fid;
+
+	fp->inited = 1;
+	fp->destroy_sym = dsym;
+	fp->cell_type = ft;
+	CellRef cell = { .root = gi, .off = off, .id = fid, .k = k, .space = 0 };
+
+	record_global_elem(st, gid, &cell);
+	Ident *gp = st->d->idents + gid;
+
+	gp->inited = 1;
+	if (dsym != NO_SYMBOL) gp->destroy_sym = dsym;
+	mark_live(st, gid);
+	purge_inserts(st, gid);
+	touch_ident(st, gid, k);
+	return 1;
 }
 
 static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
@@ -343,6 +414,10 @@ static void reinit_value (FnState *st, uint32_t reg, uint32_t sym, uint32_t k)
 		mark_live(st, id);
 		purge_inserts(st, id);
 		return;
+	}
+	if (r->gref >= 0 || (r->load_root >= 0
+			&& r->load_root < (int32_t)st->nn)) {
+		if (reinit_global_field(st, reg, sym, k)) return;
 	}
 	if (r->gref >= 0) {
 		Ident *p = st->d->idents + r->gref;
@@ -463,6 +538,32 @@ static void warn_dead_use (FnState *st, int32_t id, uint32_t k, Ident *p)
 				(int)len, name, (int)by_len, by);
 }
 
+void touch_cell_addr (FnState *st, uint32_t reg, uint32_t k)
+{
+	if (reg >= st->nn) return;
+	Repr *r = st->regs + reg;
+	int32_t root = -1;
+	int64_t off = 0;
+
+	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn) {
+		root = r->load_root;
+		off = r->alias >= 0 ? r->alias_off : r->load_off;
+	} else if (r->alias >= 0 && (uint32_t)r->alias < st->nn) {
+		root = r->alias;
+		off = r->alias_off;
+	}
+	if (root < 0) return;
+	for (uint8_t space = 0; space <= 2; space++) {
+		if (space == 1) continue;
+		int32_t at = find_cell(st, (uint32_t)root, off, space);
+
+		if (at >= 0) {
+			st->cells[at].use_k = k;
+			touch_ident(st, (int32_t)st->cells[at].ident, k);
+		}
+	}
+}
+
 void touch_reg (FnState *st, uint32_t reg, uint32_t k)
 {
 	if (!(reg < st->nn)) return;
@@ -524,12 +625,29 @@ static int cast_loses (FnState *st, uint32_t dst, uint32_t src)
 }
 
 
+static int defer_alias_alive (FnState *st, uint32_t dst, int32_t id, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		if (r == dst || st->regs[r].dead || st->regs[r].prov != id) continue;
+		if (reg_live_out(st, st->block_of[k], r)) return 1;
+		for (uint32_t u = k + 1; u < st->bend; u++) {
+			IRInstr *ui = st->ir->instrs + st->start + u;
+			uint8_t org = st->ir->origins[st->start + u];
+
+			if (org == IR_ORIGIN_DEFER_CLONE || org == IR_ORIGIN_DEFER_ANCHOR) continue;
+			if (ui->dst == r) break;
+			if (ui->src1 == r || ui->src2 == r || (ui->op == IR_SELECT && ui->cond == r))
+				return 1;
+		}
+	}
+	return 0;
+}
+
 static void defer_move_fire (FnState *st, uint32_t dst, uint32_t src, uint32_t k)
 {
 	if (!st->record) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df = st->ir->defers + st->defer_list[s];
-		int alias_alive = 0;
 
 		if (!df->smart || df->cell_target || df->var_reg != dst) continue;
 		if (type_kind(type_repr(df->var_type)) != TK_PTR) continue;
@@ -537,29 +655,13 @@ static void defer_move_fire (FnState *st, uint32_t dst, uint32_t src, uint32_t k
 		if (dst >= st->nn || st->regs[dst].prov != st->snap_ident[s]) continue;
 		if (st->snap_gen[s] != st->root_gen[dst]) continue;
 		if (value_ident(st, src) == st->snap_ident[s]) continue;
-		for (uint32_t r = 0; r < st->nn; r++) {
-			if (r == dst || st->regs[r].dead
-					|| st->regs[r].prov != st->snap_ident[s])
-				continue;
-			if (reg_live_out(st, st->block_of[k], r)) alias_alive = 1;
-			for (uint32_t u = k + 1; u < st->bend && !alias_alive; u++) {
-				IRInstr *ui = st->ir->instrs + st->start + u;
-				uint8_t org = st->ir->origins[st->start + u];
-
-				if (org == IR_ORIGIN_DEFER_CLONE || org == IR_ORIGIN_DEFER_ANCHOR)
-					continue;
-				if (ui->dst == r) break;
-				if (ui->src1 == r || ui->src2 == r
-						|| (ui->op == IR_SELECT && ui->cond == r))
-					alias_alive = 1;
-			}
-		}
-		if (alias_alive) continue;
+		if (defer_alias_alive(st, dst, st->snap_ident[s], k)) continue;
 		RowSpec rs = { .id = st->snap_ident[s], .reg = dst, .point = k, .before = 1 };
 
 		add_defer_rows(st, &rs, NULL);
 		if (st->block_of && block_in_cycle(st, st->block_of[k])) {
 			RowSpec pr = rs;
+
 			pr.owns = 1;
 			pr.point = k;
 			pr.before = 1;
@@ -840,6 +942,11 @@ void global_kill_row (FnState *st, int32_t gid, uint32_t target, uint32_t k)
 	ins->guard = 0;
 	ins->fields_only = 0;
 	ins->pre_only = 0;
+	ins->capture = 0;
+	ins->arm_write = 0;
+	ins->pre_idx = 0;
+	ins->arm_global = 0;
+	ins->arm_idx = 0;
 }
 
 typedef struct GlobalStoreSpec {

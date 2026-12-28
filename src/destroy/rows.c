@@ -150,6 +150,15 @@ static void row_point_fix (FnState *st, RowSpec *r)
 	r->point = point;
 }
 
+static void clear_insert_pre (Insertion *ins)
+{
+	ins->capture = 0;
+	ins->arm_write = 0;
+	ins->pre_idx = 0;
+	ins->arm_global = 0;
+	ins->arm_idx = 0;
+}
+
 void add_row (FnState *st, RowSpec *r)
 {
 	Destroyer *d = st->d;
@@ -187,6 +196,7 @@ void add_row (FnState *st, RowSpec *r)
 	ins->guard = r->guard;
 	ins->fields_only = 0;
 	ins->pre_only = 0;
+	clear_insert_pre(ins);
 	row_hash_add_row(st, r->id, r->point);
 }
 
@@ -492,10 +502,25 @@ int add_defer_exec_row (FnState *st, int32_t id, uint32_t reg, uint32_t point, u
 	ins->guard = 0;
 	ins->fields_only = 0;
 	ins->pre_only = 0;
+	clear_insert_pre(ins);
 	row_hash_add_row(st, id, point);
 	row_hash_add_full(st, idx, id, point, 1);
 	df->fired = 1;
 	return 1;
+}
+
+static int pre_only_exists (FnState *st, int32_t id, uint32_t point)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t i = st->insert_mark; i < d->insert_count; i++) {
+		Insertion *in = d->inserts + i;
+
+		if (in->fn == st->fidx && in->pre_only && (int32_t)in->ident == id
+				&& in->point == point)
+			return 1;
+	}
+	return 0;
 }
 
 void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point)
@@ -504,13 +529,7 @@ void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point)
 
 	if (!st->record || st->summary || id < 0) return;
 	if (d->idents[id].pre_release < 0) return;
-	for (uint32_t i = st->insert_mark; i < d->insert_count; i++) {
-		Insertion *in = d->inserts + i;
-
-		if (in->fn == st->fidx && in->pre_only && (int32_t)in->ident == id
-				&& in->point == point)
-			return;
-	}
+	if (pre_only_exists(st, id, point)) return;
 	if (d->insert_count >= d->insert_cap) return;
 	RowSpec rs = { .id = id, .reg = reg, .point = point, .before = 1,
 			.owns = 1 };
@@ -541,6 +560,7 @@ void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point)
 	ins->guard = 0;
 	ins->fields_only = 0;
 	ins->pre_only = 1;
+	clear_insert_pre(ins);
 }
 
 void add_insert (FnState *st, RowSpec *dth)

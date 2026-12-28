@@ -423,6 +423,17 @@ static void merge_pred (FnState *st, uint32_t b, uint32_t p)
 	merge_roots(st, b, ps->out_root);
 	merge_cells(st, b, ps->out_cells, ps->out_ncell);
 }
+static void load_entry_state (FnState *st)
+{
+	BlockState *bs = st->bs;
+
+	memcpy(st->regs, bs->in, sizeof(Repr) * st->nn);
+	memcpy(st->use_k, bs->in_use, sizeof(uint32_t) * st->nn);
+	memcpy(st->root_init, bs->in_root, sizeof(int32_t) * st->nn);
+	memcpy(st->cells, bs->in_cells, sizeof(Cell) * bs->in_ncell);
+	st->ncell = bs->in_ncell;
+}
+
 static void load_pred (FnState *st, uint32_t p)
 {
 	BlockState *ps = st->bs + p;
@@ -689,6 +700,7 @@ static void repr_lub (Repr *a, const Repr *b)
 	if (a->gref != b->gref) a->gref = -1;
 	if (a->origin != b->origin) a->origin = -1;
 	if (a->fn_of != b->fn_of) a->fn_of = -1;
+	if (a->pre_head != b->pre_head) a->pre_head = -1;
 	if (!a->is_const || !b->is_const || a->const_val != b->const_val) {
 		a->is_const = 0;
 		a->const_val = 0;
@@ -838,7 +850,8 @@ void record_fn (FnState *st)
 	st->record = 1;
 	for (uint32_t b = 0; b < st->block_n; b++) {
 		if (!st->cfg.blocks[b].reachable) continue;
-		if (b && merge_in(st, b) < 0) continue;
+		if (b == 0) load_entry_state(st);
+		else if (merge_in(st, b) < 0) continue;
 		run_block(st, b);
 	}
 	st->record = 0;

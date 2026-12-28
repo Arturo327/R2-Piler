@@ -1,0 +1,19 @@
+effects Inner::init: 0=reinit 1=escape ret=none
+effects Inner::destroy: 0=dropped ret=none
+effects main: ret=none
+ident 0: fn 0, global 'p032_sum', birth +1, death +106, line 1:1
+ident 1: fn 0, global 'p032_cnt', birth +3, death +108, line 1:1
+ident 2: fn 3, heap free, birth +6, death +60, line 20:1, name 's', release free
+ident 3: fn 3, stack escaped, birth +30, death +31, line 21:1
+ident 4: fn 3, stack destroy, birth +32, death +60, line 21:1
+ident 5: fn 3, stack escaped, birth +43, death +44, line 22:1
+ident 6: fn 3, stack destroy, birth +45, death +60, line 22:1
+ident 7: fn 3, stack escaped, birth +73, death +74, line 27:1
+ident 8: fn 3, stack destroy, birth +75, death +94, line 27:1
+ident 9: fn 3, stack escaped, birth +85, death +86, line 28:1
+ident 10: fn 3, stack destroy, birth +87, death +100, line 28:1
+insert 0: fn 3, stack destroy id 6 at +60
+insert 1: fn 3, stack destroy id 4 at +60
+insert 2: fn 3, heap free id 2 at +60
+insert 3: fn 3, stack destroy id 10 at +100
+insert 4: fn 3, stack destroy id 8 at +100

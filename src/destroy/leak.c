@@ -7,6 +7,8 @@ static int insert_cmp (const void *a, const void *b)
 	if (x->fn != y->fn) return x->fn < y->fn ? -1 : 1;
 	if (x->point != y->point) return x->point < y->point ? -1 : 1;
 	if (x->before != y->before) return x->before > y->before ? -1 : 1;
+	if (x->capture != y->capture) return x->capture ? -1 : 1;
+	if (x->arm_write != y->arm_write) return x->arm_write ? -1 : 1;
 	int xe = x->cell && x->space == 2;
 	int ye = y->cell && y->space == 2;
 
@@ -70,6 +72,11 @@ static void add_global_row (Destroyer *d, int32_t id, uint32_t fn, uint32_t poin
 	ins->guard = 0;
 	ins->fields_only = 0;
 	ins->pre_only = 0;
+	ins->capture = 0;
+	ins->arm_write = 0;
+	ins->pre_idx = 0;
+	ins->arm_global = 0;
+	ins->arm_idx = 0;
 }
 
 static void warn_public_globals (Destroyer *d)

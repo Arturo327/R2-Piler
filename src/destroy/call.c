@@ -845,6 +845,7 @@ static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 	IRFn *fn = cx->fn;
 
 	touch_reg(st, p->val, cx->k);
+	touch_cell_addr(st, p->val, cx->k);
 	if (p->val < st->nn && st->regs[p->val].alias >= 0
 			&& (uint32_t)st->regs[p->val].alias < st->nn)
 		st->regs[st->regs[p->val].alias].fn_of = -1;
@@ -1152,6 +1153,128 @@ static int is_syn_release (FnState *st, const char *rel)
 	return 0;
 }
 
+static void ret_attach_pre_release (FnState *st, int32_t id, IRFn *fn, uint32_t slot, const char *rel)
+{
+	if (id < 0) return;
+	Ident *p = st->d->idents + id;
+
+	if (p->escaped || p->released || p->dropped || p->borrowed) return;
+	TypeId t = type_repr(fn_ret_type_at(st->ir, fn, slot));
+	TypeKind k = type_kind(t);
+	if (k != TK_PTR && k != TK_SLICE) return;
+	record_pre_release(st, id, rel);
+}
+
+static int32_t add_capture_row (FnState *st, uint32_t point, int32_t pre_idx, uint32_t arm_global)
+{
+	Destroyer *d = st->d;
+
+	if (d->insert_count >= d->insert_cap) return -1;
+	Insertion row = {0};
+
+	row.fn = st->fidx;
+	row.point = point;
+	row.reg = NO_REG;
+	row.defer = NO_DEFER;
+	row.snap_destroy = NO_SYMBOL;
+	row.dyn_reg = NO_REG;
+	row.dyn_type = TYPE_VOID;
+	row.capture = 1;
+	row.pre_idx = (uint32_t)pre_idx;
+	row.arm_global = arm_global;
+	d->inserts[d->insert_count++] = row;
+	return (int32_t)(d->insert_count - 1);
+}
+
+static uint32_t call_capture_point (FnState *st, uint32_t k)
+{
+	if (k + 1 < st->count
+			&& st->ir->instrs[st->start + k + 1].op == IR_RETHI)
+		return k + 1;
+	return k;
+}
+
+static int32_t build_slot_pre_chain (FnState *st, IRFn *fn, uint32_t slot, uint32_t k, TypeId ret_type)
+{
+	int32_t head = -1;
+	int32_t tail = -1;
+	uint32_t cap_point = call_capture_point(st, k);
+
+	for (uint32_t i = 0; i < fn->pre_defer_count; i++) {
+		IRPreDefer *sp = fn->pre_defers + i;
+
+		if (sp->slot != slot) continue;
+		int32_t idx = new_pre_defer_entry(st->d, sp->sym, sp->arm_global, sp->releases, ret_type);
+
+		if (idx < 0) continue;
+		PreRelease *pr = st->d->pre_releases + idx;
+
+		if (head < 0) head = idx;
+		else st->d->pre_releases[tail].next = idx;
+		tail = idx;
+		pr->next = -1;
+		if (sp->arm_global != NO_REG)
+			add_capture_row(st, cap_point, idx, sp->arm_global);
+	}
+	return head;
+}
+
+static void attach_pre_chain (Destroyer *d, Ident *p, int32_t head)
+{
+	if (head < 0) return;
+	int32_t tail = head;
+
+	while (d->pre_releases[tail].next >= 0) tail = d->pre_releases[tail].next;
+	d->pre_releases[tail].next = p->pre_release;
+	p->pre_release = head;
+}
+
+static int32_t sret_slot_ident (FnState *st, CallCtx *cx, IRFn *fn, uint32_t slot)
+{
+	if (!(cx->sret_reg < st->nn)) return -1;
+	Repr *sr = st->regs + cx->sret_reg;
+
+	if (sr->alias < 0 || sr->alias_off != 0) return -1;
+	uint32_t ret = fn_ret_node(st->ir, fn);
+
+	if (ret == NO_NODE) return -1;
+	int64_t off = ret_off(st->ir, ret, slot);
+	int32_t at = find_cell(st, (uint32_t)sr->alias, off, 0);
+
+	if (at >= 0) return (int32_t)st->cells[at].ident;
+	return off == 0 ? st->root_init[sr->alias] : -1;
+}
+
+static void ret_attach_new_pre (FnState *st, CallCtx *cx, IRFn *fn, uint32_t k)
+{
+	IR *ir = st->ir;
+	uint32_t ret = fn_ret_node(ir, fn);
+
+	if (ret == NO_NODE || !fn->pre_defer_count || st->summary) return;
+	uint32_t n = fn_ret_count(ir, fn);
+
+	for (uint32_t i = 0; i < n; i++) {
+		TypeId t = fn_ret_type_at(ir, fn, i);
+		int32_t chain = build_slot_pre_chain(st, fn, i, k, t);
+
+		if (chain < 0) continue;
+		if (type_kind(type_repr(t)) == TK_CLASS && !fn_uses_sret(ir, ret)) {
+			if (cx->in->dst < st->nn) st->regs[cx->in->dst].pre_head = chain;
+			st->sum.last_pre_head = chain;
+			continue;
+		}
+		int32_t id = -1;
+
+		if (fn_uses_sret(ir, ret)) id = sret_slot_ident(st, cx, fn, i);
+		else if (cx->in->dst < st->nn) {
+			Repr *r = st->regs + cx->in->dst;
+
+			id = r->prov >= 0 ? r->prov : r->derived;
+		}
+		if (id >= 0) attach_pre_chain(st->d, st->d->idents + id, chain);
+	}
+}
+
 static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn, uint32_t slot)
 {
 	const char *rel = fn_ret_pre_release(fn, slot);
@@ -1161,14 +1284,26 @@ static void ret_apply_pre_release (FnState *st, uint32_t dst, IRFn *fn, uint32_t
 	Repr *r = st->regs + dst;
 	int32_t id = r->prov >= 0 ? r->prov : r->derived;
 
-	if (id < 0) return;
-	Ident *p = st->d->idents + id;
+	ret_attach_pre_release(st, id, fn, slot, rel);
+}
 
-	if (p->escaped || p->released || p->dropped || p->borrowed) return;
-	TypeId t = type_repr(fn_ret_type_at(st->ir, fn, slot));
-	TypeKind k = type_kind(t);
-	if (k != TK_PTR && k != TK_SLICE) return;
-	record_pre_release(st, id, rel);
+static void ret_apply_sret_pre_release (FnState *st, CallCtx *cx, IRFn *fn, uint32_t slot)
+{
+	const char *rel = fn_ret_pre_release(fn, slot);
+
+	if (st->summary || !rel || !is_syn_release(st, rel)) return;
+	if (!(cx->sret_reg < st->nn)) return;
+	Repr *sr = st->regs + cx->sret_reg;
+
+	if (sr->alias < 0 || sr->alias_off != 0) return;
+	uint32_t ret = fn_ret_node(st->ir, fn);
+
+	if (ret == NO_NODE) return;
+	int64_t off = ret_off(st->ir, ret, slot);
+	int32_t at = find_cell(st, (uint32_t)sr->alias, off, 0);
+
+	if (at < 0) return;
+	ret_attach_pre_release(st, (int32_t)st->cells[at].ident, fn, slot, rel);
 }
 
 static void link_sret_alias (FnState *st, CallCtx *cx)
@@ -1201,6 +1336,7 @@ static void call_finish_ret (CallCtx *cx, int ind)
 	IRFn *fn = cx->fn;
 	uint32_t k = cx->k;
 
+	st->sum.last_pre_head = -1;
 	kill_reg(st, in->dst, k);
 	if (in->dst < st->nn) st->regs[in->dst].from_call = 1;
 	if (cx->alias_val >= 0 && in->dst < st->nn && (uint32_t)cx->alias_val < st->nn) {
@@ -1217,10 +1353,15 @@ static void call_finish_ret (CallCtx *cx, int ind)
 	}
 	if (ind || !fn || (!fn->has_effects && fn->count)) return;
 	apply_ret(st, fn, in, k, cx->sret_reg);
+	if (st->record) ret_attach_new_pre(st, cx, fn, k);
 	if (fn->ret_pre_releases) {
 		uint32_t n = fn->ret_count > 1 ? fn->ret_count : 1;
 
-		for (uint32_t i = 0; i < n; i++) ret_apply_pre_release(st, in->dst, fn, i);
+		for (uint32_t i = 0; i < n; i++) {
+			if (in->dst < st->nn)
+				ret_apply_pre_release(st, in->dst, fn, i);
+			else ret_apply_sret_pre_release(st, cx, fn, i);
+		}
 	}
 }
 
@@ -1248,8 +1389,7 @@ static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *
 	if (type_kind(fn->field_rec_type[i]) == TK_CLASS) {
 		make_field_ident(st, c, fn->field_rec_destroy[i]);
 		if (c->id >= 0) {
-			field_link(st, (int32_t)c->id, c->root, c->off, c->space,
-					fn->field_rec_type[i]);
+			field_link(st, (int32_t)c->id, c->root, c->off, c->space, fn->field_rec_type[i]);
 			record_transfer(st, c->root, c->off, (int32_t)c->id);
 		}
 		return;
@@ -1364,8 +1504,7 @@ static void track_assign_init (FnState *st, IRFn *fn, CallCtx *cx, uint32_t k)
 
 	if (ar->alias < 0 || ar->alias_off != 0) return;
 	if (st->root_init[ar->alias] >= 0) return;
-	root_stack_ident(st, (uint32_t)ar->alias,
-			class_sym_of(st->d, st->fn->reg_types[ar->alias]), k);
+	root_stack_ident(st, (uint32_t)ar->alias, class_sym_of(st->d, st->fn->reg_types[ar->alias]), k);
 }
 
 static IRFn *call_resolve_fn (FnState *st, IRInstr *in, int *ind)
@@ -1394,7 +1533,7 @@ static int call_skip_defer_clone (FnState *st, CallCtx *cx)
 
 static int call_skip_dropped_destroy (FnState *st, CallCtx *cx)
 {
-	if (!fn_is_class_destroy(st, cx->fn)) return 0;
+	if (!st->record || !fn_is_class_destroy(st, cx->fn)) return 0;
 	uint32_t arg = pending_arg0(st, 0);
 
 	if (arg == NO_REG || !arg_was_dropped(st, arg)) return 0;
@@ -1409,6 +1548,13 @@ static void call_tail (FnState *st, CallCtx *cx, int ind)
 	st->arg_n = 0;
 	call_destroy_nop(cx);
 	call_finish_ret(cx, ind);
+}
+
+static void mark_indirect_args (FnState *st, CallCtx *cx, int ind)
+{
+	if (!ind || cx->joined || cx->dyn_destroy) return;
+	for (uint32_t i = 0; i < st->arg_n; i++)
+		ind_mark_arg(st, st->args[i].val);
 }
 
 void apply_call (FnState *st, IRInstr *in, uint32_t k)
@@ -1447,8 +1593,6 @@ void apply_call (FnState *st, IRInstr *in, uint32_t k)
 	track_assign_init(st, fn, &cx, k);
 	if (fn) apply_field_transfers(st, fn, k);
 	if (fn) apply_release_records(st, fn, k);
-	if (ind && !cx.joined && !cx.dyn_destroy)
-		for (uint32_t i = 0; i < st->arg_n; i++)
-			ind_mark_arg(st, st->args[i].val);
+	mark_indirect_args(st, &cx, ind);
 	call_tail(st, &cx, ind);
 }

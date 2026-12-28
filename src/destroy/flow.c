@@ -18,13 +18,44 @@ static void defer_propagate_origin (FnState *st, IRDefer *df, int32_t id)
 	}
 }
 
+void defer_cell_loc (FnState *st, IRDefer *df, uint32_t *root, int64_t *off, uint8_t *space)
+{
+	*root = df->var_reg;
+	*off = df->var_off;
+	*space = df->var_space;
+	if (!df->cell_target || df->var_reg >= st->nn) return;
+	uint32_t r = df->var_reg;
+	Repr *rp = st->regs + r;
+
+	if (rp->alias >= 0 && (uint32_t)rp->alias < st->nn) {
+		*root = (uint32_t)rp->alias;
+		*off += rp->alias_off;
+		*space = 0;
+	} else if (type_kind(type_repr(st->fn->reg_types[r])) == TK_PTR) {
+		int64_t poff = 0;
+		int32_t pr = pointee_root(st, r, &poff);
+
+		if (pr >= 0 && (uint32_t)pr < st->nn) {
+			*root = (uint32_t)pr;
+			*off += poff;
+			if (*space == 0) *space = 1;
+		}
+	}
+	if (*space == 2 && *root < st->nn) *root = slice_canon_root(st, *root);
+}
+
 static int32_t defer_snapshot_ident (FnState *st, IRDefer *df, uint32_t k)
 {
 	if (df->var_reg >= st->nn) return -1;
 	Repr *xr = st->regs + df->var_reg;
 
 	if (df->cell_target) {
-		int32_t at = find_cell(st, df->var_reg, df->var_off, df->var_space);
+		uint32_t root;
+		int64_t off;
+		uint8_t space;
+
+		defer_cell_loc(st, df, &root, &off, &space);
+		int32_t at = find_cell(st, root, off, space);
 
 		if (at >= 0) return (int32_t)st->cells[at].ident;
 	} else {
@@ -56,7 +87,12 @@ static void defer_register_point (FnState *st, uint32_t slot, uint32_t k)
 
 	if (df->smart) {
 		if (df->cell_target) {
-			int32_t at = find_cell(st, df->var_reg, df->var_off, df->var_space);
+			uint32_t root;
+			int64_t off;
+			uint8_t space;
+
+			defer_cell_loc(st, df, &root, &off, &space);
+			int32_t at = find_cell(st, root, off, space);
 
 			if (at >= 0) {
 				st->cells[at].use_k = k;
@@ -409,6 +445,10 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 		destroy_mark_dead(st, id);
 		return;
 	}
+	if (st->d->idents[id].in_container) {
+		destroy_mark_dead(st, id);
+		return;
+	}
 	if (exit_ident_guard(st, b, id, force)) return;
 	CellRef cref = { .reg = NO_REG };
 
@@ -470,7 +510,7 @@ static void exit_mark_borrowed (FnState *st, int32_t id)
 	st->d->idents[id].returned = 1;
 }
 
-static void exit_deaths (FnState *st, uint32_t b)
+static void exit_reg_deaths (FnState *st, uint32_t b)
 {
 	for (uint32_t r = 0; r < st->nn; r++) {
 		Repr *rp = st->regs + r;
@@ -487,6 +527,10 @@ static void exit_deaths (FnState *st, uint32_t b)
 		}
 		exit_ident(st, b, rp->prov, 0);
 	}
+}
+
+static void exit_cell_deaths (FnState *st, uint32_t b)
+{
 	for (uint32_t i = 0; i < st->ncell; i++) {
 		Cell *c = st->cells + i;
 
@@ -501,12 +545,16 @@ static void exit_deaths (FnState *st, uint32_t b)
 		}
 		exit_ident(st, b, (int32_t)c->ident, 1);
 	}
+}
+
+static void exit_dyn_deaths (FnState *st, uint32_t b)
+{
 	for (uint32_t r = 0; r < st->nn; r++) {
 		int32_t id = st->dyn_ids[r];
-		Ident *p;
 
 		if (id < 0 || st->dyn_state[r] != 1 || reg_live_out(st, b, r)) continue;
-		p = st->d->idents + id;
+		Ident *p = st->d->idents + id;
+
 		if (st->record && p->exit_scheduled) continue;
 		if (st->record) p->exit_scheduled = 1;
 		RowSpec rs = { .id = id, .reg = r, .owns = 1,
@@ -514,6 +562,13 @@ static void exit_deaths (FnState *st, uint32_t b)
 
 		exit_death(st, &rs);
 	}
+}
+
+static void exit_deaths (FnState *st, uint32_t b)
+{
+	exit_reg_deaths(st, b);
+	exit_cell_deaths(st, b);
+	exit_dyn_deaths(st, b);
 }
 
 static int root_alias_live (FnState *st, uint32_t root)
@@ -718,8 +773,7 @@ int pred_row_covers (FnState *st, int32_t id, uint32_t lo, uint32_t hi)
 	return 0;
 }
 
-int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before,
-		uint32_t *point)
+int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before, uint32_t *point)
 {
 	CfgBlock *blk = st->cfg.blocks + p;
 	uint32_t lo = blk->start - st->start;

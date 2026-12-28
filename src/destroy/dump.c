@@ -101,8 +101,30 @@ static void dump_idents (Destroyer *d)
 	}
 }
 
+static void dump_pre_defers (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t f = 0; f < ir->fn_count; f++) {
+		IRFn *fn = ir->fns + f;
+
+		if (!fn->pre_defer_count) continue;
+		printf("pre-defers %.*s:", (int)fn->len, fn->name);
+		for (uint32_t i = 0; i < fn->pre_defer_count; i++) {
+			IRPreDefer *pd = fn->pre_defers + i;
+			const char *arm = pd->arm_global != NO_REG && pd->arm_global < ir->global_count
+					? ir->globals[pd->arm_global].name : "-";
+
+			printf(" %u:%s slot=%u%s arm=@%s", i, pd->sym, pd->slot,
+					pd->releases ? " releases" : "", arm);
+		}
+		printf("\n");
+	}
+}
+
 static void dump_inserts (Destroyer *d)
 {
+	IR *ir = d->ir;
 	uint32_t n = 0;
 
 	for (uint32_t i = 0; i < d->insert_count; i++) {
@@ -110,6 +132,24 @@ static void dump_inserts (Destroyer *d)
 		Ident *id = d->idents + in->ident;
 		char act[32];
 
+		if (in->capture) {
+			const char *arm = in->arm_global < ir->global_count
+					? ir->globals[in->arm_global].name : "-";
+
+			printf("insert %u: fn %u, capture pre %u arm @%s %s+%u\n", n++, in->fn,
+					in->pre_idx, arm, in->before ? "before " : "at ", in->point);
+			continue;
+		}
+		if (in->arm_write) {
+			uint32_t g = in->arm_idx < ir->defer_count
+					? ir->defers[in->arm_idx].arm_global : NO_REG;
+			const char *arm = g != NO_REG && g < ir->global_count
+					? ir->globals[g].name : "-";
+
+			printf("insert %u: fn %u, arm-write defer %u arm @%s %s+%u\n", n++, in->fn,
+					in->arm_idx, arm, in->before ? "before " : "at ", in->point);
+			continue;
+		}
 		if (in->defer == NO_DEFER && !in->dyn_kill && !ident_owned(id) && !ident_destroy(id) && !ident_pointee(id)) continue;
 		ident_action(id, act, sizeof(act));
 		if (in->defer != NO_DEFER)
@@ -141,10 +181,18 @@ void dump_destroy (Destroyer *d)
 			printf(" '%.*s'", (int)defer->var_len, defer->var_name);
 			if (defer->direct_release) printf(" release %s", defer->direct_release);
 			if (defer->syn_fn != NO_REG) printf(" syn %s", ir->fns[defer->syn_fn].sym);
+			if (defer->new_pre) {
+				printf(" pre slot %u%s", defer->ret_slot,
+						defer->direct_release || defer->body_releases || defer->body_drops
+								? " releases" : "");
+				if (defer->arm_global != NO_REG && defer->arm_global < ir->global_count)
+					printf(" arm @%s", ir->globals[defer->arm_global].name);
+			}
 		}
 		printf("\n");
 	}
 	dump_effects(d);
+	dump_pre_defers(d);
 	dump_idents(d);
 	dump_inserts(d);
 	dump_owns_heap(d);

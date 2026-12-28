@@ -27,8 +27,7 @@ static void root_stack_prev_death (FnState *st, uint32_t root, int32_t old, uint
 	add_insert(st, &dth);
 }
 
-static void sret_track_construct (FnState *st, uint32_t root, int64_t off,
-		int32_t id)
+static void sret_track_construct (FnState *st, uint32_t root, int64_t off, int32_t id)
 {
 	if (!st->summary || root != st->fn->sret || id < 0) return;
 	for (uint32_t i = 0; i < st->sum.ret_n; i++)
@@ -87,6 +86,28 @@ uint32_t construct_sym (Destroyer *d, TypeId dest, uint32_t sym)
 	return dsym != NO_SYMBOL ? dsym : sym;
 }
 
+static int32_t elem_site_ident (FnState *st, uint32_t root, int64_t off, uint32_t k, uint64_t slot)
+{
+	int32_t id = k < st->count ? st->root_site[k] : -1;
+
+	if (id >= 0) {
+		int32_t at = find_cell(st, root, off, 0);
+
+		if (at >= 0 && (int32_t)st->cells[at].ident != id)
+			kill_cell(st, root, off, k, 0);
+		return id;
+	}
+	id = slotmap_get(&st->elem_ids, root, (uint32_t)slot);
+	if (id >= 0) {
+		int32_t at = find_cell(st, root, off, 0);
+
+		if (at >= 0) kill_cell(st, root, off, k, 0);
+	}
+	id = new_ident(st, IDENT_STACK, k, root);
+	if (id >= 0 && k < st->count) st->root_site[k] = id;
+	return id;
+}
+
 void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uint32_t k)
 {
 	TypeId leaf = st->fn->reg_types[root];
@@ -99,24 +120,9 @@ void make_elem_ident (FnState *st, uint32_t root, int64_t off, uint32_t sym, uin
 	uint64_t uidx = (uint64_t)root * st->elem_stride + (uint64_t)slot;
 
 	if (uidx >= (uint64_t)st->nn * st->elem_stride) return;
-	int32_t id = k < st->count ? st->root_site[k] : -1;
+	int32_t id = elem_site_ident(st, root, off, k, (uint64_t)slot);
 
-	if (id >= 0) {
-		int32_t at = find_cell(st, root, off, 0);
-
-		if (at >= 0 && (int32_t)st->cells[at].ident != id)
-			kill_cell(st, root, off, k, 0);
-	} else {
-		id = slotmap_get(&st->elem_ids, root, (uint32_t)slot);
-		if (id >= 0) {
-			int32_t at = find_cell(st, root, off, 0);
-
-			if (at >= 0) kill_cell(st, root, off, k, 0);
-		}
-		id = new_ident(st, IDENT_STACK, k, root);
-		if (id < 0) return;
-		if (k < st->count) st->root_site[k] = id;
-	}
+	if (id < 0) return;
 	slotmap_set(st, &st->elem_ids, root, (uint32_t)slot, id);
 	put_cell(st, &(CellRef){ .root = root, .off = off, .id = id, .k = k, .space = 0 });
 	Ident *p = st->d->idents + id;
@@ -215,6 +221,47 @@ static void field_insert (FnState *st, uint32_t root, int64_t off, int32_t id)
 	st->field_offs[at] = off;
 }
 
+static int32_t field_site_find (FnState *st, uint32_t k, uint32_t root, int64_t off, uint8_t space)
+{
+	for (uint32_t i = 0; i < st->field_site_n; i++) {
+		FieldSite *s = st->field_site + i;
+
+		if (s->k == k && s->root == root && s->off == off
+				&& s->space == space)
+			return s->id;
+	}
+	return -1;
+}
+
+static void field_site_set (FnState *st, uint32_t k, uint32_t root, int64_t off, uint8_t space, int32_t id)
+{
+	for (uint32_t i = 0; i < st->field_site_n; i++) {
+		FieldSite *s = st->field_site + i;
+
+		if (s->k == k && s->root == root && s->off == off
+				&& s->space == space) {
+			s->id = id;
+			return;
+		}
+	}
+	if (st->field_site_n >= st->field_site_cap) {
+		uint32_t old = st->field_site_cap;
+		uint32_t cap = old ? old * 2 : 16;
+		FieldSite *fresh = arena_alloc(st->ir->arena, sizeof(FieldSite) * cap);
+
+		if (old) memcpy(fresh, st->field_site, sizeof(FieldSite) * old);
+		st->field_site = fresh;
+		st->field_site_cap = cap;
+	}
+	FieldSite *s = st->field_site + st->field_site_n++;
+
+	s->k = k;
+	s->root = root;
+	s->off = off;
+	s->space = space;
+	s->id = id;
+}
+
 void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 {
 	uint32_t root = c->root;
@@ -222,15 +269,16 @@ void make_field_ident (FnState *st, CellRef *c, uint32_t sym)
 	uint32_t k = c->k;
 	uint8_t space = c->space;
 	int32_t at = find_cell(st, root, off, space);
-	int32_t id = at >= 0 ? (int32_t)st->cells[at].ident : field_lookup(st, root, off);
+	int32_t id = at >= 0 ? (int32_t)st->cells[at].ident
+			: field_site_find(st, k, root, off, space);
 
+	if (id < 0) id = field_lookup(st, root, off);
 	if (id < 0) {
 		id = new_ident(st, IDENT_STACK, k, root);
 		if (id < 0) return;
-		field_insert(st, root, off, id);
-	} else if (at < 0) {
-		field_insert(st, root, off, id);
 	}
+	field_site_set(st, k, root, off, space, id);
+	if (at < 0) field_insert(st, root, off, id);
 	c->id = id;
 	Ident *p = st->d->idents + id;
 

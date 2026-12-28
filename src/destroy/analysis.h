@@ -33,6 +33,7 @@ typedef struct Repr {
 	int32_t gref;
 	int32_t origin;
 	int32_t fn_of;
+	int32_t pre_head;
 	uint8_t is_const;
 	uint8_t dead;
 	uint8_t may_dead;
@@ -100,6 +101,14 @@ typedef struct EdgePoint {
 	uint32_t point;
 	uint8_t before;
 } EdgePoint;
+
+typedef struct FieldSite {
+	uint32_t k;
+	uint32_t root;
+	int64_t off;
+	int32_t id;
+	uint8_t space;
+} FieldSite;
 
 typedef struct CellRef {
 	uint32_t root;
@@ -227,6 +236,7 @@ typedef struct SummaryState {
 	uint32_t *ret_offs;
 	uint32_t ret_n;
 	int32_t last_ret_class;
+	int32_t last_pre_head;
 	uint32_t frec_n;
 	uint8_t frec_kind[FIELD_REC_CAP];
 	uint32_t frec_slot[FIELD_REC_CAP];
@@ -293,6 +303,9 @@ typedef struct FnState {
 	uint32_t *field_roots;
 	int64_t *field_offs;
 	uint32_t field_cap;
+	FieldSite *field_site;
+	uint32_t field_site_n;
+	uint32_t field_site_cap;
 	int32_t *dyn_ids;
 	uint8_t *dyn_state;
 	DynSlot *dyn_slots;
@@ -405,8 +418,7 @@ void field_unlink (FnState *st, int32_t fid);
 int add_defer_exec_row (FnState *st, int32_t id, uint32_t reg, uint32_t point, uint32_t idx);
 void add_pre_only_row (FnState *st, int32_t id, uint32_t reg, uint32_t point);
 const char *fn_ret_pre_release (IRFn *fn, uint32_t i);
-void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off,
-		uint8_t space, TypeId ftype);
+void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off, uint8_t space, TypeId ftype);
 void record_transfer (FnState *st, uint32_t root, int64_t off, int32_t id);
 int32_t last_def_before (FnState *st, uint32_t reg, uint32_t k);
 int32_t release_param_slot (FnState *st, uint32_t root, int64_t off);
@@ -414,6 +426,7 @@ int32_t release_root_of (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
 void record_release (FnState *st, uint32_t reg, uint32_t k);
 void record_rel_site (FnState *st, int32_t id, uint32_t k);
 int32_t record_pre_release (FnState *st, int32_t id, const char *sym);
+int32_t new_pre_defer_entry (Destroyer *d, const char *sym, uint32_t arm_global, int releases, TypeId val_type);
 uint32_t slice_canon_root (FnState *st, uint32_t root);
 int destroy_releases_field (FnState *st, TypeId root_type, int64_t off);
 int32_t pointee_root (FnState *st, uint32_t reg, int64_t *off);
@@ -445,6 +458,7 @@ void param_own (FnState *st, IRFn *fn, uint32_t reg, uint32_t slot, uint32_t k);
 void apply_effect (FnState *st, EffectSpec *e);
 void fire_drop_defers (FnState *st, int32_t id, uint32_t reg, uint32_t k, int owns);
 void touch_reg (FnState *st, uint32_t reg, uint32_t k);
+void touch_cell_addr (FnState *st, uint32_t reg, uint32_t k);
 void copy_repr (FnState *st, uint32_t dst, uint32_t src, uint32_t k, uint8_t op);
 void handle_const (FnState *st, IRInstr *in, uint32_t k);
 void handle_addr_local (FnState *st, IRInstr *in, uint32_t k);
@@ -462,7 +476,7 @@ int dyn_mark_class (FnState *st, int32_t root, int32_t tid, uint32_t k);
 void dyn_taint (FnState *st, int32_t root);
 void handle_store_ident (FnState *st, CellRef *c);
 int32_t load_source_root (FnState *st, uint32_t reg, uint32_t k, int64_t *off);
-void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off);
+void handle_store_copy (FnState *st, IRInstr *in, uint32_t k, int32_t root, int64_t off, uint8_t space);
 void ret_track (FnState *st, uint32_t i, int32_t id, int is_value);
 void ret_track_pointee (FnState *st, uint32_t i, int32_t id);
 void handle_store (FnState *st, IRInstr *in, uint32_t k);
@@ -480,6 +494,9 @@ void apply_one_ret (FnState *st, RetCtx *cx);
 void scan_fnptrs (FnState *st);
 int release_same (const char *a, const char *b);
 void apply_call (FnState *st, IRInstr *in, uint32_t k);
+void defer_cell_loc (FnState *st, IRDefer *df, uint32_t *root, int64_t *off, uint8_t *space);
+void record_global_elem (FnState *st, int32_t gid, CellRef *c);
+TypeId agg_type_at (TypeId t, int64_t off);
 int32_t defer_snap_by_root (FnState *st, int32_t root);
 int32_t defer_snap_by_reg (FnState *st, uint32_t reg);
 int32_t defer_return_snap (FnState *st, uint32_t reg);
@@ -495,8 +512,7 @@ int holder_live_in (FnState *st, uint32_t b, int32_t id);
 int pred_row_exists (FnState *st, int32_t id, uint32_t lo, uint32_t hi);
 int pred_row_covers (FnState *st, int32_t id, uint32_t lo, uint32_t hi);
 int defer_reg_dominates (FnState *st, IRDefer *df, uint32_t point, uint8_t before);
-int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before,
-		uint32_t *point);
+int edge_place_ok (FnState *st, uint32_t p, uint32_t b, uint8_t *before, uint32_t *point);
 void entry_deaths (FnState *st, uint32_t b);
 void ensure_block (FnState *st, uint32_t b);
 int save_out (FnState *st, uint32_t b);

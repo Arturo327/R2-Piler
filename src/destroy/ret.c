@@ -240,15 +240,71 @@ static void mark_return_defers (FnState *st, uint32_t k, int32_t id)
 	}
 }
 
+static void mark_sret_return_defers (FnState *st, uint32_t k)
+{
+	for (uint32_t s = 0; s < st->defer_n; s++) {
+		IRDefer *df = st->ir->defers + st->defer_list[s];
+
+		if (!df->smart || !df->returns_value) continue;
+		if (!defer_definitely_once(st, df, k)) df->conditional = 1;
+	}
+}
+
 static void add_early_ret_rows (FnState *st, uint32_t k, int32_t id)
 {
-	if (id < 0) return;
+	if (!st->record || id < 0) return;
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df = st->ir->defers + st->defer_list[s];
 
 		if (!df->smart || !df->early_exec || st->snap_ident[s] != id) continue;
 		if (df->direct_release && df->body_releases) continue;
 		add_defer_exec_row(st, id, df->var_reg, k, st->defer_list[s]);
+	}
+}
+
+static int arm_row_exists (FnState *st, uint32_t k, uint32_t idx)
+{
+	Destroyer *d = st->d;
+
+	for (uint32_t j = 0; j < d->insert_count; j++) {
+		Insertion *in = d->inserts + j;
+
+		if (in->fn == st->fidx && in->arm_write && in->point == k && in->arm_idx == idx)
+			return 1;
+	}
+	return 0;
+}
+
+static void add_arm_row (FnState *st, uint32_t k, uint32_t idx)
+{
+	Destroyer *d = st->d;
+	Insertion row = {0};
+
+	row.fn = st->fidx;
+	row.point = k;
+	row.reg = NO_REG;
+	row.before = 1;
+	row.defer = NO_DEFER;
+	row.snap_destroy = NO_SYMBOL;
+	row.dyn_reg = NO_REG;
+	row.dyn_type = TYPE_VOID;
+	row.arm_write = 1;
+	row.arm_idx = idx;
+	d->inserts[d->insert_count++] = row;
+}
+
+static void add_arm_ret_rows (FnState *st, uint32_t k)
+{
+	IR *ir = st->ir;
+
+	if (!st->record) return;
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (df->fn != st->fidx || df->arm_global == NO_REG) continue;
+		if (arm_row_exists(st, k, i)) continue;
+		if (st->d->insert_count >= st->d->insert_cap) continue;
+		add_arm_row(st, k, i);
 	}
 }
 
@@ -274,8 +330,10 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 					&& reg_borrowed(st, in->src1, k))
 				st->sum.ret_borrowed[0] = 1;
 		}
-		if (st->fn->sret != NO_REG && st->fn->sret < st->nn)
+		if (st->fn->sret != NO_REG && st->fn->sret < st->nn) {
 			sret_track_slots(st);
+			mark_sret_return_defers(st, k);
+		}
 		return;
 	}
 	if (did >= 0) {
@@ -285,6 +343,7 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 	int32_t rid = in->src1 < st->nn ? value_ident(st, in->src1) : -1;
 	if (rid < 0) rid = did;
 	add_early_ret_rows(st, k, rid);
+	add_arm_ret_rows(st, k);
 	ret_escape_source(st, in->src1);
 	ret_escape_source(st, in->src2);
 	ret_escape_returned_cells(st);

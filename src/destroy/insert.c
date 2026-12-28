@@ -806,7 +806,7 @@ static void emit_field_ptr (Destroyer *d, IRBuf *b, int32_t fid, uint32_t addr)
 static void emit_field_list (Destroyer *d, IRBuf *b, int32_t owner_id, uint32_t base_addr)
 {
 	if (owner_id < 0 || (uint32_t)owner_id >= d->ident_count) return;
-	for (int32_t f = d->idents[owner_id].field_next; f >= 0;
+	for (int32_t f = d->idents[owner_id].field_child; f >= 0;
 			f = d->idents[f].field_next) {
 		Ident *fp = d->idents + f;
 		TypeId ft = type_repr(fp->field_type);
@@ -822,11 +822,145 @@ static void emit_field_list (Destroyer *d, IRBuf *b, int32_t owner_id, uint32_t 
 	}
 }
 
-static void emit_pre_releases (Destroyer *d, IRBuf *b, Insertion *ins,
-		Ident *id, uint32_t ptr)
+static TypeId pre_param_type (Destroyer *d, uint32_t fn, uint32_t slot)
 {
-	for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next)
-		make_rel_call(d, b, d->pre_releases[e].sym, ins, ptr);
+	IRFn *rf = d->ir->fns + fn;
+
+	for (uint32_t k = 0; k < rf->count; k++) {
+		IRInstr *in = d->ir->instrs + rf->start + k;
+
+		if (in->op != IR_PARAM) break;
+		if (in->target == slot) return in->data_type;
+	}
+	return TYPE_u64;
+}
+
+static uint32_t pre_load_word (Destroyer *d, IRBuf *b, uint32_t fn, uint32_t slot, uint32_t ptr)
+{
+	TypeId wt = pre_param_type(d, fn, slot);
+	uint32_t r = new_reg(d->ir, wt);
+	IRInstr ld = blank(IR_LD_PTR);
+
+	ld.dst = r;
+	ld.src1 = ptr;
+	ld.imm64 = (int64_t)(slot * 8);
+	ld.data_type = wt;
+	buf_push(d->ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+	return r;
+}
+
+static void make_pre_call (Destroyer *d, IRBuf *b, Insertion *ins, PreRelease *pr, uint32_t ptr)
+{
+	const char *sym = pr->sym;
+
+	if (!sym) return;
+	uint32_t fn = find_release(d, sym);
+
+	if (fn == NO_REG) {
+		release_missing(d, ins, sym);
+		return;
+	}
+	if (type_kind(type_repr(pr->val_type)) == TK_CLASS) {
+		IRFn *rf = d->ir->fns + fn;
+		uint32_t words = struct_eightbytes(pr->val_type);
+
+		if (!words) words = rf->param_count ? rf->param_count : 1;
+		if (words > 4) words = 4;
+		uint32_t vals[4] = {0};
+
+		for (uint32_t i = 0; i < words; i++)
+			vals[i] = pre_load_word(d, b, fn, i, ptr);
+		if (rf->is_syn && !rf->is_pub) {
+			syn_clone_body(d, b, rf, syn_make_map(d, rf, vals, words));
+		} else {
+			for (uint32_t i = 0; i < words; i++) make_arg_ins(d->ir, b, vals[i], i);
+			make_call_ins(d->ir, b, fn, words);
+		}
+		return;
+	}
+	make_rel_call(d, b, sym, ins, ptr);
+}
+
+static void emit_pre_entry (Destroyer *d, IRBuf *b, Insertion *ins, PreRelease *pr, uint32_t ptr)
+{
+	if (pr->guard_reg == NO_REG) {
+		make_pre_call(d, b, ins, pr, ptr);
+		return;
+	}
+	IR *ir = d->ir;
+	uint32_t cnt = new_reg(ir, TYPE_i64);
+	IRInstr mv = blank(IR_MOVE);
+
+	mv.dst = cnt;
+	mv.src1 = pr->guard_reg;
+	mv.data_type = TYPE_i64;
+	buf_push(ir, b, &mv, IR_ORIGIN_NONE, NO_REG);
+	uint32_t skip = ir->label_count++;
+	uint32_t top = ir->label_count++;
+
+	sweep_jump(d, b, IR_JZ, cnt, skip);
+	sweep_label(d, b, top);
+	make_pre_call(d, b, ins, pr, ptr);
+	uint32_t one = sweep_const(d, b, 1);
+	SweepBinSpec sp = { .d = d, .b = b, .op = IR_SUB, .dst = cnt, .a = cnt, .c = one };
+
+	sweep_bin(&sp);
+	sweep_jump(d, b, IR_JNZ, cnt, top);
+	sweep_label(d, b, skip);
+}
+
+static void emit_pre_mode (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, uint32_t ptr, int mode)
+{
+	for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next) {
+		PreRelease *pr = d->pre_releases + e;
+
+		if (mode == 1 && pr->releases) continue;
+		if (mode == 2 && !pr->releases) continue;
+		emit_pre_entry(d, b, ins, pr, ptr);
+	}
+}
+
+static PreRelease *first_release_pre (Destroyer *d, Ident *id)
+{
+	for (int32_t e = id->pre_release; e >= 0; e = d->pre_releases[e].next) {
+		PreRelease *pr = d->pre_releases + e;
+
+		if (pr->releases) return pr;
+	}
+	return NULL;
+}
+
+typedef struct PreEmitCtx {
+	Destroyer *d;
+	IRBuf *b;
+	Insertion *ins;
+	Ident *id;
+	uint32_t ptr;
+} PreEmitCtx;
+
+enum { PRE_RUN_NORMAL = 0, PRE_GUARDED = 1, PRE_DONE = 2 };
+
+static int emit_pre_branch (PreEmitCtx *cx, uint32_t *done)
+{
+	PreRelease *rel = first_release_pre(cx->d, cx->id);
+
+	emit_pre_mode(cx->d, cx->b, cx->ins, cx->id, cx->ptr, 1);
+	if (!rel) return PRE_RUN_NORMAL;
+	if (rel->guard_reg == NO_REG) {
+		emit_pre_entry(cx->d, cx->b, cx->ins, rel, cx->ptr);
+		return PRE_DONE;
+	}
+	uint32_t normal = cx->d->ir->label_count++;
+	IRInstr j = blank(IR_JZ);
+
+	*done = cx->d->ir->label_count++;
+	j.src1 = rel->guard_reg;
+	j.target = normal;
+	buf_push(cx->d->ir, cx->b, &j, IR_ORIGIN_NONE, NO_REG);
+	emit_pre_entry(cx->d, cx->b, cx->ins, rel, cx->ptr);
+	sweep_jump(cx->d, cx->b, IR_JMP, NO_REG, *done);
+	sweep_label(cx->d, cx->b, normal);
+	return PRE_GUARDED;
 }
 
 static uint32_t make_cell_addr (Destroyer *d, IRBuf *b, Insertion *ins);
@@ -868,25 +1002,40 @@ static void make_fields_only_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident 
 	emit_field_list(d, b, (int32_t)(id - d->idents), base);
 }
 
+static uint32_t stack_ident_addr (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	if (ins->space == 2) return make_space2_base(d, b, ins);
+	if (ins->space == 1) return ins->reg;
+	IR *ir = d->ir;
+	uint32_t addr = new_reg(ir, TYPE_i64);
+
+	make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
+	return addr;
+}
+
 static void make_stack_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id)
 {
-	IR *ir = d->ir;
-	uint32_t addr;
+	if (ins->skip_destroy && id->field_child < 0) return;
+	uint32_t addr = stack_ident_addr(d, b, ins);
 
-	if (ins->skip_destroy && id->field_next < 0) return;
-	if (ins->space == 2) addr = make_space2_base(d, b, ins);
-	else if (ins->space == 1) addr = ins->reg;
-	else {
-		addr = new_reg(ir, TYPE_i64);
-		make_addr_ins(ir, b, addr, ins->reg, ir->reg_types[ins->reg]);
-	}
 	addr = field_addr_plus(d, b, addr, ins->off);
-	if (!ins->skip_destroy) {
-		if (!id->dropped && !id->released)
-			emit_pre_releases(d, b, ins, id, addr);
-		make_destroy(d, b, id->destroy_sym, addr);
+	if (ins->skip_destroy) {
+		emit_field_list(d, b, (int32_t)(id - d->idents), addr);
+		return;
 	}
+	if (id->dropped || id->released) {
+		make_destroy(d, b, id->destroy_sym, addr);
+		emit_field_list(d, b, (int32_t)(id - d->idents), addr);
+		return;
+	}
+	PreEmitCtx cx = { .d = d, .b = b, .ins = ins, .id = id, .ptr = addr };
+	uint32_t done = NO_LABEL;
+	int branch = emit_pre_branch(&cx, &done);
+
+	if (branch == PRE_DONE) return;
+	make_destroy(d, b, id->destroy_sym, addr);
 	emit_field_list(d, b, (int32_t)(id - d->idents), addr);
+	if (branch == PRE_GUARDED) sweep_label(d, b, done);
 }
 
 static int reg_has_other_row (Destroyer *d, const Insertion *self, uint32_t reg)
@@ -960,7 +1109,7 @@ static uint32_t heap_guard_zero (Destroyer *d, IRBuf *b, uint32_t ptr, int neutr
 
 static void heap_emit_fields (Destroyer *d, IRBuf *b, Ident *id, uint32_t ptr)
 {
-	if (id->field_next < 0) return;
+	if (id->field_child < 0) return;
 	uint32_t skip = NO_LABEL;
 
 	if (id->may_null) {
@@ -993,8 +1142,7 @@ static void heap_emit_clear_reg (IR *ir, IRBuf *b, uint32_t dst, uint32_t zero)
 	buf_push(ir, b, &mv, IR_ORIGIN_NONE, NO_REG);
 }
 
-static void heap_emit_neutralize (Destroyer *d, IRBuf *b, Ident *id,
-		uint32_t ptr, uint32_t nskip)
+static void heap_emit_neutralize (Destroyer *d, IRBuf *b, Ident *id, uint32_t ptr, uint32_t nskip)
 {
 	IR *ir = d->ir;
 	uint32_t zero = new_reg(ir, TYPE_i64);
@@ -1015,8 +1163,7 @@ static void heap_emit_neutralize (Destroyer *d, IRBuf *b, Ident *id,
 	buf_push(ir, b, &l, IR_ORIGIN_NONE, NO_REG);
 }
 
-static void heap_emit_destroy_release (Destroyer *d, IRBuf *b, Insertion *ins,
-		Ident *id, uint32_t ptr)
+static void heap_emit_destroy_release (Destroyer *d, IRBuf *b, Insertion *ins, Ident *id, uint32_t ptr)
 {
 	int snap = ins->guard != 0;
 	uint32_t dsym = snap ? ins->snap_destroy : id->destroy_sym;
@@ -1034,14 +1181,23 @@ static void make_heap_ident_ins (Destroyer *d, IRBuf *b, Insertion *ins, Ident *
 	uint32_t ptr = heap_ptr_load(d, b, ins, id);
 	int neutralize = heap_neutralize(d, ins, id);
 	uint32_t nskip = heap_guard_zero(d, b, ptr, neutralize);
+	int active = !ins->skip_destroy && !id->dropped && !id->released;
+	PreRelease *rel = active ? first_release_pre(d, id) : NULL;
+	int branch = PRE_RUN_NORMAL;
+	uint32_t done = NO_LABEL;
 
-	if (!ins->skip_destroy && !id->dropped && !id->released)
-		emit_pre_releases(d, b, ins, id, ptr);
+	if (active && rel && !ident_pointee(id) && !(ins->edge && id->pointee_owned)) {
+		PreEmitCtx cx = { .d = d, .b = b, .ins = ins, .id = id, .ptr = ptr };
+
+		branch = emit_pre_branch(&cx, &done);
+	} else if (active) emit_pre_mode(d, b, ins, id, ptr, 0);
+	if (branch == PRE_DONE) return;
 	if (ident_pointee(id) || (ins->edge && id->pointee_owned)) {
 		make_pointee_release(d, b, ptr, id->release_sym, ins);
 		return;
 	}
 	heap_emit_destroy_release(d, b, ins, id, ptr);
+	if (branch == PRE_GUARDED) sweep_label(d, b, done);
 	if (neutralize) heap_emit_neutralize(d, b, id, ptr, nskip);
 }
 
@@ -1123,7 +1279,7 @@ static void make_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 			ptr = new_reg(d->ir, TYPE_i64);
 			make_addr_ins(d->ir, b, ptr, ins->reg, d->ir->reg_types[ins->reg]);
 		}
-		emit_pre_releases(d, b, ins, id, ptr);
+		emit_pre_mode(d, b, ins, id, ptr, 0);
 		return;
 	}
 	if (ins->fields_only) {
@@ -1593,6 +1749,50 @@ typedef struct PointCtx {
 	int *touched;
 } PointCtx;
 
+static void alloc_capture_regs (Destroyer *d, IR *ir, uint32_t f)
+{
+	for (uint32_t i = 0; i < d->insert_count; i++) {
+		Insertion *ins = d->inserts + i;
+
+		if (ins->fn != f || !ins->capture) continue;
+		if (ins->pre_idx >= d->pre_release_count) continue;
+		PreRelease *pr = d->pre_releases + ins->pre_idx;
+
+		if (pr->guard_reg == NO_REG) pr->guard_reg = new_reg(ir, TYPE_i64);
+	}
+}
+
+static void emit_capture (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	if (ins->pre_idx >= d->pre_release_count) return;
+	PreRelease *pr = d->pre_releases + ins->pre_idx;
+
+	if (pr->guard_reg == NO_REG) return;
+	IR *ir = d->ir;
+	IRInstr ld = blank(IR_LD_GLOBAL);
+
+	ld.dst = pr->guard_reg;
+	ld.target = ins->arm_global;
+	ld.data_type = TYPE_i64;
+	buf_push(ir, b, &ld, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void emit_arm_write (Destroyer *d, IRBuf *b, Insertion *ins)
+{
+	IR *ir = d->ir;
+
+	if (ins->arm_idx >= ir->defer_count) return;
+	IRDefer *df = ir->defers + ins->arm_idx;
+
+	if (df->arm_global == NO_REG || df->count_reg == NO_REG) return;
+	IRInstr st = blank(IR_STR_GLOBAL);
+
+	st.src1 = df->count_reg;
+	st.target = df->arm_global;
+	st.data_type = TYPE_i64;
+	buf_push(ir, b, &st, IR_ORIGIN_NONE, NO_REG);
+}
+
 static void make_point (PointCtx *cx, uint32_t k, int before)
 {
 	Destroyer *d = cx->d;
@@ -1603,7 +1803,13 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 		Insertion *ins = d->inserts + *cx->pos;
 		Ident *p = d->idents + ins->ident;
 
-		if (ins->defer != NO_DEFER) {
+		if (ins->capture) {
+			emit_capture(d, cx->b, ins);
+			*cx->touched = 1;
+		} else if (ins->arm_write) {
+			emit_arm_write(d, cx->b, ins);
+			*cx->touched = 1;
+		} else if (ins->defer != NO_DEFER) {
 			make_defer_body(d, cx->b, ins);
 			*cx->touched = 1;
 		} else if (ins->global) {
@@ -1755,6 +1961,14 @@ static void rebuild_finish (IR *ir, IRFn *fn, IRBuf *b, int touched)
 	if (touched) fn->no_tail = 1;
 }
 
+static void rebuild_push_range (PointCtx *pc, uint32_t start, uint32_t k, uint32_t end)
+{
+	IR *ir = pc->d->ir;
+	RangeSpec rs = { .in = ir->instrs + start + k, .origins = ir->origins + start + k, .ids = ir->origin_ids + start + k, .n = end - k };
+
+	buf_push_range(ir, pc->b, &rs);
+}
+
 static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 {
 	IR *ir = d->ir;
@@ -1764,6 +1978,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	int touched = 0;
 
 	rebuild_set_regs(ir, fn);
+	alloc_capture_regs(d, ir, f);
 	fn->start = b->count;
 	emit_guard_inits(d, b, f);
 	emit_defer_inits(d, b, f);
@@ -1785,9 +2000,7 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 		if (ng != NO_REG && (end == count || ng < end)) end = ng;
 		if (end <= k) end = k + 1;
 		if (end > count) end = count;
-		RangeSpec rs = { .in = ir->instrs + start + k, .origins = ir->origins + start + k,
-				.ids = ir->origin_ids + start + k, .n = end - k };
-		buf_push_range(ir, b, &rs);
+		rebuild_push_range(&pc, start, k, end);
 		k = end;
 		make_point(&pc, k - 1, 0);
 	}

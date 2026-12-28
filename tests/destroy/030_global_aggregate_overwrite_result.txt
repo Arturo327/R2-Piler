@@ -1,0 +1,15 @@
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects main: ret=none
+ident 0: fn 0, global 'p030_d', birth +1, death +14, line 1:1
+ident 1: fn 0, global free+destroy 'g', birth +2, death +16, line 1:1, release free
+ident 2: fn 0, stack destroy, birth +6, death +6, line 1:1
+ident 3: fn 0, heap free+destroy, birth +11, death +16, line 1:1, release free
+ident 4: fn 0, stack destroy, birth +6, death +6, line 1:1
+ident 5: fn 3, stack escaped, birth +5, death +6, line 19:1
+ident 6: fn 3, stack free+destroy, birth +7, death +7, line 19:1
+insert 0: fn 3, stack destroy id 4 before +7
+insert 1: fn 3, heap free+destroy id 3 before +12
+insert 2: fn 35, global free+destroy id 1 before +4
+owns-heap: g
+destroy fn: __r2_destroy_5tests7destroy34030_global_aggregate_overwrite_src

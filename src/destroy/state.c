@@ -29,6 +29,7 @@ void repr_clear (Repr *r)
 	r->gref = -1;
 	r->origin = -1;
 	r->fn_of = -1;
+	r->pre_head = -1;
 	r->is_const = 0;
 	r->dead = 0;
 	r->may_dead = 0;
@@ -51,6 +52,7 @@ int repr_eq (const Repr *a, const Repr *b)
 	if (a->dyn_off != b->dyn_off) return 0;
 	if (a->gref != b->gref || a->addr_global != b->addr_global) return 0;
 	if (a->origin != b->origin || a->fn_of != b->fn_of) return 0;
+	if (a->pre_head != b->pre_head) return 0;
 	return !a->is_const || a->const_val == b->const_val;
 }
 
@@ -285,6 +287,22 @@ int32_t next_alias_child (FnState *st, int32_t id)
 	return st->child_next[id - (int32_t)st->ident_mark];
 }
 
+static void init_ident_birth (FnState *st, Ident *p, uint32_t k)
+{
+	p->birth_line = 1;
+	p->birth_col = 1;
+	if (st->start + k >= st->ir->instr_count) return;
+	IRInstr *in = st->ir->instrs + st->start + k;
+
+	if (in->line) p->birth_line = in->line;
+	if (!st->ir->origin_ids) return;
+	uint32_t node = st->ir->origin_ids[st->start + k];
+
+	if (!node || node >= st->ir->ast->count) return;
+	if (!in->line) p->birth_line = st->ir->ast->nodes[node].line;
+	p->birth_col = st->ir->ast->nodes[node].col;
+}
+
 int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 {
 	Destroyer *d = st->d;
@@ -302,6 +320,7 @@ int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 	p->pre_release = -1;
 	p->owner_id = -1;
 	p->field_next = -1;
+	p->field_child = -1;
 	p->home_reg = NO_REG;
 	p->fn = st->fidx;
 	p->kind = kind;
@@ -309,21 +328,7 @@ int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 	p->last_use = k;
 	p->root = root;
 	p->destroy_sym = NO_SYMBOL;
-	p->birth_line = 1;
-	p->birth_col = 1;
-	if (st->start + k < st->ir->instr_count) {
-		IRInstr *in = st->ir->instrs + st->start + k;
-
-		if (in->line) p->birth_line = in->line;
-		if (st->ir->origin_ids) {
-			uint32_t node = st->ir->origin_ids[st->start + k];
-
-			if (node && node < st->ir->ast->count) {
-				if (!in->line) p->birth_line = st->ir->ast->nodes[node].line;
-				p->birth_col = st->ir->ast->nodes[node].col;
-			}
-		}
-	}
+	init_ident_birth(st, p, k);
 	return id;
 }
 
@@ -873,6 +878,23 @@ uint32_t death_point_of (FnState *st, uint32_t u, uint8_t *before)
 	return point;
 }
 
+static int kill_has_holder (FnState *st, int32_t id, uint32_t excl, uint32_t k)
+{
+	for (uint32_t r = 0; r < st->nn; r++) {
+		Repr *rp = st->regs + r;
+
+		if (r == excl || rp->dead) continue;
+		if (rp->prov != id && rp->derived != id) continue;
+		if (local_name(st, r, &(uint16_t){0})) return 1;
+		if (reg_used_after(st, r, k)) return 1;
+		if (st->block_of && k < st->count
+				&& reg_live_out(st, st->block_of[k], r)) return 1;
+	}
+	for (uint32_t i = 0; i < st->ncell; i++)
+		if (!st->cells[i].dead && (int32_t)st->cells[i].ident == id) return 1;
+	return 0;
+}
+
 void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 {
 	if (!(reg < st->nn)) return;
@@ -890,9 +912,10 @@ void kill_reg (FnState *st, uint32_t reg, uint32_t k)
 			st->ncell--;
 			st->cells[i] = st->cells[st->ncell];
 		}
-	if (dth.id >= 0 && !has_holder(st, dth.id)) {
+	if (dth.id >= 0 && !kill_has_holder(st, dth.id, reg, k)) {
 		if (dth.owns) st->d->idents[dth.id].exit_scheduled = 1;
 		add_insert(st, &dth);
+		destroy_mark_dead(st, dth.id);
 	}
 }
 
@@ -903,7 +926,7 @@ void field_unlink (FnState *st, int32_t fid)
 
 	if (p->owner_id < 0) return;
 	int32_t owner = p->owner_id;
-	int32_t *link = &st->d->idents[owner].field_next;
+	int32_t *link = &st->d->idents[owner].field_child;
 
 	while (*link >= 0) {
 		if (*link == fid) {
@@ -947,7 +970,7 @@ void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off, uint8_t s
 	Ident *op = st->d->idents + owner;
 
 	if (op->kind == IDENT_GLOBAL) return;
-	int32_t *link = &op->field_next;
+	int32_t *link = &op->field_child;
 
 	while (*link >= 0) {
 		int32_t cur = *link;
@@ -966,8 +989,8 @@ void field_link (FnState *st, int32_t fid, uint32_t root, int64_t off, uint8_t s
 	p->field_off = off;
 	p->field_space = space;
 	p->field_type = ftype;
-	p->field_next = op->field_next;
-	op->field_next = fid;
+	p->field_next = op->field_child;
+	op->field_child = fid;
 }
 
 void kill_cell (FnState *st, uint32_t root, int64_t off, uint32_t k, uint8_t space)
@@ -1078,6 +1101,14 @@ TypeId field_type_at (FnState *st, uint32_t root, int64_t off)
 
 	if (type_kind(t) == TK_PTR) t = types[t].base;
 	t = type_canon(t);
+	if (type_kind(t) == TK_ARRAY || type_kind(t) == TK_SLICE) {
+		TypeId elem = type_repr(types[t].base);
+		int64_t esz = types[elem].size;
+
+		if (type_kind(elem) != TK_STRUCT || !esz) return TYPE_ERROR;
+		off %= esz;
+		t = type_canon(elem);
+	}
 	if (type_kind(t) != TK_STRUCT && type_kind(t) != TK_CLASS)
 		return TYPE_ERROR;
 	for (uint16_t i = 0; i < types[t].field_count; i++)
@@ -1218,6 +1249,21 @@ void record_rel_site (FnState *st, int32_t id, uint32_t k)
 	d->rel_site_count++;
 }
 
+int32_t new_pre_defer_entry (Destroyer *d, const char *sym, uint32_t arm_global, int releases, TypeId val_type)
+{
+	if (d->pre_release_count >= d->pre_release_cap) return -1;
+	uint32_t idx = d->pre_release_count++;
+	PreRelease *pr = d->pre_releases + idx;
+
+	pr->sym = sym;
+	pr->next = -1;
+	pr->arm_global = arm_global;
+	pr->guard_reg = NO_REG;
+	pr->val_type = val_type;
+	pr->releases = (uint8_t)releases;
+	return (int32_t)idx;
+}
+
 int32_t record_pre_release (FnState *st, int32_t id, const char *sym)
 {
 	Destroyer *d = st->d;
@@ -1227,13 +1273,45 @@ int32_t record_pre_release (FnState *st, int32_t id, const char *sym)
 
 	for (int32_t e = p->pre_release; e >= 0; e = d->pre_releases[e].next)
 		if (!strcmp(d->pre_releases[e].sym, sym)) return e;
-	if (d->pre_release_count >= d->pre_release_cap) return -1;
-	uint32_t idx = d->pre_release_count++;
+	int32_t idx = new_pre_defer_entry(d, sym, NO_REG, 0, TYPE_VOID);
 
-	d->pre_releases[idx].sym = sym;
-	d->pre_releases[idx].next = p->pre_release;
-	p->pre_release = (int32_t)idx;
-	return (int32_t)idx;
+	if (idx < 0) return -1;
+	PreRelease *pr = d->pre_releases + idx;
+
+	pr->next = p->pre_release;
+	p->pre_release = idx;
+	return idx;
+}
+
+static int release_from_memory (FnState *st, uint32_t reg, uint32_t k)
+{
+	for (int hop = 0; hop < 16 && reg < st->nn; hop++) {
+		int32_t di = last_def_before(st, reg, k);
+
+		if (di < 0) return 0;
+		IRInstr *d = st->ir->instrs + st->start + (uint32_t)di;
+
+		if (d->op == IR_MOVE || d->op == IR_EXTEND || d->op == IR_CVT) {
+			reg = d->src1;
+			continue;
+		}
+		if (d->op == IR_ADD || d->op == IR_SUB) {
+			if (d->src2 < st->nn && st->regs[d->src2].is_const) {
+				reg = d->src1;
+				continue;
+			}
+			if (d->src1 < st->nn && st->regs[d->src1].is_const) {
+				reg = d->src2;
+				continue;
+			}
+			return 1;
+		}
+		if (d->op == IR_LD_PTR || d->op == IR_LD_LOCAL
+				|| d->op == IR_LD_GLOBAL || d->op == IR_SELECT)
+			return 1;
+		return 0;
+	}
+	return 0;
 }
 
 void record_release (FnState *st, uint32_t reg, uint32_t k)
@@ -1241,6 +1319,7 @@ void record_release (FnState *st, uint32_t reg, uint32_t k)
 	int64_t off = 0;
 
 	if (!st->summary || !(reg < st->nn)) return;
+	if (!release_from_memory(st, reg, k)) return;
 	int32_t root = release_root_of(st, reg, k, &off);
 
 	if (root < 0 || (uint32_t)root >= st->nn) return;

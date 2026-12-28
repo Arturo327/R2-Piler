@@ -406,23 +406,28 @@ static const char *ret_defer_syn_name (FnState *st, uint32_t ir_idx)
 	return copy;
 }
 
-static void ret_mark_early_defers (FnState *st, uint32_t slot, int early,
-		int *changed)
+static void ret_mark_new_defers (FnState *st, uint32_t slot, int use_new, int *changed)
 {
 	for (uint32_t s = 0; s < st->defer_n; s++) {
 		IRDefer *df = st->ir->defers + st->defer_list[s];
 
 		if (!df->smart || !df->returns_value || df->ret_slot != slot) continue;
-		if (df->early_exec != early) {
-			df->early_exec = (uint8_t)early;
+		if (df->early_exec) {
+			df->early_exec = 0;
+			*changed = 1;
+		}
+		if (df->new_pre != use_new) {
+			df->new_pre = (uint8_t)use_new;
+			*changed = 1;
+		}
+		if (use_new && !df->conditional) {
+			df->conditional = 1;
 			*changed = 1;
 		}
 	}
 }
 
-static void ret_apply_defer_effect (FnState *st, TypeId t,
-		const RetDeferInfo *info, uint8_t *eff, const char **release,
-		const char **pre)
+static void ret_apply_defer_effect (FnState *st, TypeId t, const RetDeferInfo *info, uint8_t *eff, const char **release, const char **pre)
 {
 	TypeKind tk = type_kind(type_repr(t));
 
@@ -435,8 +440,7 @@ static void ret_apply_defer_effect (FnState *st, TypeId t,
 	} else *pre = ret_defer_syn_name(st, info->leader_ir);
 }
 
-static void write_ret_slot_result (FnState *st, uint32_t i, uint8_t eff,
-		const char *release, int *changed)
+static void write_ret_slot_result (FnState *st, uint32_t i, uint8_t eff, const char *release, int *changed)
 {
 	IRFn *fn = st->fn;
 
@@ -467,9 +471,6 @@ static int write_ret_effects (FnState *st)
 	int changed = 0;
 
 	for (uint32_t i = 0; i < st->sum.ret_n; i++) {
-		uint8_t eff;
-		const char *release = NULL;
-		const char *pre = NULL;
 		TypeId t = fn_ret_type_at(st->ir, fn, i);
 
 		write_ret_may_null(st, fn, i, &changed);
@@ -481,14 +482,16 @@ static int write_ret_effects (FnState *st)
 
 		ret_defer_scan(st, i, &info);
 		int is_class = type_kind(type_repr(t)) == TK_CLASS;
-		int early = info.count && (info.any_cond
-				|| (is_class && !info.releases_body && !info.any_direct));
+		int use_new = info.count && (info.any_cond || is_class);
 
-		if (info.count) ret_mark_early_defers(st, i, early, &changed);
-		eff = ret_slot_effect(st, i, t, inferred_cell, &release);
-		if (info.count && !early)
+		if (info.count) ret_mark_new_defers(st, i, use_new, &changed);
+		const char *release = NULL;
+		uint8_t eff = ret_slot_effect(st, i, t, inferred_cell, &release);
+		const char *pre = NULL;
+
+		if (info.count && !use_new)
 			ret_apply_defer_effect(st, t, &info, &eff, &release, &pre);
-		if (early) pre = NULL;
+		if (use_new) pre = NULL;
 		write_ret_pre(st, i, pre, &changed);
 		write_ret_destroy_sym(st, i, &changed);
 		write_ret_slot_result(st, i, eff, release, &changed);
@@ -964,6 +967,16 @@ static int defer_body_merge (FnState *st, uint32_t b, int *again)
 	return 1;
 }
 
+static void defer_body_clear (FnState *st, uint32_t slot)
+{
+	if (st->snap_ident[slot] < 0) return;
+	Ident *p = st->d->idents + st->snap_ident[slot];
+
+	p->released = 0;
+	p->escaped = 0;
+	p->dropped = 0;
+}
+
 static void defer_body_last (FnState *st, IRDefer *df, uint32_t slot, uint32_t b)
 {
 	run_block_instrs(st, b);
@@ -977,6 +990,7 @@ static void analyze_defer_body_blocks (FnState *st, IRDefer *df, uint32_t slot, 
 
 	while (again) {
 		again = 0;
+		defer_body_clear(st, slot);
 		for (uint32_t b = b0; b < b1; b++) {
 			if (b == b0) seed_body_block(st, slot, b);
 			else if (!defer_body_merge(st, b, &again)) continue;
@@ -999,13 +1013,7 @@ static void analyze_defer_body (FnState *st, uint32_t slot)
 	uint32_t b0 = st->block_of[rel];
 	uint32_t b1 = st->block_of[rel + df->body_count - 1] + 1;
 
-	if (st->snap_ident[slot] >= 0) {
-		Ident *p = st->d->idents + st->snap_ident[slot];
-
-		p->released = 0;
-		p->escaped = 0;
-		p->dropped = 0;
-	}
+	defer_body_clear(st, slot);
 	analyze_defer_body_blocks(st, df, slot, b0, b1);
 	defer_body_reset(st, slot);
 }

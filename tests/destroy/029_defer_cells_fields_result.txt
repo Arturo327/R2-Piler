@@ -1,0 +1,20 @@
+defer 0: fn 4, node 63, tracked 'ps'
+defer 1: fn 4, node 91, tracked 'h'
+effects C::init: 0=reinit 1=escape ret=none
+effects C::destroy: 0=dropped ret=none
+effects H::init: 0=none 1=escape ret=none
+effects main: ret=none
+ident 0: fn 0, global escaped 'p029_mark', birth +1, death +58, line 1:1
+ident 1: fn 3, stack escaped, birth +7, death +8, line 17:1
+ident 2: fn 3, stack free+destroy, birth +9, death +9, line 17:1
+ident 3: fn 4, heap free+destroy, birth +3, death +10, line 21:1, release free
+ident 4: fn 4, heap free+destroy, birth +21, death +29, line 25:1, name 's', release free
+ident 5: fn 4, stack destroy, birth +37, death +38, line 28:1
+ident 6: fn 4, stack escaped, birth +51, death +52, line 30:1
+ident 7: fn 4, stack destroy, birth +53, death +55, line 30:1
+insert 0: fn 4, heap free+destroy id 3 defer 0 before +10
+insert 1: fn 4, heap free+destroy id 3 before +10
+insert 2: fn 4, heap free+destroy id 4 before +32
+insert 3: fn 4, stack destroy id 5 defer 1 before +53
+insert 4: fn 4, stack destroy id 5 before +53
+insert 5: fn 4, stack destroy id 7 at +55

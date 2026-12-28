@@ -69,7 +69,8 @@ static uint32_t defer_root_sym (IR *ir, uint32_t node, int64_t *off, TypeId *typ
 	}
 	if (n->type == NODE_CAST) return defer_root_sym(ir, n->child, off, type);
 	uint32_t root = defer_root_sym(ir, n->child, off, type);
-	TypeId cur = type_repr(*type);
+	TypeId t = type_repr(*type);
+	TypeId cur = type_repr(t);
 
 	if (n->type == NODE_DEREF) {
 		if (type_kind(cur) == TK_PTR) *type = types[cur].base;
@@ -77,6 +78,7 @@ static uint32_t defer_root_sym (IR *ir, uint32_t node, int64_t *off, TypeId *typ
 	}
 
 	if (n->type == NODE_DOT) {
+		while (type_kind(cur) == TK_PTR) cur = type_repr(types[cur].base);
 		const StructField *f = find_field(cur, n->str, n->len);
 
 		if (f) {
@@ -157,12 +159,20 @@ static uint32_t defer_new_slot (IR *ir, ASTNode *n)
 	d->body_releases = 0;
 	d->body_drops = 0;
 	d->body_escapes = 0;
+	d->ret_owned_seen = 0;
+	d->ret_borrowed_seen = 0;
 	d->warned = 0;
+	d->fired = 0;
+	d->snap_seen = 0;
 	d->cell_target = 0;
 	d->var_space = 0;
 	d->var_off = 0;
 	d->conditional = 0;
+	d->early_exec = 0;
 	d->count_reg = NO_REG;
+	d->new_pre = 0;
+	d->arm_global = NO_REG;
+	d->snap_id = NO_REG;
 	return id;
 }
 
@@ -637,8 +647,7 @@ static int switch_compare (uint64_t a, uint64_t b, int sgn)
 	return a < b ? -1 : a > b;
 }
 
-static int switch_range (SwitchCase *cases, uint32_t n,
-		TypeId type, uint64_t *lo, uint64_t *hi)
+static int switch_range (SwitchCase *cases, uint32_t n, TypeId type, uint64_t *lo, uint64_t *hi)
 {
 	int sgn = types[type].sign;
 	uint64_t span;

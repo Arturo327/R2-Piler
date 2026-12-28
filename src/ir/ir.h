@@ -88,12 +88,21 @@ typedef struct IRCallSnap {
 	uint32_t n;
 } IRCallSnap;
 
+typedef struct IRPreDefer {
+	const char *sym;
+	uint32_t arm_global;
+	uint8_t slot;
+	uint8_t releases;
+} IRPreDefer;
+
 typedef struct IRFn {
 	char *name;
 	char *sym;
 	const char *ret_release;
 	const char **ret_releases;
 	const char **ret_pre_releases;
+	IRPreDefer *pre_defers;
+	uint32_t pre_defer_count;
 	TypeId *reg_types;
 	uint8_t *addressed;
 	uint8_t *reg_bits;
@@ -328,6 +337,8 @@ typedef struct IRDefer {
 	uint8_t snap_seen;
 	uint8_t conditional;
 	uint8_t early_exec;
+	uint8_t new_pre;
+	uint32_t arm_global;
 	uint32_t snap_id;
 	uint32_t count_reg;
 } IRDefer;

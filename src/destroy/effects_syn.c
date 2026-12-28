@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "destroy/destroy.h"
+#include "destroy/analysis.h"
 #include "destroy/effects_internal.h"
 #include "ir/internal.h"
 #include "sema/common.h"
@@ -21,14 +22,10 @@ char *defer_syn_name (Destroyer *d, uint32_t idx, IRDefer *df)
 	IRFn *src = ir->fns + df->fn;
 	const char *mod = ir->mod ? ir->mod : "m";
 	const char *fmt = "_r2_d_%s_%u%.*s_%u%.*s_%u";
-	int n = snprintf(NULL, 0, fmt, mod, (unsigned)src->len,
-			(int)src->len, src->name, (unsigned)df->var_len,
-			(int)df->var_len, df->var_name, (unsigned)idx);
+	int n = snprintf(NULL, 0, fmt, mod, (unsigned)src->len, (int)src->len, src->name, (unsigned)df->var_len, (int)df->var_len, df->var_name, (unsigned)idx);
 	char *name = arena_alloc(ir->arena, (size_t)n + 1);
 
-	snprintf(name, (size_t)n + 1, fmt, mod, (unsigned)src->len,
-			(int)src->len, src->name, (unsigned)df->var_len,
-			(int)df->var_len, df->var_name, (unsigned)idx);
+	snprintf(name, (size_t)n + 1, fmt, mod, (unsigned)src->len, (int)src->len, src->name, (unsigned)df->var_len, (int)df->var_len, df->var_name, (unsigned)idx);
 	return name;
 }
 
@@ -106,8 +103,7 @@ static uint32_t syn_emit_params (Destroyer *d, IRDefer *df, IRFn *src, int32_t *
 	return pregs[0];
 }
 
-static void syn_mark_addressed (IR *ir, uint8_t *src_addr, int32_t *map,
-		uint32_t src_regs)
+static void syn_mark_addressed (IR *ir, uint8_t *src_addr, int32_t *map, uint32_t src_regs)
 {
 	if (!ir->addressed || !src_addr) return;
 	for (uint32_t r = 0; r < src_regs; r++)
@@ -126,9 +122,7 @@ static void syn_copy_body (SynCopySpec *sp)
 			.regmap_count = sp->src_regs, .regtypes = sp->src_types,
 			.origin_from_src = 1, .append_ir = 1 };
 
-	clone_range(&cs, ir->instrs + df->body_start,
-			ir->origins + df->body_start,
-			ir->origin_ids + df->body_start, df->body_count);
+	clone_range(&cs, ir->instrs + df->body_start, ir->origins + df->body_start, ir->origin_ids + df->body_start, df->body_count);
 	syn_mark_addressed(ir, sp->src_addr, sp->map, sp->src_regs);
 }
 
@@ -188,8 +182,7 @@ static void syn_finish_fn (IR *ir, uint32_t idx, uint32_t fidx)
 	ir->defers[idx].syn_fn = fidx;
 }
 
-static uint32_t create_syn_fn (Destroyer *d, uint32_t idx,
-		const uint32_t *members, uint32_t n_members)
+static uint32_t create_syn_fn (Destroyer *d, uint32_t idx, const uint32_t *members, uint32_t n_members)
 {
 	IR *ir = d->ir;
 	IRDefer *df = ir->defers + idx;
@@ -219,44 +212,146 @@ static uint32_t create_syn_fn (Destroyer *d, uint32_t idx,
 	return fidx;
 }
 
+static const char *copy_syn_name (Destroyer *d, uint32_t idx)
+{
+	IRDefer *df = d->ir->defers + idx;
+	char *raw = defer_syn_name(d, idx, df);
+	size_t len = strlen(raw);
+	char *copy = arena_alloc(d->root_arena, len + 1);
+
+	memcpy(copy, raw, len + 1);
+	return copy;
+}
+
+static const char *defer_arm_name (Destroyer *d, uint32_t idx)
+{
+	const char *base = copy_syn_name(d, idx);
+	size_t len = strlen(base);
+	char *name = arena_alloc(d->root_arena, len + 5);
+
+	memcpy(name, base, len);
+	memcpy(name + len, "_arm", 5);
+	return name;
+}
+
+static void build_pre_defers (Destroyer *d, uint32_t f)
+{
+	IR *ir = d->ir;
+	IRFn *fn = ir->fns + f;
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (df->fn == f && df->smart && df->returns_value && df->new_pre)
+			n++;
+	}
+	fn->pre_defer_count = n;
+	fn->pre_defers = NULL;
+	if (!n) return;
+	IRPreDefer *arr = arena_alloc(d->root_arena, sizeof(IRPreDefer) * n);
+	uint32_t ret_n = fn_ret_count(ir, fn);
+
+	if (!ret_n) ret_n = 1;
+	uint32_t k = 0;
+
+	for (uint32_t slot = 0; slot < ret_n; slot++) {
+		for (uint32_t j = ir->defer_count; j > 0; j--) {
+			uint32_t idx = j - 1;
+			IRDefer *df = ir->defers + idx;
+
+			if (df->fn != f || !df->smart || !df->returns_value
+					|| !df->new_pre || df->ret_slot != slot)
+				continue;
+			arr[k].sym = df->direct_release ? df->direct_release
+					: copy_syn_name(d, idx);
+			arr[k].arm_global = df->arm_global;
+			arr[k].slot = (uint8_t)slot;
+			arr[k].releases = (uint8_t)(df->direct_release != NULL || df->body_releases || df->body_drops);
+			k++;
+		}
+	}
+	fn->pre_defers = arr;
+}
+
+static void create_arm_globals (Destroyer *d)
+{
+	IR *ir = d->ir;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (!df->new_pre || df->arm_global != NO_REG) continue;
+		df->arm_global = ir_declare_scratch_global(ir, defer_arm_name(d, i));
+	}
+}
+
+static int create_new_pre_fns (Destroyer *d)
+{
+	IR *ir = d->ir;
+	int created = 0;
+
+	for (uint32_t i = 0; i < ir->defer_count; i++) {
+		IRDefer *df = ir->defers + i;
+
+		if (!df->smart || !df->returns_value || !df->new_pre
+				|| df->direct_release || df->syn_fn != NO_REG)
+			continue;
+		uint32_t members[1] = { i };
+
+		create_syn_fn(d, i, members, 1);
+		created = 1;
+	}
+	return created;
+}
+
+static int create_legacy_pre_fn (Destroyer *d, uint32_t i)
+{
+	IR *ir = d->ir;
+	IRDefer *df = ir->defers + i;
+
+	if (!df->smart || !df->returns_value || df->direct_release
+			|| df->early_exec || df->new_pre || df->syn_fn != NO_REG)
+		return 0;
+	IRFn *fn = ir->fns + df->fn;
+
+	if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
+			&& fn->ret_annot[df->ret_slot])
+		return 0;
+	uint32_t members[64] = {0};
+	uint32_t n_members = 0;
+
+	for (uint32_t j = i; j < ir->defer_count; j++) {
+		IRDefer *mj = ir->defers + j;
+
+		if (!mj->smart || !mj->returns_value || mj->direct_release
+				|| mj->early_exec || mj->new_pre || mj->syn_fn != NO_REG)
+			continue;
+		if (mj->fn != df->fn || mj->ret_slot != df->ret_slot
+				|| mj->var_reg != df->var_reg
+				|| mj->var_type != df->var_type)
+			continue;
+		if (n_members < 64) members[n_members++] = j;
+	}
+	uint32_t fidx = create_syn_fn(d, i, members, n_members);
+
+	for (uint32_t k = 0; k < n_members; k++)
+		ir->defers[members[k]].syn_fn = fidx;
+	return 1;
+}
+
 int create_syn_defers (Destroyer *d)
 {
 	IR *ir = d->ir;
 	int created = 0;
 
 	if (d->defer_mode == DESTROY_BLOCK) return 0;
-	for (uint32_t i = 0; i < ir->defer_count; i++) {
-		IRDefer *df = ir->defers + i;
-
-		if (!df->smart || !df->returns_value || df->direct_release
-				|| df->early_exec || df->syn_fn != NO_REG)
-			continue;
-		IRFn *fn = ir->fns + df->fn;
-
-		if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
-				&& fn->ret_annot[df->ret_slot])
-			continue;
-		uint32_t members[64];
-		uint32_t n_members = 0;
-
-		for (uint32_t j = i; j < ir->defer_count; j++) {
-			IRDefer *mj = ir->defers + j;
-
-			if (!mj->smart || !mj->returns_value || mj->direct_release
-					|| mj->early_exec || mj->syn_fn != NO_REG)
-				continue;
-			if (mj->fn != df->fn || mj->ret_slot != df->ret_slot
-					|| mj->var_reg != df->var_reg
-					|| mj->var_type != df->var_type)
-				continue;
-			if (n_members < 64) members[n_members++] = j;
-		}
-		uint32_t fidx = create_syn_fn(d, i, members, n_members);
-
-		for (uint32_t k = 0; k < n_members; k++)
-			ir->defers[members[k]].syn_fn = fidx;
-		created = 1;
-	}
+	create_arm_globals(d);
+	created |= create_new_pre_fns(d);
+	for (uint32_t i = 0; i < ir->defer_count; i++)
+		created |= create_legacy_pre_fn(d, i);
+	for (uint32_t f = 0; f < ir->fn_count; f++)
+		build_pre_defers(d, f);
 	return created;
 }
 
