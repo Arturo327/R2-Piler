@@ -46,6 +46,13 @@ typedef struct R2iHeader {
 	uint32_t pose_cap;
 } R2iHeader;
 
+typedef struct HiddenName {
+	const char *source;
+	uint16_t slen;
+	const char *target;
+	uint16_t tlen;
+} HiddenName;
+
 typedef struct ImportLoader {
 	Compiler *c;
 	const CompilerOpts *opts;
@@ -55,19 +62,21 @@ typedef struct ImportLoader {
 	uint32_t dir_count;
 	char *path_buf;
 	uint32_t path_cap;
+	HiddenName *hidden;
+	uint32_t hidden_count;
+	uint32_t hidden_cap;
 } ImportLoader;
 
 uint32_t import_find_module (Sema *s, const char *name, uint16_t len);
 ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len);
-ImportedDecl *import_find_reexport (Sema *s, ImportModule *m, const char *name,
-		uint16_t len, uint32_t *origin);
-int imports_reexport_module (Sema *s, ImportModule *m, const char *name,
-		uint16_t len, uint32_t *origin);
+int imports_reexport_module (Sema *s, ImportModule *m, const char *name, uint16_t len, uint32_t *origin);
 void imports_add_item (Arena *a, ImportModule *m, ImportedDecl item);
 uint32_t imports_new_c_module (Sema *s, Arena *a, const char *name, uint16_t len);
 int imports_add_c_alias (Sema *s, uint32_t module, const char *name, uint16_t len);
 int imports_load_c_blocks (ImportLoader *l, char *src, const char *path, uint32_t use);
 int import_parse_c_block (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use);
 int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use);
+int import_prepare_hidden (ImportLoader *l, const char *src);
+int import_load_templates (ImportLoader *l, uint32_t module_idx, const char *src, uint32_t use);
 
 #endif

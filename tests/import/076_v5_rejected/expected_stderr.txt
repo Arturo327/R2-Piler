@@ -1,0 +1,1 @@
+Error: invalid .r2i file './old.r2i': missing '// r2i v6' header

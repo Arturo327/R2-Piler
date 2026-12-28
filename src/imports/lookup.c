@@ -52,8 +52,99 @@ static int binding_find (Sema *s, const char *name, uint16_t len)
 	return -1;
 }
 
-int imports_reexport_module (Sema *s, ImportModule *m, const char *name,
-		uint16_t len, uint32_t *origin)
+static ImportedDecl *origin_scan_module (Sema *s, ImportModule *m, const char *name, uint16_t len, int want_type)
+{
+	for (uint16_t i = 0; i < m->item_count; i++) {
+		ImportedDecl *it = m->items + i;
+
+		if (len != it->len || memcmp(name, it->name, len) != 0) continue;
+		if (want_type) {
+			ASTNode *n = s->ast->nodes + it->node;
+			if (n->sym == NO_SYMBOL) continue;
+			Symbol *sy = s->table.symbols + n->sym;
+			if (sy->kind != SYMBOL_TYPE && sy->kind != SYMBOL_ENUM) continue;
+		}
+		return it;
+	}
+	return NULL;
+}
+
+static uint32_t origin_alias_module (Sema *s, ImportModule *om, const char *alias, uint16_t alen)
+{
+	for (uint16_t i = 0; i < om->alias_reexport_count; i++) {
+		Reexport *e = om->alias_reexports + i;
+
+		if (e->len != alen || memcmp(e->name, alias, alen)) continue;
+		for (uint32_t o = 0; o < s->module_count; o++) {
+			ImportModule *mod = s->modules + o;
+
+			if (mod->name_len == e->origin_len
+					&& memcmp(mod->name, e->origin, e->origin_len) == 0)
+				return o;
+		}
+	}
+	return NO_MODULE;
+}
+
+static ImportedDecl *imports_origin_qualified (Sema *s, ImportModule *m, const char *name, uint16_t len, int want_type)
+{
+	uint16_t sep = 0;
+
+	for (uint16_t i = 0; i + 1 < len; i++)
+		if (name[i] == ':' && name[i + 1] == ':') sep = i;
+	if (!sep || sep + 2 >= len) return NULL;
+	uint32_t target = origin_alias_module(s, m, name, sep);
+
+	if (target == NO_MODULE) return NULL;
+	ImportModule *tm = s->modules + target;
+	const char *base = name + sep + 2;
+	uint16_t blen = (uint16_t)(len - sep - 2);
+	ImportedDecl *hit = NULL;
+
+	for (uint16_t i = 0; i < tm->item_count; i++) {
+		ImportedDecl *it = tm->items + i;
+
+		if (it->hidden) continue;
+		if (it->len != blen || memcmp(base, it->name, blen) != 0) continue;
+		if (want_type) {
+			ASTNode *n = s->ast->nodes + it->node;
+			if (n->sym == NO_SYMBOL) continue;
+			Symbol *sy = s->table.symbols + n->sym;
+			if (sy->kind != SYMBOL_TYPE && sy->kind != SYMBOL_ENUM) continue;
+		}
+		hit = it;
+		break;
+	}
+	return hit;
+}
+
+static ImportedDecl *imports_origin_find (Sema *s, const char *name, uint16_t len, int want_type)
+{
+	if (s->tmpl_origin_mod == NO_MODULE_ID) return NULL;
+	ImportModule *m = s->modules + s->tmpl_origin_mod;
+	ImportedDecl *hit = origin_scan_module(s, m, name, len, want_type);
+
+	if (hit) return hit;
+	hit = imports_origin_qualified(s, m, name, len, want_type);
+	if (hit) return hit;
+	for (uint16_t i = 0; i < m->reexport_count; i++) {
+		Reexport *re = m->reexports + i;
+
+		if (re->len != len || memcmp(name, re->name, len) != 0) continue;
+		for (uint32_t o = 0; o < s->module_count; o++) {
+			ImportModule *om = s->modules + o;
+
+			if (om->name_len != re->origin_len
+					|| memcmp(om->name, re->origin, om->name_len) != 0)
+				continue;
+			hit = origin_scan_module(s, om, name, len, want_type);
+			if (hit) return hit;
+		}
+	}
+	return NULL;
+}
+
+int imports_reexport_module (Sema *s, ImportModule *m, const char *name, uint16_t len, uint32_t *origin)
 {
 	for (uint32_t i = 0; i < m->reexport_count; i++) {
 		Reexport *e = m->reexports + i;
@@ -65,8 +156,7 @@ int imports_reexport_module (Sema *s, ImportModule *m, const char *name,
 	return 0;
 }
 
-ImportedDecl *import_find_reexport (Sema *s, ImportModule *m, const char *name,
-		uint16_t len, uint32_t *origin)
+static inline ImportedDecl *import_find_reexport (Sema *s, ImportModule *m, const char *name, uint16_t len, uint32_t *origin)
 {
 	if (!imports_reexport_module(s, m, name, len, origin)) return NULL;
 	return import_find_item(s->modules + *origin, name, len);
@@ -84,14 +174,12 @@ ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len)
 
 		if (!sep || !mlen) return NULL;
 		if (!alias_match(s, name, sep, &mod)) return NULL;
-		ImportedDecl *decl = import_find_item(s->modules + mod,
-				name + sep + 2, mlen);
+		ImportedDecl *decl = import_find_item(s->modules + mod, name + sep + 2, mlen);
 
 		if (decl) return decl;
 		uint32_t origin;
 
-		return import_find_reexport(s, s->modules + mod,
-				name + sep + 2, mlen, &origin);
+		return import_find_reexport(s, s->modules + mod, name + sep + 2, mlen, &origin);
 	}
 	int idx = binding_find(s, name, len);
 
@@ -122,8 +210,13 @@ int imports_bound_item (Sema *s, const char *name, uint16_t len, uint32_t *mod, 
 
 uint32_t sema_lookup (Sema *s, const char *name, uint16_t len)
 {
-	uint32_t sym = symtab_find(&s->table, (char *)name, len);
+	uint32_t sym = sema_find_symbol(s, (char *)name, len);
 
+	if (s->tmpl_origin_mod != NO_MODULE_ID) {
+		if (sym != NO_SYMBOL && s->table.symbols[sym].depth > 0) return sym;
+		ImportedDecl *origin = imports_origin_find(s, name, len, 0);
+		if (origin) return s->ast->nodes[origin->node].sym;
+	}
 	if (sym != NO_SYMBOL) {
 		uint32_t src = s->table.symbols[sym].decl;
 		if (src == NO_NODE || s->in_imported
@@ -137,8 +230,19 @@ uint32_t sema_lookup (Sema *s, const char *name, uint16_t len)
 
 TypeId sema_lookup_type (Sema *s, const char *name, uint16_t len, int in_import)
 {
+	if (s->tmpl_origin_mod != NO_MODULE_ID) {
+		ImportedDecl *origin = imports_origin_find(s, name, len, 1);
+		if (origin) {
+			uint32_t osym = s->ast->nodes[origin->node].sym;
+			if (osym != NO_SYMBOL) {
+				TypeId ot = s->table.symbols[osym].type;
+				if (ot != TYPE_ERROR) types[ot].used = 1;
+				return ot;
+			}
+		}
+	}
 	TypeId id = find_type(name, len);
-	uint32_t tsym = symtab_find(&s->table, (char *)name, len);
+	uint32_t tsym = sema_find_symbol(s, (char *)name, len);
 
 	if (tsym != NO_SYMBOL && !in_import) {
 		uint32_t src = s->table.symbols[tsym].decl;
@@ -178,8 +282,6 @@ void imports_check_collisions (Sema *s)
 
 		if (found->decl != NO_NODE)
 			loc = node_loc(&s->ast->nodes[found->decl]);
-		error_report(s->err, ERR_ERROR, loc,
-				"'%.*s' conflicts with the name imported from module '%.*s'",
-				(int)b->len, b->name, (int)m->name_len, m->name);
+		error_report(s->err, ERR_ERROR, loc, "'%.*s' conflicts with the name imported from module '%.*s'", (int)b->len, b->name, (int)m->name_len, m->name);
 	}
 }

@@ -471,6 +471,7 @@ static char *method_symbol (IR *ir, ASTNode *n, Symbol *sym)
 {
 	uint32_t idx = (uint32_t)(n - ir->ast->nodes);
 
+	if (sym->is_instance && sym->link) return (char *)sym->link;
 	if (n->op != OP_NONE || (n->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)))
 		return class_special_symbol(ir->arena, ir->ast, ir->mod, sym->owner, idx, sym->link);
 	MangleMethod m = { sym->link, idx, sym->owner, method_public(ir, n, sym) };
@@ -544,6 +545,7 @@ static uint32_t declare_fn (IR *ir, ASTNode *n, Symbol *sym)
 	fn.param_count = param_slots(ir, n);
 	fn.is_extern = (n->flags & NODE_FLAG_IMPORTED)
 			|| (!method && n->type == NODE_EXTERN_FN_DEC);
+	fn.is_weak = sym->is_instance && !fn.is_extern;
 	fn.is_pub = method ? method_public(ir, n, sym)
 			: (n->flags & NODE_FLAG_PUB) != 0;
 	fn.sym = method ? method_symbol(ir, n, sym)
@@ -659,6 +661,7 @@ static void declare_class_fns (IR *ir, ASTNode *cls)
 		ASTNode *fn = ir->ast->nodes + m;
 
 		if (fn->type != NODE_FN_DEC) continue;
+		if (fn->tmpl != NO_TMPL) continue;
 		Symbol *s = ir->symtab->symbols + fn->sym;
 
 		s->ir_id = declare_fn(ir, fn, s);
@@ -674,6 +677,10 @@ void declare_globals (IR *ir)
 
 		if (n->type == NODE_CLASS_DEC) {
 			declare_class_fns(ir, n);
+			idx = n->next_bro;
+			continue;
+		}
+		if (n->type == NODE_FN_DEC && n->tmpl != NO_TMPL) {
 			idx = n->next_bro;
 			continue;
 		}

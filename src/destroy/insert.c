@@ -1060,6 +1060,8 @@ static int heap_neutralize (Destroyer *d, Insertion *ins, Ident *id)
 		return 0;
 	if (ins->reg >= ir->reg_count) return 0;
 	if (id->kind != IDENT_HEAP) return 0;
+	if (!id->owned && !id->pointee_owned && !id->inited
+			&& !id->released && !id->dropped) return 0;
 	TypeKind k = type_kind(type_repr(ir->reg_types[ins->reg]));
 
 	if (k != TK_PTR && k != TK_SLICE && k != TK_CLASS) return 0;

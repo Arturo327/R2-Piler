@@ -1,0 +1,19 @@
+tests/sema/237_templates_err_src.r2:7:17: ERROR: type 'S' does not satisfy constraint '+' of template 'need'
+      7 |     var a : S = need(s);
+        |                 ^~~~
+tests/sema/237_templates_err_src.r2:8:19: ERROR: type 'i64' does not satisfy constraint 'class' of template 'make'
+      8 |     var b : i64 = make<i64>();
+        |                   ^~~~
+tests/sema/237_templates_err_src.r2:8:19: ERROR: type 'i64' does not satisfy constraint 'init' of template 'make'
+      8 |     var b : i64 = make<i64>();
+        |                   ^~~~
+tests/sema/237_templates_err_src.r2:9:18: ERROR: type 'NC' does not satisfy constraint 'init' of template 'make'
+      9 |     var c : NC = make<NC>();
+        |                  ^~~~
+tests/sema/237_templates_err_src.r2:10:24: ERROR: template type argument cannot be 'void'
+     10 |     var d : i64 = need<void>(0);
+        |                        ^
+tests/sema/237_templates_err_src.r2:7:9: WARNING: unused variable 'a'
+      7 |     var a : S = need(s);
+        |         ^
+5 errors, 1 warning

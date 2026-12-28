@@ -52,6 +52,30 @@ typedef struct PreArg {
 	TypeId type;
 } PreArg;
 
+typedef struct TmplInfo {
+	uint32_t decl;
+	uint32_t module;
+	const char *origin_mod;
+	const char *hash;
+	const char *origin_file;
+	char *origin_src;
+	uint8_t is_method;
+	uint8_t registered;
+} TmplInfo;
+
+typedef struct TmplInstance {
+	const char *origin_mod;
+	const char *hash;
+	const char *arg_key;
+	const char *link;
+	uint32_t decl;
+	uint32_t sym;
+	uint8_t generated;
+	uint8_t imported;
+	uint8_t checking;
+	uint8_t is_public;
+} TmplInstance;
+
 struct CImport;
 
 typedef struct Sema {
@@ -161,6 +185,17 @@ typedef struct Sema {
 	ImportFx *import_fx;
 	uint32_t import_fx_count;
 	uint32_t import_fx_cap;
+
+	TmplInfo *tmpl_infos;
+	uint32_t tmpl_info_count;
+	uint32_t tmpl_info_cap;
+	TmplInstance *instances;
+	uint32_t instance_count;
+	uint32_t instance_cap;
+	uint32_t tmpl_origin_mod;
+	const char *mod_mangle;
+	uint32_t sym_floor;
+	uint8_t hide_locals;
 } Sema;
 
 void sema_init (Sema *sema, Arena *arena, AST *ast, ErrorReporter *err);

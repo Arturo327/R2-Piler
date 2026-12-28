@@ -232,6 +232,7 @@ static TypeId resolve_spec_at (Sema *s, ASTNode *owner, uint8_t *done, int *defe
 	uint32_t ref_idx = (uint32_t)(owner - s->ast->nodes) + owner->type_node;
 	ASTNode *ref = s->ast->nodes + ref_idx;
 
+	if (ref->type == NODE_TYPE_CONCRETE) return ref->data_type;
 	if (ref->type == NODE_TYPE_CONST)
 		return resolve_const_spec(s, ref, done, deferred, flags);
 	if (ref->type == NODE_TYPE_ARRAY || ref->type == NODE_TYPE_SLICE)

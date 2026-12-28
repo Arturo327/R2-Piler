@@ -32,6 +32,7 @@ void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err
 	parser->type_fx = NULL;
 	parser->type_fx_count = 0;
 	parser->type_fx_cap = 0;
+	parser->tmpl_params = NO_TMPL;
 
 	parser->ast.count = 0;
 	parser->ast.cap = 64;
@@ -47,6 +48,7 @@ void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err
 		.child = NO_NODE,
 		.next_bro = NO_NODE,
 		.sym = NO_NODE,
+		.tmpl = NO_TMPL,
 		.type_node = NO_TYPE_NODE
 	};
 	(void)push_ast_node(parser, &root);
@@ -66,6 +68,7 @@ void init_parser_shared (Parser *parser, Lexer *lexer, Arena *arena, ErrorReport
 	parser->type_fx = NULL;
 	parser->type_fx_count = 0;
 	parser->type_fx_cap = 0;
+	parser->tmpl_params = NO_TMPL;
 	parser->ast = *ast;
 	parser->peek_count = 0;
 	parser->prev.type = TOK_NONE;
@@ -208,6 +211,7 @@ uint32_t new_node (Parser *p, NodeType type, uint16_t line, uint16_t col)
 	node.child = NO_NODE;
 	node.next_bro = NO_NODE;
 	node.sym = NO_NODE;
+	node.tmpl = NO_TMPL;
 	node.type_node = NO_TYPE_NODE;
 	return push_ast_node(p, &node);
 }

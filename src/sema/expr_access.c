@@ -13,7 +13,7 @@ static TypeId check_member_base (Sema *s, uint32_t child)
 
 	if (n->type != NODE_ID) return check_expr(s, child);
 
-	uint32_t sym_idx = symtab_find(&s->table, n->str, n->len);
+	uint32_t sym_idx = sema_find_symbol(s, n->str, n->len);
 	if (sym_idx == NO_SYMBOL || !s->table.symbols[sym_idx].agg_slots)
 		return check_expr(s, child);
 
@@ -506,8 +506,9 @@ static int index_pick_method (Sema *s, uint32_t idx, TypeId cls,
 		args[i] = at;
 		at = s->ast->nodes[at].next_bro;
 	}
-	int picked = sema_resolve_op(s, cls, OP_INDEX, args, got, 0, method);
+	int picked = sema_resolve_op(s, cls, OP_INDEX, args, got, 0, method, idx);
 
+	if (picked == 4) return -1;
 	if (picked < 2) return picked;
 	sema_report_op_overload(s, idx, OP_INDEX, picked);
 	s->ast->nodes[idx].data_type = TYPE_ERROR;

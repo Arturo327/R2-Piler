@@ -168,6 +168,7 @@ typedef struct IRFn {
 	TypeId ret_type;
 	uint8_t is_extern;
 	uint8_t is_pub;
+	uint8_t is_weak;
 	uint8_t is_destroy;
 	uint8_t is_syn;
 	uint8_t no_tail;

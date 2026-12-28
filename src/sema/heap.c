@@ -129,12 +129,14 @@ static int check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *ini
 		call.len = types[cls].len;
 		call.sym = NO_SYMBOL;
 		call.type_node = NO_TYPE_NODE;
+		call.tmpl = s->ast->nodes[idx].tmpl;
 		call.line = s->ast->nodes[idx].line;
 		call.col = s->ast->nodes[idx].col;
 		uint32_t call_idx = sema_new_node(s, &call);
 		uint32_t chosen = *init;
 		int picked = sema_resolve_init(s, call_idx, cls, &chosen);
 
+		if (picked == 4) return 0;
 		if (picked >= 2) {
 			sema_report_init_overload(s, idx, cls, picked);
 			return 0;
@@ -144,9 +146,7 @@ static int check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *ini
 		if (picked == 1) sema_pre_args_clear(s);
 		s->ast->nodes[idx].child = s->ast->nodes[call_idx].child;
 	} else if (argc) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no initializer; 'new' cannot take arguments",
-				types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'new' cannot take arguments", types[cls].name);
 	}
 	return 1;
 }

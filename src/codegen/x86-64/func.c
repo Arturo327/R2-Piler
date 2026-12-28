@@ -226,9 +226,10 @@ void x86_make_fn (X86Fn *f)
 	CodeGen *c = f->cg;
 	IRFn *fn = f->fn;
 
-	cg_printf(c, "\t.p2align 4\n\t%s ", fn->is_pub ? ".globl" : ".local");
-	cg_printf(c, "%s", fn->sym);
-	cg_printf(c, "\n\t.type ");
+	cg_printf(c, "\t.p2align 4\n");
+	if (fn->is_weak) cg_printf(c, "\t.weak %s\n", fn->sym);
+	else cg_printf(c, "\t%s %s\n", fn->is_pub ? ".globl" : ".local", fn->sym);
+	cg_printf(c, "\t.type ");
 	cg_printf(c, "%s", fn->sym);
 	cg_printf(c, ", @function\n\t.cfi_startproc\n");
 	cg_printf(c, "%s", fn->sym);

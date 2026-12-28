@@ -6,6 +6,7 @@
 #include "parser/operators.h"
 
 ErrorLoc node_loc (ASTNode *n);
+uint32_t sema_find_symbol (Sema *s, char *name, uint16_t len);
 uint32_t sema_lookup (Sema *s, const char *name, uint16_t len);
 TypeId sema_lookup_type (Sema *s, const char *name, uint16_t len, int in_import);
 ImportedDecl *imports_lookup (Sema *s, const char *name, uint16_t len);
@@ -29,6 +30,7 @@ uint32_t sema_rename_symbol (Sema *s, uint32_t sym, const char *name, uint16_t l
 TypeId build_fn_value (Sema *s, uint32_t idx);
 uint32_t sema_new_node (Sema *s, const ASTNode *node);
 void reserve_cast_nodes (Sema *s);
+void check_module_decls (Sema *s);
 void sema_decl_type (Sema *s, uint32_t idx);
 void sema_resolve_types (Sema *s);
 void sema_resolve_types_retry (Sema *s);
@@ -92,6 +94,7 @@ void check_call_args (Sema *s, uint32_t call_idx, uint32_t fn_idx);
 void check_fn_dec (Sema *s, uint32_t idx);
 void check_extern_fn (Sema *s, uint32_t idx);
 void check_fn_defaults_all (Sema *s);
+void check_fn_defaults (Sema *s, uint32_t idx);
 void check_var_dec (Sema *s, uint32_t idx);
 TypeId check_new (Sema *s, uint32_t idx);
 TypeId check_new_ctor (Sema *s, uint32_t idx);

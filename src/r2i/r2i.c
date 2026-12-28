@@ -386,10 +386,7 @@ static void r2i_make_alias_reexports (R2i *r, Sema *sema)
 
 static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 {
-	r2i_printf(r, "// r2i v5\n// source: %s\n// target: %s\n// module: %s\n"
-			"// has_dynamic_init: %d\n// has_destroy: %d\n// imports:",
-			r->source_rel, ir->target, ir->mod, r2i_has_init(ir),
-			ir->destroy_fn != NO_REG);
+	r2i_printf(r, "// r2i v6\n// source: %s\n// target: %s\n// module: %s\n" "// has_dynamic_init: %d\n// has_destroy: %d\n// imports:", r->source_rel, ir->target, ir->mod, r2i_has_init(ir), ir->destroy_fn != NO_REG);
 	int first = 1;
 
 	for (uint32_t i = 0; i < sema->module_count; i++) {
@@ -406,8 +403,7 @@ static void r2i_make_header (R2i *r, IR *ir, Sema *sema)
 		Symbol *a = sema->table.symbols + sema->alloc_sym;
 		Symbol *d = sema->table.symbols + sema->dealloc_sym;
 
-		r2i_printf(r, "// allocator: %s\n// deallocator: %s\n",
-				ir->fns[a->ir_id].sym, ir->fns[d->ir_id].sym);
+		r2i_printf(r, "// allocator: %s\n// deallocator: %s\n", ir->fns[a->ir_id].sym, ir->fns[d->ir_id].sym);
 	}
 	r2i_make_c_imports(r, sema);
 }
@@ -439,6 +435,7 @@ int r2i_generate (R2i *r, IR *ir, Sema *sema, const char *source, const char *di
 	sb_print_meta(&r->code, &r->len, &r->cap, r->sema, 1);
 	r2i_make_c_namespaces(r);
 	r2i_make_decls(r);
+	r2i_make_templates(r);
 	r2i_make_init(r);
 	r->ready = 1;
 	return r->failed;

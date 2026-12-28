@@ -145,6 +145,21 @@ uint32_t symtab_find (SymbolTable *t, char *name, uint16_t len)
 	return NO_SYMBOL;
 }
 
+uint32_t symtab_find_hidden (SymbolTable *t, char *name, uint16_t len, uint32_t floor)
+{
+	uint32_t bucket = hash_name(name, len) & (t->bucket_count - 1);
+	uint32_t idx = t->buckets[bucket];
+
+	while (idx != NO_SYMBOL) {
+		Symbol *s = &t->symbols[idx];
+		if (s->len == len && memcmp(s->name, name, len) == 0
+				&& !(s->depth > 0 && idx < floor))
+			return idx;
+		idx = s->next;
+	}
+	return NO_SYMBOL;
+}
+
 uint32_t symtab_find_at (SymbolTable *t, char *name, uint16_t len, uint32_t depth, uint32_t after)
 {
 	uint32_t bucket = hash_name(name, len) & (t->bucket_count - 1);

@@ -1,5 +1,6 @@
 #include "sema/common.h"
 #include "sema/expr_internal.h"
+#include "sema/tmpl.h"
 #include "sema/overload.h"
 
 #include <string.h>
@@ -24,21 +25,8 @@ typedef struct FnParams {
 	int implicit_self;
 } FnParams;
 
-typedef struct CallArg {
-	uint32_t arg;
-	uint32_t expr;
-	const char *name;
-	uint16_t name_len;
-	TypeId type;
-	int named;
-	int spread;
-	int deferred;
-} CallArg;
-
-typedef struct CallShape {
-	CallArg *args;
-	uint32_t count;
-} CallShape;
+typedef TmplArg CallArg;
+typedef TmplShape CallShape;
 
 typedef struct ArgMap {
 	uint32_t param;
@@ -67,6 +55,21 @@ typedef struct CandPick {
 	const ArgMap *map;
 } CandPick;
 
+typedef struct TmplEval {
+	uint32_t decl;
+	uint32_t preview;
+	TypeId *args;
+	uint16_t nargs;
+	CandPick pick;
+} TmplEval;
+
+static int tmpl_eval_candidate (Sema *s, uint32_t tdecl, const CallShape *sh, const TypeId *exp, uint16_t exp_count, int dot_form, TmplEval *ev, int *missing);
+static void install_pre_args (Sema *s, const CallShape *sh, const CandPick *pick);
+static uint32_t tmpl_collect (Sema *s, const CandList *all, uint32_t *tdecls);
+static void tmpl_collect_concrete (Sema *s, const CandList *all, CandList *out);
+static inline void tmpl_report_constraint_fail (Sema *s, TmplEval *ev, uint32_t idx);
+static void tmpl_report_infer_fail (Sema *s, uint32_t tdecl, int missing, uint32_t idx);
+
 typedef struct MapCtx {
 	Sema *s;
 	const FnParams *p;
@@ -92,6 +95,10 @@ int fn_overloadable (Sema *s, uint32_t decl)
 
 int fn_signatures_equal (Sema *s, uint32_t a, uint32_t b)
 {
+	if (is_tmpl_decl(s, a) || is_tmpl_decl(s, b)) {
+		if (!is_tmpl_decl(s, a) || !is_tmpl_decl(s, b)) return 0;
+		return tmpl_decls_equal(s, a, b);
+	}
 	ASTNode *fa = s->ast->nodes + a;
 	ASTNode *fb = s->ast->nodes + b;
 	uint32_t pa = s->ast->nodes[fa->child].child;
@@ -121,11 +128,11 @@ static void cand_push (CandList *l, Sema *s, uint32_t sym)
 	Symbol *sy = &s->table.symbols[sym];
 
 	if (sy->kind != SYMBOL_FN || sy->decl == NO_NODE) return;
+	if (sy->is_instance) return;
 	if (l->count == l->cap) {
 		uint32_t cap = l->cap ? l->cap << 1 : 8;
 
-		l->items = arena_realloc(s->arena, l->items, sizeof(FnCand) * l->cap,
-				sizeof(FnCand) * cap);
+		l->items = arena_realloc(s->arena, l->items, sizeof(FnCand) * l->cap, sizeof(FnCand) * cap);
 		l->cap = cap;
 	}
 	l->items[l->count].sym = sym;
@@ -133,20 +140,81 @@ static void cand_push (CandList *l, Sema *s, uint32_t sym)
 	l->count++;
 }
 
-static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint16_t len, CandList *l)
+static void collect_module_cands_ex (Sema *s, uint32_t mod, const char *name, uint32_t len, CandList *l, int include_hidden)
 {
 	ImportModule *m = s->modules + mod;
-	uint32_t before = l->count;
 
 	for (uint32_t i = 0; i < m->item_count; i++) {
 		ImportedDecl *it = m->items + i;
 		ASTNode *n;
 
 		if (it->len != len || memcmp(it->name, name, len) != 0) continue;
+		if (it->hidden && !include_hidden) continue;
 		n = s->ast->nodes + it->node;
 		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
 		cand_push(l, s, n->sym);
 	}
+}
+
+static uint16_t last_qualifier (const char *name, uint16_t len);
+static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint16_t len, CandList *l);
+
+static uint32_t origin_alias_target (Sema *s, ImportModule *om, const char *alias, uint16_t alen)
+{
+	for (uint16_t i = 0; i < om->alias_reexport_count; i++) {
+		Reexport *e = om->alias_reexports + i;
+
+		if (e->len != alen || memcmp(e->name, alias, alen)) continue;
+		for (uint32_t o = 0; o < s->module_count; o++) {
+			ImportModule *mod = s->modules + o;
+
+			if (mod->name_len == e->origin_len
+					&& memcmp(mod->name, e->origin, e->origin_len) == 0)
+				return o;
+		}
+	}
+	return NO_MODULE_ID;
+}
+
+static void collect_origin_cands (Sema *s, const char *name, uint16_t len, CandList *l)
+{
+	if (s->tmpl_origin_mod == NO_MODULE_ID) return;
+	collect_module_cands_ex(s, s->tmpl_origin_mod, name, len, l, 1);
+	if (l->count) return;
+	ImportModule *m = s->modules + s->tmpl_origin_mod;
+	uint16_t sep = last_qualifier(name, len);
+
+	if (sep) {
+		uint32_t target = origin_alias_target(s, m, name, sep);
+
+		if (target != NO_MODULE_ID) {
+			const char *base = name + sep + 2;
+
+			collect_module_cands(s, target, base, (uint16_t)(len - sep - 2), l);
+			if (l->count) return;
+		}
+	}
+
+	for (uint32_t e = 0; e < m->reexport_count; e++) {
+		Reexport *re = m->reexports + e;
+
+		if (re->len != len || memcmp(re->name, name, len)) continue;
+		for (uint32_t o = 0; o < s->module_count; o++) {
+			ImportModule *om = s->modules + o;
+
+			if (om->name_len == re->origin_len
+					&& !memcmp(om->name, re->origin, om->name_len))
+				collect_module_cands_ex(s, o, name, len, l, 0);
+		}
+	}
+}
+
+static void collect_module_cands (Sema *s, uint32_t mod, const char *name, uint16_t len, CandList *l)
+{
+	ImportModule *m = s->modules + mod;
+	uint32_t before = l->count;
+
+	collect_module_cands_ex(s, mod, name, len, l, 0);
 	if (l->count == before) {
 		for (uint32_t e = 0; e < m->reexport_count; e++) {
 			Reexport *re = m->reexports + e;
@@ -221,7 +289,7 @@ static int collect_qualified (Sema *s, ASTNode *n, CandList *l)
 
 static void collect_unqualified (Sema *s, ASTNode *n, CandList *l)
 {
-	uint32_t local = symtab_find(&s->table, n->str, n->len);
+	uint32_t local = sema_find_symbol(s, n->str, n->len);
 
 	if (local != NO_SYMBOL && s->table.symbols[local].depth > 0) {
 		cand_push(l, s, local);
@@ -229,6 +297,10 @@ static void collect_unqualified (Sema *s, ASTNode *n, CandList *l)
 	}
 	if (s->curr_class != TYPE_ERROR) {
 		collect_class_cands(s, s->curr_class, n->str, n->len, l);
+		if (l->count) return;
+	}
+	if (s->tmpl_origin_mod != NO_MODULE_ID) {
+		collect_origin_cands(s, n->str, n->len, l);
 		if (l->count) return;
 	}
 
@@ -546,8 +618,7 @@ static int tuple_better (const CandPick *a, const CandPick *b)
 	return a->variadic < b->variadic;
 }
 
-static int pick_candidate (Sema *s, const CandList *cands, const CallShape *sh,
-		CandPick *best)
+static int pick_candidate (Sema *s, const CandList *cands, const CallShape *sh, CandPick *best)
 {
 	int found = 0;
 	uint32_t ties = 0;
@@ -615,16 +686,10 @@ static void report_fn_value_error (Sema *s, ASTNode *n, TypeId want, uint32_t hi
 {
 	if (want == TYPE_ERROR || type_kind(want) != TK_PTR
 			|| type_kind(types[want].base) != TK_FN)
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"overloaded function '%.*s' cannot be used here without"
-				" an explicit function-pointer type", (int)n->len, n->str);
+		error_report(s->err, ERR_ERROR, node_loc(n), "overloaded function '%.*s' cannot be used here without" " an explicit function-pointer type", (int)n->len, n->str);
 	else if (hits > 1)
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"ambiguous overloaded function '%.*s' for type %s",
-				(int)n->len, n->str, types[want].name);
-	else error_report(s->err, ERR_ERROR, node_loc(n),
-			"no overload of '%.*s' matches type %s",
-			(int)n->len, n->str, types[want].name);
+		error_report(s->err, ERR_ERROR, node_loc(n), "ambiguous overloaded function '%.*s' for type %s", (int)n->len, n->str, types[want].name);
+	else error_report(s->err, ERR_ERROR, node_loc(n), "no overload of '%.*s' matches type %s", (int)n->len, n->str, types[want].name);
 }
 
 int sema_fn_value_expected (Sema *s, uint32_t idx, TypeId want)
@@ -633,6 +698,7 @@ int sema_fn_value_expected (Sema *s, uint32_t idx, TypeId want)
 	ASTNode *n = s->ast->nodes + idx;
 
 	if (n->type != NODE_ID) return 0;
+	if (n->tmpl != NO_TMPL) return sema_resolve_tmpl_value(s, idx, want);
 	collect_fn_cands(s, n, &l);
 	if (!l.count) return 0;
 	uint32_t hits;
@@ -641,10 +707,7 @@ int sema_fn_value_expected (Sema *s, uint32_t idx, TypeId want)
 		ASTNode *decl = s->ast->nodes + s->table.symbols[hit].decl;
 
 		if (decl->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)) {
-			error_report(s->err, ERR_ERROR, node_loc(n),
-					"the %s of class '%s' cannot be used as a value",
-					decl->flags & NODE_FLAG_INIT ? "initializer" : "destructor",
-					types[s->table.symbols[hit].owner].name);
+			error_report(s->err, ERR_ERROR, node_loc(n), "the %s of class '%s' cannot be used as a value", decl->flags & NODE_FLAG_INIT ? "initializer" : "destructor", types[s->table.symbols[hit].owner].name);
 			n->data_type = TYPE_ERROR;
 			return 0;
 		}
@@ -656,6 +719,177 @@ int sema_fn_value_expected (Sema *s, uint32_t idx, TypeId want)
 	report_fn_value_error(s, n, want, hits);
 	n->data_type = TYPE_ERROR;
 	return 0;
+}
+
+static uint32_t *tmpl_filter_arity (Sema *s, uint32_t *tdecls, uint32_t tcount, uint16_t exp_count, uint32_t *mcount)
+{
+	uint32_t *match = arena_alloc(s->arena, sizeof(uint32_t) * (tcount ? tcount : 1));
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < tcount; i++)
+		if (tmpl_param_count(s, tdecls[i]) == exp_count) match[n++] = tdecls[i];
+	*mcount = n;
+	return match;
+}
+
+static inline uint32_t tmpl_run_explicit (Sema *s, uint32_t tdecl, const TypeId *exp, uint16_t exp_count, uint32_t idx)
+{
+	if (!tmpl_check_constraints(s, tdecl, exp, exp_count, idx, 1)) return NO_NODE;
+	return tmpl_instantiate(s, tdecl, exp, exp_count, idx);
+}
+
+static uint32_t tmpl_instantiate_pick (Sema *s, uint32_t idx, const CallShape *sh, TmplEval *ev)
+{
+	uint32_t inst = tmpl_instantiate(s, ev->decl, ev->args, ev->nargs, idx);
+
+	if (inst == NO_NODE) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return NO_NODE;
+	}
+	CandPick pick = ev->pick;
+	pick.decl = inst;
+	pick.sym = s->ast->nodes[inst].sym;
+	install_pre_args(s, sh, &pick);
+	return inst;
+}
+
+typedef struct ValueSel {
+	Sema *s;
+	uint32_t idx;
+	TypeId want;
+	TypeId *exp;
+	uint16_t exp_count;
+	uint32_t chosen_t;
+	uint32_t hits;
+	uint32_t first_t;
+	int have_fail;
+	TmplEval first_fail;
+} ValueSel;
+
+static void tmpl_value_eval (ValueSel *vs, uint32_t tdecl)
+{
+	Sema *s = vs->s;
+	TmplEval *ff = &vs->first_fail;
+
+	if (!tmpl_check_constraints(s, tdecl, vs->exp, vs->exp_count, vs->idx, 0)) {
+		if (!vs->have_fail) {
+			ff->decl = tdecl;
+			ff->args = vs->exp;
+			ff->nargs = vs->exp_count;
+			vs->have_fail = 1;
+		}
+		return;
+	}
+	int eph = 0;
+	uint32_t mark = s->ast->count;
+	uint32_t prev = tmpl_preview(s, tdecl, vs->exp, vs->exp_count, &eph);
+
+	if (prev == NO_NODE) return;
+	if (!vs->first_t) vs->first_t = tdecl;
+	if (vs->want == TYPE_ERROR) {
+		vs->chosen_t = tdecl;
+		vs->hits++;
+		if (eph && s->ast->count > mark) s->ast->count = mark;
+		return;
+	}
+	TypeId ft = build_fn_value(s, prev);
+	if (eph && s->ast->count > mark) s->ast->count = mark;
+	if (ft != TYPE_ERROR && (ft == vs->want || type_canon(ft) == type_canon(vs->want))) {
+		vs->chosen_t = tdecl;
+		vs->hits++;
+	}
+}
+
+static int tmpl_value_no_hits (ValueSel *vs)
+{
+	Sema *s = vs->s;
+
+	if (vs->have_fail) {
+		tmpl_check_constraints(s, vs->first_fail.decl, vs->first_fail.args, vs->first_fail.nargs, vs->idx, 1);
+	} else if (vs->want == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + vs->idx), "overloaded function '%.*s' cannot be used here without an explicit function-pointer type", (int)s->ast->nodes[vs->idx].len, s->ast->nodes[vs->idx].str);
+	} else {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + vs->idx), "no overload of '%.*s' matches type %s", (int)s->ast->nodes[vs->idx].len, s->ast->nodes[vs->idx].str, types[vs->want].name);
+	}
+	s->ast->nodes[vs->idx].data_type = TYPE_ERROR;
+	return 0;
+}
+
+static int tmpl_value_finish (ValueSel *vs, uint32_t chosen_t)
+{
+	Sema *s = vs->s;
+	uint32_t idx = vs->idx;
+
+	if (!tmpl_check_constraints(s, chosen_t, vs->exp, vs->exp_count, idx, 1)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	uint32_t chosen_inst = tmpl_instantiate(s, chosen_t, vs->exp, vs->exp_count, idx);
+	if (chosen_inst == NO_NODE) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	uint32_t sym = s->ast->nodes[chosen_inst].sym;
+	ASTNode *decl = s->ast->nodes + s->table.symbols[sym].decl;
+	if (decl->flags & (NODE_FLAG_INIT | NODE_FLAG_DESTROY)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "the %s of class '%s' cannot be used as a value", decl->flags & NODE_FLAG_INIT ? "initializer" : "destructor", types[s->table.symbols[sym].owner].name);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	check_method_visibility(s, sym, idx);
+	TypeId ft = s->table.symbols[sym].fn_type;
+	if (ft == TYPE_ERROR) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "'%.*s' cannot be used as a value; it has optional or variadic parameters", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	if (vs->want != TYPE_ERROR && ft != vs->want && type_canon(ft) != type_canon(vs->want)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches type %s", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str, types[vs->want].name);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	ASTNode *n = s->ast->nodes + idx;
+	n->sym = sym;
+	n->data_type = vs->want == TYPE_ERROR ? ft : type_unconst_of(ft);
+	if (sym != s->curr_fn) s->table.symbols[sym].read = 1;
+	return 1;
+}
+
+int sema_resolve_tmpl_value (Sema *s, uint32_t idx, TypeId want)
+{
+	CandList all = {0};
+
+	collect_fn_cands(s, s->ast->nodes + idx, &all);
+	uint32_t *tdecls = arena_alloc(s->arena, sizeof(uint32_t) * (all.count + 1u));
+	uint32_t tcount = tmpl_collect(s, &all, tdecls);
+	if (!tcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "'%.*s' is not a template", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	TypeId exp[64];
+	ValueSel vs = { .s = s, .idx = idx, .want = want, .exp = exp };
+	uint32_t use = idx;
+
+	if (!tmpl_resolve_explicit_args(s, idx, exp, &vs.exp_count, &use)) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	uint32_t mcount;
+	uint32_t *match = tmpl_filter_arity(s, tdecls, tcount, vs.exp_count, &mcount);
+	if (!mcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "wrong number of template arguments in '%.*s': got %u, expected %u", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str, (unsigned)vs.exp_count, (unsigned)tmpl_param_count(s, tdecls[0]));
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	for (uint32_t i = 0; i < mcount; i++) tmpl_value_eval(&vs, match[i]);
+	if (!vs.hits) return tmpl_value_no_hits(&vs);
+	if (vs.hits > 1) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous overloaded function '%.*s' for type %s", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str, want == TYPE_ERROR ? "function pointer" : types[want].name);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 0;
+	}
+	return tmpl_value_finish(&vs, vs.chosen_t);
 }
 
 static void resolve_deferred (Sema *s, const MapView *view, PreArg *table, uint32_t *count)
@@ -724,8 +958,7 @@ static void accept_pick (Sema *s, uint32_t idx, const CandPick *pick, const Call
 	s->ast->nodes[idx].data_type = type_unconst_of(s->table.symbols[pick->sym].type);
 }
 
-static int pick_method_candidate (Sema *s, const CandList *cands,
-		const CallShape *sh, int dot_form, CandPick *best)
+static int pick_method_candidate (Sema *s, const CandList *cands, const CallShape *sh, int dot_form, CandPick *best)
 {
 	int found = 0;
 	uint32_t ties = 0;
@@ -758,65 +991,541 @@ static int pick_method_candidate (Sema *s, const CandList *cands,
 	return ties == 1 ? 1 : 2;
 }
 
-int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *chosen)
+static int tmpl_select_eval (Sema *s, const CallShape *sh, uint32_t *tdecls, uint32_t tcount, const TypeId *exp, uint16_t exp_count, int dot_form, TmplEval *best, TmplEval *fail_cons, TmplEval *fail_infer, int *missing_out, uint32_t *ties_out)
 {
-	CandList cands = {0};
+	int have_best = 0;
+	uint32_t ties = 0;
+	int missing = -1;
+
+	memset(fail_cons, 0, sizeof(*fail_cons));
+	memset(fail_infer, 0, sizeof(*fail_infer));
+	for (uint32_t i = 0; i < tcount; i++) {
+		TmplEval ev;
+		int miss = -1;
+		int r = tmpl_eval_candidate(s, tdecls[i], sh, exp, exp_count, dot_form, &ev, &miss);
+
+		if (r == 2) { if (!fail_cons->args) *fail_cons = ev; continue; }
+		if (r == 3) {
+			if (!fail_infer->args) { *fail_infer = ev; missing = miss; }
+			continue;
+		}
+		if (r != 1) continue;
+		if (!have_best || tuple_better(&ev.pick, &best->pick)) {
+			*best = ev;
+			have_best = 1;
+			ties = 1;
+		} else if (ev.pick.cost == best->pick.cost
+				&& ev.pick.defaults == best->pick.defaults
+				&& ev.pick.pref == best->pick.pref
+				&& ev.pick.variadic == best->pick.variadic) ties++;
+	}
+	*missing_out = missing;
+	*ties_out = ties;
+	return have_best ? (ties == 1 ? 1 : 2) : 0;
+}
+
+static int tmpl_handle_no_best (Sema *s, uint32_t idx, const char *what, uint16_t len, const char *kind, TmplEval *fail_cons, TmplEval *fail_infer, int missing)
+{
 	ASTNode *n = s->ast->nodes + idx;
 
-	collect_class_cands(s, ref->cls, ref->name, ref->len, &cands);
-	if (cands.count <= 1) return 0;
+	if (fail_cons->args) tmpl_report_constraint_fail(s, fail_cons, idx);
+	else if (fail_infer->args)
+		tmpl_report_infer_fail(s, fail_infer->decl, missing, idx);
+	else if (kind)
+		error_report(s->err, ERR_ERROR, node_loc(n), "no overload of %s '%.*s' matches the arguments", kind, (int)len, what);
+	else error_report(s->err, ERR_ERROR, node_loc(n), "no overload of '%.*s' matches the arguments", (int)len, what);
+	n->data_type = TYPE_ERROR;
+	return 2;
+}
+
+typedef struct MethodResolve {
+	Sema *s;
+	uint32_t idx;
+	const MethodRef *ref;
+	uint32_t *tdecls;
+	uint32_t tcount;
+	uint32_t *chosen;
+	TypeId exp[64];
+	uint16_t exp_count;
+	uint32_t use;
 	CallShape sh;
+} MethodResolve;
 
-	shape_fill(s, idx, &sh);
-	CandPick pick;
-	int kind = pick_method_candidate(s, &cands, &sh, ref->dot_form, &pick);
+static int method_multi_explicit (MethodResolve *m, uint32_t *match, uint32_t mcount)
+{
+	Sema *s = m->s;
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, &m->sh, match, mcount, m->exp, m->exp_count, m->ref->dot_form, &best, &fc, &fi, &missing, &ties);
 
-	if (kind == 0) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"no overload of '%.*s' matches the arguments",
-				(int)ref->len, ref->name);
-		n->data_type = TYPE_ERROR;
+	if (r == 0) return tmpl_handle_no_best(s, m->idx, m->ref->name, m->ref->len, NULL, &fc, &fi, missing);
+	if (r == 2) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "ambiguous call to overloaded '%.*s'", (int)m->ref->len, m->ref->name);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
 		return 2;
+	}
+	uint32_t inst = tmpl_instantiate_pick(s, m->idx, &m->sh, &best);
+	if (inst == NO_NODE) return 2;
+	*m->chosen = inst;
+	return 1;
+}
+
+static int method_explicit (MethodResolve *m)
+{
+	Sema *s = m->s;
+
+	if (!tmpl_resolve_explicit_args(s, m->idx, m->exp, &m->exp_count, &m->use)) {
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	if (!m->tcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "'%.*s' is not a template method", (int)m->ref->len, m->ref->name);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	uint32_t mcount;
+	uint32_t *match = tmpl_filter_arity(s, m->tdecls, m->tcount, m->exp_count, &mcount);
+	if (!mcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "wrong number of template arguments in call to '%.*s'", (int)m->ref->len, m->ref->name);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	if (mcount == 1) {
+		uint32_t inst = tmpl_run_explicit(s, match[0], m->exp, m->exp_count, m->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+			return 2;
+		}
+		*m->chosen = inst;
+		return 1;
+	}
+	return method_multi_explicit(m, match, mcount);
+}
+
+static int method_concrete (MethodResolve *m, const CandList *concrete)
+{
+	Sema *s = m->s;
+	CandPick pick;
+
+	if (!concrete->count) return 0;
+	int kind = pick_method_candidate(s, concrete, &m->sh, m->ref->dot_form, &pick);
+	if (kind == 1) {
+		*m->chosen = pick.decl;
+		install_pre_args(s, &m->sh, &pick);
+		s->ast->nodes[m->idx].sym = pick.sym;
+		return 1;
 	}
 	if (kind == 2) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"ambiguous call to overloaded '%.*s'",
-				(int)ref->len, ref->name);
-		n->data_type = TYPE_ERROR;
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "ambiguous call to overloaded '%.*s'", (int)m->ref->len, m->ref->name);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
 		return 2;
 	}
-	*chosen = pick.decl;
-	install_pre_args(s, &sh, &pick);
-	n->sym = pick.sym;
+	return 0;
+}
+
+static int method_single (MethodResolve *m, uint32_t tdecl)
+{
+	Sema *s = m->s;
+	TmplEval ev;
+	int missing = -1;
+	int r = tmpl_eval_candidate(s, tdecl, &m->sh, NULL, 0, m->ref->dot_form, &ev, &missing);
+
+	if (r == 2) {
+		tmpl_report_constraint_fail(s, &ev, m->idx);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	if (r == 3) {
+		tmpl_report_infer_fail(s, ev.decl, missing, m->idx);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate_pick(s, m->idx, &m->sh, &ev);
+		if (inst == NO_NODE) return 2;
+		*m->chosen = inst;
+		return 1;
+	}
+	if (ev.args) {
+		uint32_t inst = tmpl_instantiate(s, tdecl, ev.args, ev.nargs, m->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+			return 2;
+		}
+		*m->chosen = inst;
+		return 1;
+	}
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "no overload of '%.*s' matches the arguments", (int)m->ref->len, m->ref->name);
+	s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+	return 2;
+}
+
+static int method_multi (MethodResolve *m)
+{
+	Sema *s = m->s;
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, &m->sh, m->tdecls, m->tcount, NULL, 0, m->ref->dot_form, &best, &fc, &fi, &missing, &ties);
+
+	if (r == 0) return tmpl_handle_no_best(s, m->idx, m->ref->name, m->ref->len, NULL, &fc, &fi, missing);
+	if (r == 2) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "ambiguous call to overloaded '%.*s'", (int)m->ref->len, m->ref->name);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
+	uint32_t inst = tmpl_instantiate_pick(s, m->idx, &m->sh, &best);
+	if (inst == NO_NODE) return 2;
+	*m->chosen = inst;
+	return 1;
+}
+
+int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *chosen)
+{
+	CandList all = {0};
+	CandList concrete = {0};
+	MethodResolve m = { .s = s, .idx = idx, .ref = ref, .chosen = chosen, .use = idx };
+
+	collect_class_cands(s, ref->cls, ref->name, ref->len, &all);
+	if (!all.count) return 0;
+	m.tdecls = arena_alloc(s->arena, sizeof(uint32_t) * (all.count + 1u));
+	m.tcount = tmpl_collect(s, &all, m.tdecls);
+	tmpl_collect_concrete(s, &all, &concrete);
+	int has_explicit = s->ast->nodes[idx].tmpl != NO_TMPL;
+
+	if (!has_explicit && !m.tcount && concrete.count <= 1) return 0;
+	shape_fill(s, idx, &m.sh);
+	if (has_explicit) return method_explicit(&m);
+	int r = method_concrete(&m, &concrete);
+	if (r) return r;
+	if (m.tcount == 1) return method_single(&m, m.tdecls[0]);
+	return method_multi(&m);
+}
+
+static int tmpl_score_decl (Sema *s, uint32_t decl, const CallShape *sh, int dot_form, CandPick *pick)
+{
+	FnParams p;
+	int self = class_fn_has_self(s, decl) != 0;
+	int pref = (dot_form ? !self : self) ? 1 : 0;
+
+	load_fn_params(s, decl, &p);
+	p.implicit_self = dot_form && self;
+	ArgMap *map = arena_alloc(s->arena, sizeof(ArgMap) * (sh->count + 2u));
+
+	memset(map, 0, sizeof(ArgMap) * (sh->count + 2u));
+	MapResult res;
+
+	if (!map_candidate(s, &p, sh, map, &res)) return 0;
+	pick->sym = NO_SYMBOL;
+	pick->decl = decl;
+	pick->cost = res.cost;
+	pick->defaults = res.defaults;
+	pick->pref = pref;
+	pick->variadic = res.variadic;
+	pick->map = map;
+	return 1;
+}
+
+/* 1 = viable, 2 = constraint failed, 3 = cannot infer, 0 = nonviable */
+static int tmpl_eval_candidate (Sema *s, uint32_t tdecl, const CallShape *sh, const TypeId *exp, uint16_t exp_count, int dot_form, TmplEval *ev, int *missing)
+{
+	uint32_t pc = tmpl_param_count(s, tdecl);
+
+	if (!pc || pc > 64) return 0;
+	if (exp_count && pc != exp_count) return 0;
+	TypeId *args = arena_alloc(s->arena, sizeof(TypeId) * pc);
+	uint16_t cnt = 0;
+	int skip_self = dot_form && class_fn_has_self(s, tdecl) != 0;
+	int r = tmpl_infer_args(s, tdecl, sh, skip_self, exp, exp_count, args, &cnt, missing);
+
+	ev->decl = tdecl;
+	ev->args = args;
+	ev->nargs = cnt;
+	if (r == 0) return 3;
+	if (r < 0) return 0;
+	if (!tmpl_check_constraints(s, tdecl, args, cnt, 0, 0)) return 2;
+	int eph = 0;
+	uint32_t mark = s->ast->count;
+	uint32_t prev = tmpl_preview(s, tdecl, args, cnt, &eph);
+
+	if (prev == NO_NODE) return 0;
+	CandPick pick;
+
+	int scored = tmpl_score_decl(s, prev, sh, dot_form, &pick);
+	if (eph && s->ast->count > mark) s->ast->count = mark;
+	if (!scored) return 0;
+	ev->preview = prev;
+	ev->pick = pick;
+	return 1;
+}
+
+static inline void tmpl_report_constraint_fail (Sema *s, TmplEval *ev, uint32_t idx)
+{
+	if (ev->args) tmpl_check_constraints(s, ev->decl, ev->args, ev->nargs, idx, 1);
+}
+
+static void tmpl_report_infer_fail (Sema *s, uint32_t tdecl, int missing, uint32_t idx)
+{
+	ASTNode *fn = s->ast->nodes + tdecl;
+	uint32_t p = fn->tmpl;
+	uint32_t i = 0;
+	const char *name = "T";
+	uint16_t len = 1;
+
+	while (p != NO_TMPL && p != NO_NODE) {
+		if ((int)i == missing || (missing < 0 && i == 0)) {
+			name = s->ast->nodes[p].str;
+			len = s->ast->nodes[p].len;
+			break;
+		}
+		i++;
+		p = s->ast->nodes[p].next_bro;
+	}
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "cannot infer template argument '%.*s' for '%.*s';" " use explicit type arguments", (int)len, name, (int)fn->len, fn->str);
+}
+
+static void tmpl_install_call (Sema *s, uint32_t idx, uint32_t inst, const CallShape *sh, const CandPick *pick)
+{
+	uint32_t sym = s->ast->nodes[inst].sym;
+	CandPick chosen = *pick;
+	
+
+	chosen.decl = inst;
+	chosen.sym = sym;
+	s->ast->nodes[idx].sym = sym;
+	if (sym != s->curr_fn) s->table.symbols[sym].read = 1;
+	install_pre_args(s, sh, &chosen);
+	check_call_args(s, idx, inst);
+	sema_pre_args_clear(s);
+	s->ast->nodes[idx].data_type = type_unconst_of(s->table.symbols[sym].type);
+}
+
+static int tmpl_select_and_call (Sema *s, uint32_t idx, const CallShape *sh, uint32_t *tdecls, uint32_t tcount, const TypeId *exp, uint16_t exp_count, int dot_form, int report_errors)
+{
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, sh, tdecls, tcount, exp, exp_count, dot_form, &best, &fc, &fi, &missing, &ties);
+
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate(s, best.decl, best.args, best.nargs, idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return 1;
+		}
+		tmpl_install_call(s, idx, inst, sh, &best.pick);
+		return 1;
+	}
+	if (r == 2) {
+		if (report_errors) error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to overloaded '%.*s'", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (report_errors) {
+		if (fc.args) tmpl_report_constraint_fail(s, &fc, idx);
+		else if (fi.args) tmpl_report_infer_fail(s, fi.decl, missing, idx);
+		else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+	}
+	s->ast->nodes[idx].data_type = TYPE_ERROR;
+	return report_errors ? 1 : 0;
+}
+
+static int tmpl_try_single_explicit (Sema *s, uint32_t idx, const CallShape *sh, uint32_t tdecl, const TypeId *exp, uint16_t exp_count)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (!tmpl_check_constraints(s, tdecl, exp, exp_count, idx, 1)) {
+		n->data_type = TYPE_ERROR;
+		return 1;
+	}
+	uint32_t inst = tmpl_instantiate(s, tdecl, exp, exp_count, idx);
+
+	if (inst == NO_NODE) {
+		n->data_type = TYPE_ERROR;
+		return 1;
+	}
+	uint32_t sym = s->ast->nodes[inst].sym;
+	n = s->ast->nodes + idx;
+	n->sym = sym;
+	if (sym != s->curr_fn) s->table.symbols[sym].read = 1;
+	check_call_args(s, idx, inst);
+	s->ast->nodes[idx].data_type = type_unconst_of(s->table.symbols[sym].type);
+	(void)sh;
+	return 1;
+}
+
+static uint32_t tmpl_collect (Sema *s, const CandList *all, uint32_t *tdecls)
+{
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < all->count; i++) {
+		if (!is_tmpl_decl(s, all->items[i].decl)) continue;
+		int dup = 0;
+		for (uint32_t j = 0; j < n; j++)
+			if (tdecls[j] == all->items[i].decl) dup = 1;
+		if (!dup) tdecls[n++] = all->items[i].decl;
+	}
+	return n;
+}
+
+static void tmpl_collect_concrete (Sema *s, const CandList *all, CandList *out)
+{
+	for (uint32_t i = 0; i < all->count; i++)
+		if (!is_tmpl_decl(s, all->items[i].decl)) {
+			if (out->count == out->cap) {
+				uint32_t cap = out->cap ? out->cap << 1 : 8;
+				out->items = arena_realloc(s->arena, out->items, sizeof(FnCand) * out->cap, sizeof(FnCand) * cap);
+				out->cap = cap;
+			}
+			out->items[out->count++] = all->items[i];
+		}
+}
+
+typedef struct CallResolve {
+	Sema *s;
+	uint32_t idx;
+	uint32_t *tdecls;
+	uint32_t tcount;
+	TypeId exp[64];
+	uint16_t exp_count;
+	uint32_t use;
+	CallShape sh;
+} CallResolve;
+
+static int call_plain (Sema *s, uint32_t idx, const CandList *concrete)
+{
+	CallShape sh;
+	CandPick pick;
+
+	shape_fill(s, idx, &sh);
+	int kind = pick_candidate(s, concrete, &sh, &pick);
+	if (kind == 0) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (kind == 2) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to overloaded '%.*s'", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	accept_pick(s, idx, &pick, &sh);
+	return 1;
+}
+
+static int call_explicit (CallResolve *c)
+{
+	Sema *s = c->s;
+
+	if (!tmpl_resolve_explicit_args(s, c->idx, c->exp, &c->exp_count, &c->use)) {
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (!c->tcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "'%.*s' is not a template", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	uint32_t mcount;
+	uint32_t *match = tmpl_filter_arity(s, c->tdecls, c->tcount, c->exp_count, &mcount);
+	if (!mcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "wrong number of template arguments in call to '%.*s': got %u, expected %u", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str, (unsigned)c->exp_count, (unsigned)tmpl_param_count(s, c->tdecls[0]));
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	shape_fill(s, c->idx, &c->sh);
+	if (mcount == 1) return tmpl_try_single_explicit(s, c->idx, &c->sh, match[0], c->exp, c->exp_count);
+	return tmpl_select_and_call(s, c->idx, &c->sh, match, mcount, c->exp, c->exp_count, 0, 1);
+}
+
+static int call_concrete (CallResolve *c, const CandList *concrete)
+{
+	Sema *s = c->s;
+	CandPick pick;
+
+	if (!concrete->count) return 0;
+	int kind = pick_candidate(s, concrete, &c->sh, &pick);
+	if (kind == 1) {
+		accept_pick(s, c->idx, &pick, &c->sh);
+		return 1;
+	}
+	if (kind == 2) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "ambiguous call to overloaded '%.*s'", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	return 0;
+}
+
+static int call_single (CallResolve *c, uint32_t tdecl)
+{
+	Sema *s = c->s;
+	TmplEval ev;
+	int missing = -1;
+	int r = tmpl_eval_candidate(s, tdecl, &c->sh, NULL, 0, 0, &ev, &missing);
+
+	if (r == 2) {
+		tmpl_report_constraint_fail(s, &ev, c->idx);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (r == 3) {
+		tmpl_report_infer_fail(s, ev.decl, missing, c->idx);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate(s, ev.decl, ev.args, ev.nargs, c->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 1;
+		}
+		tmpl_install_call(s, c->idx, inst, &c->sh, &ev.pick);
+		return 1;
+	}
+	if (ev.args) {
+		uint32_t inst = tmpl_instantiate(s, tdecl, ev.args, ev.nargs, c->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 1;
+		}
+		uint32_t sym = s->ast->nodes[inst].sym;
+		s->ast->nodes[c->idx].sym = sym;
+		if (sym != s->curr_fn) s->table.symbols[sym].read = 1;
+		check_call_args(s, c->idx, inst);
+		s->ast->nodes[c->idx].data_type = type_unconst_of(s->table.symbols[sym].type);
+		return 1;
+	}
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str);
+	s->ast->nodes[c->idx].data_type = TYPE_ERROR;
 	return 1;
 }
 
 int sema_resolve_call (Sema *s, uint32_t idx)
 {
-	CandList cands = {0};
-	ASTNode *n = s->ast->nodes + idx;
+	CandList all = {0};
+	CandList concrete = {0};
 
-	collect_fn_cands(s, n, &cands);
-	if (cands.count <= 1) return 0;
-	CallShape sh;
+	collect_fn_cands(s, s->ast->nodes + idx, &all);
+	if (!all.count) return 0;
+	uint32_t *tdecls = arena_alloc(s->arena, sizeof(uint32_t) * (all.count + 1u));
+	uint32_t tcount = tmpl_collect(s, &all, tdecls);
+	tmpl_collect_concrete(s, &all, &concrete);
+	int has_explicit = s->ast->nodes[idx].tmpl != NO_TMPL;
 
-	shape_fill(s, idx, &sh);
-	CandPick pick;
-	int kind = pick_candidate(s, &cands, &sh, &pick);
-	if (kind == 0) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"no overload of '%.*s' matches the arguments",
-				(int)n->len, n->str);
-		s->ast->nodes[idx].data_type = TYPE_ERROR;
-		return 1;
+	if (!has_explicit && !tcount) {
+		if (concrete.count <= 1) return 0;
+		return call_plain(s, idx, &concrete);
 	}
-	if (kind == 2) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"ambiguous call to overloaded '%.*s'", (int)n->len, n->str);
-		s->ast->nodes[idx].data_type = TYPE_ERROR;
-		return 1;
-	}
-	accept_pick(s, idx, &pick, &sh);
+	CallResolve c = { .s = s, .idx = idx, .tdecls = tdecls, .tcount = tcount, .use = idx };
+	if (has_explicit) return call_explicit(&c);
+	shape_fill(s, idx, &c.sh);
+	int r = call_concrete(&c, &concrete);
+	if (r) return r;
+	if (tcount == 1) return call_single(&c, tdecls[0]);
+	int done = tmpl_select_and_call(s, idx, &c.sh, tdecls, tcount, NULL, 0, 0, 1);
+	(void)done;
 	return 1;
 }
 
@@ -901,8 +1610,7 @@ static void shape_fill_types (Sema *s, const uint32_t *nodes, uint32_t count, Ca
 	}
 }
 
-static void shape_fill_nodes (Sema *s, const uint32_t *nodes, uint32_t count,
-		CallShape *sh)
+static void shape_fill_nodes (Sema *s, const uint32_t *nodes, uint32_t count, CallShape *sh)
 {
 	for (uint32_t i = 0; i < count; i++) {
 		sh->args[i].arg = nodes[i];
@@ -912,62 +1620,298 @@ static void shape_fill_nodes (Sema *s, const uint32_t *nodes, uint32_t count,
 	}
 }
 
-int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args,
-		uint32_t count, int checked, uint32_t *chosen)
-{
-	CandList cands = {0};
+typedef struct OpResolve {
+	Sema *s;
 	CallShape sh;
+	uint32_t use;
+	uint32_t *chosen;
+} OpResolve;
+
+static int op_concrete (OpResolve *c, const CandList *concrete)
+{
+	Sema *s = c->s;
 	CandPick pick;
 
-	collect_class_ops(s, cls, op, &cands);
-	if (cands.count <= 1) return 0;
-	shape_alloc(s, &sh, count);
-	if (checked) shape_fill_types(s, args, count, &sh);
-	else shape_fill_nodes(s, args, count, &sh);
-	int kind = pick_method_candidate(s, &cands, &sh, 1, &pick);
-
-	if (kind == 0) return 2;
+	if (!concrete->count) return 0;
+	int kind = pick_method_candidate(s, concrete, &c->sh, 1, &pick);
+	if (kind == 1) {
+		*c->chosen = pick.decl;
+		install_pre_args(s, &c->sh, &pick);
+		return 1;
+	}
 	if (kind == 2) return 3;
-	*chosen = pick.decl;
-	install_pre_args(s, &sh, &pick);
+	return 0;
+}
+
+static int op_single (OpResolve *c, uint32_t tdecl)
+{
+	Sema *s = c->s;
+	TmplEval ev;
+	int missing = -1;
+	int r = tmpl_eval_candidate(s, tdecl, &c->sh, NULL, 0, 1, &ev, &missing);
+
+	if (r == 2) {
+		tmpl_report_constraint_fail(s, &ev, c->use);
+		s->ast->nodes[c->use].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (r == 3) {
+		tmpl_report_infer_fail(s, ev.decl, missing, c->use);
+		s->ast->nodes[c->use].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate_pick(s, c->use, &c->sh, &ev);
+		if (inst == NO_NODE) return 4;
+		*c->chosen = inst;
+		return 1;
+	}
+	if (ev.args) {
+		uint32_t inst = tmpl_instantiate(s, tdecl, ev.args, ev.nargs, c->use);
+		if (inst == NO_NODE) {
+			s->ast->nodes[c->use].data_type = TYPE_ERROR;
+			return 4;
+		}
+		*c->chosen = inst;
+		return 1;
+	}
+	return 2;
+}
+
+static int op_multi (OpResolve *c, uint32_t *tdecls, uint32_t tcount)
+{
+	Sema *s = c->s;
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, &c->sh, tdecls, tcount, NULL, 0, 1, &best, &fc, &fi, &missing, &ties);
+
+	if (r == 0) {
+		if (fc.args) {
+			tmpl_report_constraint_fail(s, &fc, c->use);
+			s->ast->nodes[c->use].data_type = TYPE_ERROR;
+			return 4;
+		}
+		if (fi.args) {
+			tmpl_report_infer_fail(s, fi.decl, missing, c->use);
+			s->ast->nodes[c->use].data_type = TYPE_ERROR;
+			return 4;
+		}
+		return 2;
+	}
+	if (r == 2) return 3;
+	uint32_t inst = tmpl_instantiate_pick(s, c->use, &c->sh, &best);
+	if (inst == NO_NODE) return 4;
+	*c->chosen = inst;
+	return 1;
+}
+
+int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args, uint32_t count, int checked, uint32_t *chosen, uint32_t use)
+{
+	CandList all = {0};
+	CandList concrete = {0};
+
+	collect_class_ops(s, cls, op, &all);
+	if (!all.count) return 0;
+	uint32_t *tdecls = arena_alloc(s->arena, sizeof(uint32_t) * (all.count + 1u));
+	uint32_t tcount = tmpl_collect(s, &all, tdecls);
+	tmpl_collect_concrete(s, &all, &concrete);
+	if (!tcount && concrete.count <= 1) return 0;
+	OpResolve c = { .s = s, .use = use, .chosen = chosen };
+	shape_alloc(s, &c.sh, count);
+	if (checked) shape_fill_types(s, args, count, &c.sh);
+	else shape_fill_nodes(s, args, count, &c.sh);
+	int r = op_concrete(&c, &concrete);
+	if (r) return r;
+	if (tcount == 1) return op_single(&c, tdecls[0]);
+	return op_multi(&c, tdecls, tcount);
+}
+
+typedef struct InitResolve {
+	Sema *s;
+	uint32_t idx;
+	TypeId cls;
+	uint32_t *chosen;
+	TypeId exp[64];
+	uint16_t exp_count;
+	uint32_t use;
+	uint32_t *tdecls;
+	uint32_t tcount;
+	CallShape sh;
+} InitResolve;
+
+static int init_multi_explicit (InitResolve *c, uint32_t *match, uint32_t mcount)
+{
+	Sema *s = c->s;
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, &c->sh, match, mcount, c->exp, c->exp_count, 1, &best, &fc, &fi, &missing, &ties);
+
+	if (r == 0) {
+		if (fc.args) {
+			tmpl_report_constraint_fail(s, &fc, c->idx);
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		if (fi.args) {
+			tmpl_report_infer_fail(s, fi.decl, missing, c->idx);
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		return 2;
+	}
+	if (r == 2) return 3;
+	uint32_t inst = tmpl_instantiate_pick(s, c->idx, &c->sh, &best);
+	if (inst == NO_NODE) return 4;
+	*c->chosen = inst;
+	return 1;
+}
+
+static int init_explicit (InitResolve *c)
+{
+	Sema *s = c->s;
+
+	if (!tmpl_resolve_explicit_args(s, c->idx, c->exp, &c->exp_count, &c->use)) {
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (!c->tcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "'%.*s' is not a template", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
+	}
+	uint32_t mcount;
+	uint32_t *match = tmpl_filter_arity(s, c->tdecls, c->tcount, c->exp_count, &mcount);
+	if (!mcount) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "wrong number of template arguments for the initializer of class '%s'", types[c->cls].name);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (mcount == 1) {
+		uint32_t inst = tmpl_run_explicit(s, match[0], c->exp, c->exp_count, c->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		*c->chosen = inst;
+		return 1;
+	}
+	return init_multi_explicit(c, match, mcount);
+}
+
+static int init_concrete (InitResolve *c, const CandList *concrete)
+{
+	Sema *s = c->s;
+	CandPick pick;
+
+	if (!concrete->count) return 0;
+	int kind = pick_method_candidate(s, concrete, &c->sh, 1, &pick);
+	if (kind == 1) {
+		*c->chosen = pick.decl;
+		install_pre_args(s, &c->sh, &pick);
+		return 1;
+	}
+	if (kind == 2) return 3;
+	return 0;
+}
+
+static int init_single (InitResolve *c, uint32_t tdecl)
+{
+	Sema *s = c->s;
+	TmplEval ev;
+	int missing = -1;
+	int r = tmpl_eval_candidate(s, tdecl, &c->sh, NULL, 0, 1, &ev, &missing);
+
+	if (r == 2) {
+		tmpl_report_constraint_fail(s, &ev, c->idx);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (r == 3) {
+		tmpl_report_infer_fail(s, ev.decl, missing, c->idx);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
+	}
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate_pick(s, c->idx, &c->sh, &ev);
+		if (inst == NO_NODE) return 4;
+		*c->chosen = inst;
+		return 1;
+	}
+	if (ev.args) {
+		uint32_t inst = tmpl_instantiate(s, tdecl, ev.args, ev.nargs, c->idx);
+		if (inst == NO_NODE) {
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		*c->chosen = inst;
+		return 1;
+	}
+	return 2;
+}
+
+static int init_multi (InitResolve *c)
+{
+	Sema *s = c->s;
+	TmplEval best, fc, fi;
+	uint32_t ties;
+	int missing;
+	int r = tmpl_select_eval(s, &c->sh, c->tdecls, c->tcount, NULL, 0, 1, &best, &fc, &fi, &missing, &ties);
+
+	if (r == 0) {
+		if (fc.args) {
+			tmpl_report_constraint_fail(s, &fc, c->idx);
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		if (fi.args) {
+			tmpl_report_infer_fail(s, fi.decl, missing, c->idx);
+			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+			return 4;
+		}
+		return 2;
+	}
+	if (r == 2) return 3;
+	uint32_t inst = tmpl_instantiate_pick(s, c->idx, &c->sh, &best);
+	if (inst == NO_NODE) return 4;
+	*c->chosen = inst;
 	return 1;
 }
 
 int sema_resolve_init (Sema *s, uint32_t idx, TypeId cls, uint32_t *chosen)
 {
-	CandList cands = {0};
-	CallShape sh;
-	CandPick pick;
+	CandList all = {0};
+	CandList concrete = {0};
 
-	collect_class_inits(s, cls, &cands);
-	if (cands.count <= 1) return 0;
-	shape_fill(s, idx, &sh);
-	int kind = pick_method_candidate(s, &cands, &sh, 1, &pick);
+	collect_class_inits(s, cls, &all);
+	if (!all.count) return 0;
+	uint32_t *tdecls = arena_alloc(s->arena, sizeof(uint32_t) * (all.count + 1u));
+	uint32_t tcount = tmpl_collect(s, &all, tdecls);
+	tmpl_collect_concrete(s, &all, &concrete);
+	int has_explicit = s->ast->nodes[idx].tmpl != NO_TMPL;
 
-	if (kind == 0) return 2;
-	if (kind == 2) return 3;
-	*chosen = pick.decl;
-	install_pre_args(s, &sh, &pick);
-	return 1;
+	if (!has_explicit && !tcount && concrete.count <= 1) return 0;
+	InitResolve c = { .s = s, .idx = idx, .cls = cls, .chosen = chosen, .use = idx, .tdecls = tdecls, .tcount = tcount };
+
+	shape_fill(s, idx, &c.sh);
+	if (has_explicit) return init_explicit(&c);
+	int r = init_concrete(&c, &concrete);
+	if (r) return r;
+	if (tcount == 1) return init_single(&c, tdecls[0]);
+	return init_multi(&c);
 }
 
 void sema_report_op_overload (Sema *s, uint32_t idx, uint8_t op, int kind)
 {
 	if (kind == 2)
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"no overload of operator '%s' matches the arguments",
-				op_spelling(op));
-	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-			"ambiguous call to overloaded operator '%s'", op_spelling(op));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of operator '%s' matches the arguments", op_spelling(op));
+	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to overloaded operator '%s'", op_spelling(op));
 }
 
 void sema_report_init_overload (Sema *s, uint32_t idx, TypeId cls, int kind)
 {
 	if (kind == 2)
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"no overload of the initializer of class '%s' matches"
-				" the arguments", types[cls].name);
-	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-			"ambiguous call to the overloaded initializer of class '%s'",
-			types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of the initializer of class '%s' matches" " the arguments", types[cls].name);
+	else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to the overloaded initializer of class '%s'", types[cls].name);
 }

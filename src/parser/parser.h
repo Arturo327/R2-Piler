@@ -29,6 +29,7 @@ typedef struct Parser {
 	uint8_t r2i_mode;
 	uint8_t extern_params;
 	uint8_t fx_ret;
+	uint32_t tmpl_params;
 } Parser;
 
 void init_parser (Parser *parser, Lexer *lexer, Arena *arena, ErrorReporter *err);

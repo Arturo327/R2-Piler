@@ -1,5 +1,6 @@
 #include "sema/common.h"
 #include "sema/expr_internal.h"
+#include "sema/tmpl.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -35,6 +36,10 @@ TypeId class_parent_of (TypeId cls)
 
 int class_method_sig_equal (Sema *s, uint32_t a, uint32_t b)
 {
+	if (is_tmpl_decl(s, a) || is_tmpl_decl(s, b)) {
+		if (!is_tmpl_decl(s, a) || !is_tmpl_decl(s, b)) return 0;
+		return tmpl_decls_equal(s, a, b);
+	}
 	ASTNode *fa = s->ast->nodes + a;
 	ASTNode *fb = s->ast->nodes + b;
 	uint32_t aa = fa->child;
@@ -476,14 +481,14 @@ static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent,
 	uint32_t init = class_init_node(s, parent);
 
 	if (init == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(n),
-				"base class '%s' has no initializer", types[parent].name);
+		error_report(s->err, ERR_ERROR, node_loc(n), "base class '%s' has no initializer", types[parent].name);
 		return 0;
 	}
 	uint32_t chosen = init;
 	int picked = sema_resolve_init(s, idx, parent, &chosen);
 
 	n = s->ast->nodes + idx;
+	if (picked == 4) return 0;
 	if (picked >= 2) {
 		if (n->virt) report_super_required(s, idx, parent);
 		else sema_report_init_overload(s, idx, parent, picked);
@@ -650,6 +655,7 @@ static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_
 
 			if (fn->type != NODE_FN_DEC || !fn->vslot || fn->op != OP_NONE)
 				continue;
+			if (fn->tmpl != NO_TMPL) continue;
 			if (fn->len != cur->len || memcmp(fn->str, cur->str, cur->len)) continue;
 			if (!class_method_sig_equal(s, m, fn_idx)) continue;
 			*slot = fn->vslot;
@@ -798,13 +804,14 @@ static void prepare_class_methods_one (Sema *s, uint32_t idx, uint8_t *state)
 
 		if (fn->type != NODE_FN_DEC) continue;
 		prepare_class_self(s, m, owner);
-		resolve_fn_types(s, m);
+		if (fn->tmpl == NO_TMPL) resolve_fn_types(s, m);
 	}
 	for (uint32_t m = cls->child; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
 		ASTNode *fn = s->ast->nodes + m;
 
 		if (fn->type != NODE_FN_DEC) continue;
 		fn->vslot = 0;
+		if (fn->tmpl != NO_TMPL) continue;
 		assign_virtual_slot(s, owner, m);
 	}
 	state[owner] = 2;
@@ -1044,36 +1051,95 @@ static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 	register_op_method(s, fn_idx, owner);
 }
 
+static void declare_template_op (Sema *s, uint32_t fn_idx, TypeId owner)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+	Type *ct = types + owner;
+	const char *canon = op_canon(fn->op);
+	size_t cap = (size_t)ct->len + strlen(canon) + 16;
+	char *qname;
+	int qlen;
+
+	mark_class_self(s, fn_idx, owner);
+	if (!class_fn_has_self(s, fn_idx)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "an operator must take 'self' as its first parameter");
+		return;
+	}
+	if (!op_params_ok(s, fn_idx)) return;
+	if (class_op_same_signature(s, owner, fn_idx, fn->op)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has operator '%s' with the same parameters", ct->name, op_spelling(fn->op));
+		return;
+	}
+	qname = arena_alloc(s->arena, cap);
+	qlen = snprintf(qname, cap, "%.*s::op$%s", (int)ct->len, ct->name, canon);
+	if (qlen < 0 || qlen > UINT16_MAX) return;
+	tmpl_declare_method(s, fn_idx, owner, qname, (uint16_t)qlen);
+}
+
+static void declare_template_method (Sema *s, uint32_t fn_idx, TypeId owner)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+	Type *ct = types + owner;
+	int is_init = (fn->flags & NODE_FLAG_INIT) != 0;
+
+	if (!tmpl_validate_decl(s, fn_idx, 1, owner)) return;
+	if (fn->op != OP_NONE) {
+		declare_template_op(s, fn_idx, owner);
+		return;
+	}
+	if (!is_init && reject_normal_special(s, fn_idx, owner)) return;
+	mark_class_self(s, fn_idx, owner);
+	if (is_init && !class_fn_has_self(s, fn_idx)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "an initializer must take 'self' as its first parameter");
+		return;
+	}
+	if (is_init && class_init_same_signature(s, owner, fn_idx)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has an initializer with the same parameters", ct->name);
+		return;
+	}
+	if (find_field(owner, fn->str, fn->len)) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has a field named '%.*s'", ct->name, (int)fn->len, fn->str);
+		return;
+	}
+	size_t cap = (size_t)ct->len + (size_t)fn->len + 3;
+	char *qname = arena_alloc(s->arena, cap);
+	int qlen = snprintf(qname, cap, "%.*s::%.*s", (int)ct->len, ct->name, (int)fn->len, fn->str);
+
+	if (qlen < 0 || qlen > UINT16_MAX) {
+		error_report(s->err, ERR_ERROR, node_loc(fn), "method name is too long");
+		return;
+	}
+	tmpl_declare_method(s, fn_idx, owner, qname, (uint16_t)qlen);
+}
+
 static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 {
 	ASTNode *fn = s->ast->nodes + fn_idx;
 	int is_init = (fn->flags & NODE_FLAG_INIT) != 0;
 	int is_destroy = (fn->flags & NODE_FLAG_DESTROY) != 0;
 
+	if (fn->tmpl != NO_TMPL) {
+		declare_template_method(s, fn_idx, owner);
+		return;
+	}
 	if (fn->op != OP_NONE) {
 		declare_class_op(s, fn_idx, owner);
 		return;
 	}
 	if (!is_init && !is_destroy && reject_normal_special(s, fn_idx, owner)) return;
 	if ((is_init || is_destroy) && (fn->flags & NODE_FLAG_PRIV))
-		error_report(s->err, ERR_ERROR, node_loc(fn),
-				is_init ? "an initializer cannot be private"
-				: "a destructor cannot be private");
+		error_report(s->err, ERR_ERROR, node_loc(fn), is_init ? "an initializer cannot be private" : "a destructor cannot be private");
 	if (is_destroy && class_has_destroy_before(s, owner, fn_idx)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn),
-				"class '%s' already has a destructor", types[owner].name);
+		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has a destructor", types[owner].name);
 		return;
 	}
 
 	mark_class_self(s, fn_idx, owner);
 	if (is_init && !class_fn_has_self(s, fn_idx))
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
-				"an initializer must take 'self' as its first parameter");
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx), "an initializer must take 'self' as its first parameter");
 	if (is_destroy && !destroy_params_ok(s, fn_idx)) return;
 	if (is_init && class_init_same_signature(s, owner, fn_idx)) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
-				"class '%s' already has an initializer with the same parameters",
-				types[owner].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx), "class '%s' already has an initializer with the same parameters", types[owner].name);
 		return;
 	}
 	register_class_method(s, fn_idx, owner);
@@ -1110,7 +1176,8 @@ void check_class_methods (Sema *s, uint32_t idx)
 		uint32_t next = s->ast->nodes[m].next_bro;
 
 		if (s->ast->nodes[m].type == NODE_FN_DEC
-				&& s->ast->nodes[m].sym != NO_SYMBOL) {
+				&& s->ast->nodes[m].sym != NO_SYMBOL
+				&& s->ast->nodes[m].tmpl == NO_TMPL) {
 			check_destroy_self(s, m, owner);
 			check_fn_dec(s, m);
 		}

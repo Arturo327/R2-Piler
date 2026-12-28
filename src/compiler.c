@@ -139,6 +139,7 @@ static int compile_setup (Compiler *c, CompilerOpts *opts, int dumping)
 {
 	if (compiler_load_file(c, opts->path)) return 1;
 	if (!dumping && mangle_module(&c->arena, opts->path, &c->mod)) return 1;
+	if (!dumping) c->sema.mod_mangle = c->mod;
 	if (!dumping) {
 		c->codegen.arena = &c->gen_arena;
 		if (init_codegen(&c->codegen, opts->arch, &c->ir, opts->out, opts->opt_level))

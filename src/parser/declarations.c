@@ -157,6 +157,11 @@ uint32_t parse_fn_decl (Parser *p)
 		p->ast.nodes[node].len = p->prev.len;
 	}
 
+	uint32_t tmpl = NO_TMPL;
+	if (p->curr.type == TOK_LT) tmpl = parse_tmpl_params(p);
+	p->ast.nodes[node].tmpl = tmpl;
+	uint32_t saved_tmpl = p->tmpl_params;
+	p->tmpl_params = tmpl;
 	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
 	p->extern_params = 0;
@@ -166,6 +171,7 @@ uint32_t parse_fn_decl (Parser *p)
 	if (p->r2i_mode) {
 		consume(p, TOK_SEMCOL, "expected ';' after the imported function declaration");
 	} else body = parse_block(p);
+	p->tmpl_params = saved_tmpl;
 
 	uint32_t last = NO_NODE;
 	append_child(p, node, &last, args);
@@ -434,6 +440,12 @@ static uint32_t parse_special_method (Parser *p, Token name, uint16_t flags)
 	p->ast.nodes[node].len = name.len;
 	p->ast.nodes[node].flags = flags;
 
+	uint32_t tmpl = NO_TMPL;
+	if (p->curr.type == TOK_LT) tmpl = parse_tmpl_params(p);
+	p->ast.nodes[node].tmpl = tmpl;
+	uint32_t saved_tmpl = p->tmpl_params;
+
+	p->tmpl_params = tmpl;
 	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
 	p->extern_params = 0;
@@ -442,8 +454,7 @@ static uint32_t parse_special_method (Parser *p, Token name, uint16_t flags)
 	p->ast.nodes[ret].type_node = NO_TYPE_NODE;
 
 	if (p->curr.type == TOK_COL) {
-		error_report(p->err, ERR_ERROR, token_loc(p->curr),
-				"a special class member cannot declare a return type");
+		error_report(p->err, ERR_ERROR, token_loc(p->curr), "a special class member cannot declare a return type");
 		advance(p);
 		uint16_t type_node;
 		parse_type(p, 0, ret, &type_node);
@@ -454,6 +465,7 @@ static uint32_t parse_special_method (Parser *p, Token name, uint16_t flags)
 	if (p->r2i_mode)
 		consume(p, TOK_SEMCOL, "expected ';' after the imported class member declaration");
 	else body = parse_block(p);
+	p->tmpl_params = saved_tmpl;
 
 	uint32_t last = NO_NODE;
 
@@ -548,19 +560,25 @@ static uint32_t parse_operator (Parser *p)
 		consume(p, TOK_RBRACE, "expected ']' after '[' in the operator name");
 	} else advance(p);
 
+	uint32_t tmpl = NO_TMPL;
+	if (p->curr.type == TOK_LT) tmpl = parse_tmpl_params(p);
+	p->ast.nodes[node].tmpl = tmpl;
+	uint32_t saved_tmpl = p->tmpl_params;
+	p->tmpl_params = tmpl;
+
 	p->extern_params = 1;
 	uint32_t args = parse_args_dec(p);
 	p->extern_params = 0;
 
 	if (p->curr.type != TOK_COL)
-		error_report(p->err, ERR_ERROR, token_loc(p->curr),
-				"an operator must declare a return type");
+		error_report(p->err, ERR_ERROR, token_loc(p->curr), "an operator must declare a return type");
 	uint32_t ret = parse_ret_dec(p);
 	uint32_t body = NO_NODE;
 
 	if (p->r2i_mode)
 		consume(p, TOK_SEMCOL, "expected ';' after the imported operator declaration");
 	else body = parse_block(p);
+	p->tmpl_params = saved_tmpl;
 
 	uint8_t canon = operator_canon(p, op.type, index_op, args);
 
@@ -649,7 +667,7 @@ static uint32_t parse_class_member (Parser *p)
 			? NODE_FLAG_INIT : NODE_FLAG_DESTROY;
 
 		advance(p);
-		if (p->curr.type == TOK_LPAREN)
+		if (p->curr.type == TOK_LPAREN || p->curr.type == TOK_LT)
 			return parse_special_method(p, name, flags);
 		return parse_field_named(p, name);
 	}

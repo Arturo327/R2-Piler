@@ -1,4 +1,5 @@
 #include "sema/common.h"
+#include "sema/tmpl.h"
 
 #include <string.h>
 
@@ -236,6 +237,17 @@ static void check_depends_decl (Sema *s, ASTNode *n)
 	s->dep_count++;
 }
 
+void check_module_decls (Sema *s)
+{
+	uint32_t scan = s->ast->nodes[0].child;
+
+	while (scan != NO_NODE) {
+		if (s->ast->nodes[scan].type == NODE_MODULE_DEC)
+			check_module_decl(s, s->ast->nodes + scan);
+		scan = s->ast->nodes[scan].next_bro;
+	}
+}
+
 static void check_root (Sema *s)
 {
 	uint32_t idx = s->ast->nodes[0].child;
@@ -244,19 +256,25 @@ static void check_root (Sema *s)
 		ASTNode *n = s->ast->nodes + idx;
 		if (n->type == NODE_VAR_DEC || n->type == NODE_ARR_DEC) {
 			if (n->flags & NODE_FLAG_STATIC)
-				error_report(s->err, ERR_ERROR, node_loc(n),
-						"static variables can only be declared inside a function");
+				error_report(s->err, ERR_ERROR, node_loc(n), "static variables can only be declared inside a function");
 			check_global_var_init(s, idx);
 		}
 		else if (n->type == NODE_FN_DEC) {
 			if (n->flags & NODE_FLAG_PRIV)
-				error_report(s->err, ERR_ERROR, node_loc(n),
-						"'priv' is only allowed inside a class");
+				error_report(s->err, ERR_ERROR, node_loc(n), "'priv' is only allowed inside a class");
+			if (is_tmpl_decl(s, idx)) {
+				idx = n->next_bro;
+				continue;
+			}
+			if (n->sym != NO_SYMBOL && s->table.symbols[n->sym].is_instance) {
+				idx = n->next_bro;
+				continue;
+			}
 			check_fn_dec(s, idx);
 		}
 		else if (n->type == NODE_CLASS_DEC) check_class_methods(s, idx);
 		else if (n->type == NODE_EXTERN_FN_DEC) check_extern_fn(s, idx);
-		else if (n->type == NODE_MODULE_DEC) check_module_decl(s, n);
+		else if (n->type == NODE_MODULE_DEC) { }
 		else if (n->type == NODE_DEPENDS_DEC) check_depends_decl(s, n);
 		else if (n->type == NODE_DEFER) check_defer(s, idx, 1);
 		else if (n->type != NODE_ENUM_DEC && n->type != NODE_TYPE_DEC
@@ -264,8 +282,7 @@ static void check_root (Sema *s)
 				&& n->type != NODE_STRUCT_DEC && n->type != NODE_CLASS_DEC
 				&& n->type != NODE_IMPORT_DEC && n->type != NODE_FROM_DEC
 				&& n->type != NODE_ALLOCATOR_DEC && n->type != NODE_DEALLOCATOR_DEC)
-			error_report(s->err, ERR_ERROR, node_loc(n),
-					"only variable, function, enum and type declarations are allowed at the top level");
+			error_report(s->err, ERR_ERROR, node_loc(n), "only variable, function, enum and type declarations are allowed at the top level");
 		idx = n->next_bro;
 	}
 }
@@ -329,7 +346,9 @@ static void decl_globals (Sema *s)
 	while (idx != NO_NODE) {
 		ASTNode *n = s->ast->nodes + idx;
 
-		if (n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC) {
+		if (n->type == NODE_FN_DEC && is_tmpl_decl(s, idx)) {
+			tmpl_declare_top(s, idx);
+		} else if (n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC) {
 			uint32_t ret = s->ast->nodes[n->child].next_bro;
 			resolve_fn_types(s, idx);
 			uint32_t sym = sema_declare(s, idx, SYMBOL_FN, s->ast->nodes[ret].data_type);
@@ -344,8 +363,7 @@ static void decl_globals (Sema *s)
 			check_const_init(s, n);
 			reject_untyped_global(s, n);
 			if (n->len == 4 && memcmp(n->str, "main", 4) == 0)
-				error_report(s->err, ERR_ERROR, node_loc(n),
-						"'main' must be a function");
+				error_report(s->err, ERR_ERROR, node_loc(n), "'main' must be a function");
 			uint32_t sym = sema_declare(s, idx, SYMBOL_VAR, n->data_type);
 
 			if (n->child != NO_NODE) mark_placement(s, sym, n->child);
@@ -443,7 +461,8 @@ static void require_public_methods (Sema *s, uint32_t first)
 	for (uint32_t m = first; m != NO_NODE; m = s->ast->nodes[m].next_bro) {
 		ASTNode *n = s->ast->nodes + m;
 
-		if (n->type == NODE_FN_DEC && !(n->flags & NODE_FLAG_PRIV))
+		if (n->type == NODE_FN_DEC && !(n->flags & NODE_FLAG_PRIV)
+				&& !is_tmpl_decl(s, m))
 			require_public_sig(s, m);
 	}
 }
@@ -542,7 +561,10 @@ static void check_public_types (Sema *s)
 	while (idx != NO_NODE) {
 		uint16_t flags = s->ast->nodes[idx].flags;
 
-		if ((flags & NODE_FLAG_PUB) && !(flags & NODE_FLAG_EXPORT))
+		if ((flags & NODE_FLAG_PUB) && !(flags & NODE_FLAG_EXPORT)
+				&& !is_tmpl_decl(s, idx)
+				&& !(s->ast->nodes[idx].sym != NO_SYMBOL
+					&& s->table.symbols[s->ast->nodes[idx].sym].is_instance))
 			require_public_decl(s, idx);
 		idx = s->ast->nodes[idx].next_bro;
 	}
@@ -716,6 +738,7 @@ static void check_export_methods (Sema *s, uint32_t first)
 		ASTNode *n = s->ast->nodes + m;
 
 		if (n->type != NODE_FN_DEC || (n->flags & NODE_FLAG_PRIV)) continue;
+		if (is_tmpl_decl(s, m)) continue;
 		check_export_method(s, n);
 	}
 }
@@ -751,7 +774,7 @@ void check_export_decls (Sema *s)
 	while (idx != NO_NODE) {
 		ASTNode *n = s->ast->nodes + idx;
 
-		if (n->flags & NODE_FLAG_EXPORT) {
+		if ((n->flags & NODE_FLAG_EXPORT) && !is_tmpl_decl(s, idx)) {
 			check_export_name(s, n);
 			check_export_decl(s, n, idx);
 		}
@@ -817,13 +840,14 @@ static void warn_unused_type (Sema *s, Symbol *sym)
 
 static void warn_unused_top (Sema *s)
 {
+	tmpl_mark_refs(s);
 	for (uint32_t i = 0; i < s->table.count; i++) {
 		Symbol *sym = s->table.symbols + i;
 		ErrorLoc loc = { .line = sym->line, .col = sym->col, .len = sym->len };
 
-		if (sym->depth != 0) continue;
+		if (sym->depth != 0 || sym->is_instance) continue;
 		if (sym->decl != NO_NODE && (s->ast->nodes[sym->decl].flags
-				& (NODE_FLAG_PUB | NODE_FLAG_EXPORT)))
+				& (NODE_FLAG_PUB | NODE_FLAG_EXPORT | NODE_FLAG_IMPORTED)))
 			continue;
 		if (sym->kind == SYMBOL_TYPE || sym->kind == SYMBOL_ENUM) {
 			if (sym->type != TYPE_ERROR) warn_unused_type(s, sym);
@@ -833,19 +857,16 @@ static void warn_unused_top (Sema *s)
 				&& (s->ast->nodes[sym->decl].flags & NODE_FLAG_METHOD)) {
 			if ((s->ast->nodes[sym->decl].flags & NODE_FLAG_PRIV)
 					&& !sym->read && types[sym->owner].used)
-				error_report(s->err, ERR_WARNING, loc,
-						"unused private method '%.*s'", (int)sym->len, sym->name);
+				error_report(s->err, ERR_WARNING, loc, "unused private method '%.*s'", (int)sym->len, sym->name);
 			continue;
 		}
 		if (sym->read || is_extern_decl(s, sym) || sym->name[0] == '_') continue;
 
 		if (sym->kind == SYMBOL_FN && !(sym->len == 4
 				&& memcmp(sym->name, "main", 4) == 0))
-			error_report(s->err, ERR_WARNING, loc,
-					"unused function '%.*s'", (int)sym->len, sym->name);
+			error_report(s->err, ERR_WARNING, loc, "unused function '%.*s'", (int)sym->len, sym->name);
 		else if (sym->kind == SYMBOL_VAR)
-			error_report(s->err, ERR_WARNING, loc,
-					"unused variable '%.*s'", (int)sym->len, sym->name);
+			error_report(s->err, ERR_WARNING, loc, "unused variable '%.*s'", (int)sym->len, sym->name);
 	}
 }
 
@@ -1037,6 +1058,7 @@ static void sema_resolve_allocator (Sema *s)
 
 void sema_run (Sema *s)
 {
+	check_module_decls(s);
 	reserve_cast_nodes(s);
 
 	decl_types(s);

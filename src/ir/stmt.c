@@ -1221,7 +1221,8 @@ static void gen_class_fns (IR *ir, ASTNode *cls)
 	for (uint32_t m = cls->child; m != NO_NODE; m = ir->ast->nodes[m].next_bro) {
 		ASTNode *fn = ir->ast->nodes + m;
 
-		if (fn->type == NODE_FN_DEC && !(fn->flags & NODE_FLAG_IMPORTED))
+		if (fn->type == NODE_FN_DEC && fn->tmpl == NO_TMPL
+				&& !(fn->flags & NODE_FLAG_IMPORTED))
 			gen_fn(ir, fn, ir->symtab->symbols[fn->sym].ir_id);
 	}
 }
@@ -1231,7 +1232,8 @@ static void gen_fns (IR *ir)
 	uint32_t idx = ir->ast->nodes[0].child;
 	while (idx != NO_NODE) {
 		ASTNode *n = ir->ast->nodes + idx;
-		if (n->type == NODE_FN_DEC && !(n->flags & NODE_FLAG_IMPORTED))
+		if (n->type == NODE_FN_DEC && n->tmpl == NO_TMPL
+				&& !(n->flags & NODE_FLAG_IMPORTED))
 			gen_fn(ir, n, ir->symtab->symbols[n->sym].ir_id);
 		else if (n->type == NODE_CLASS_DEC)
 			gen_class_fns(ir, n);

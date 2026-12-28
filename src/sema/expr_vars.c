@@ -1,5 +1,6 @@
 #include "sema/common.h"
 #include "sema/expr_internal.h"
+#include "sema/tmpl.h"
 
 #include <string.h>
 
@@ -84,41 +85,67 @@ static TypeId check_fn_value (Sema *s, uint32_t idx, uint32_t sym)
 	return n->data_type;
 }
 
+static int check_var_fn_value (Sema *s, uint32_t idx, uint32_t sym_idx, TypeId want, TypeId *out)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	Symbol *sy = &s->table.symbols[sym_idx];
+
+	*out = TYPE_ERROR;
+	if (n->tmpl != NO_TMPL) {
+		*out = sema_resolve_tmpl_value(s, idx, want) ? s->ast->nodes[idx].data_type : TYPE_ERROR;
+		return 1;
+	}
+	if (sy->kind == SYMBOL_FN && sy->is_template) {
+		error_report(s->err, ERR_ERROR, node_loc(n), "template '%.*s' requires explicit type arguments", (int)n->len, n->str);
+		n->data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (sy->kind == SYMBOL_FN && sema_fn_name_overloaded(s, idx)) {
+		*out = sema_fn_value_expected(s, idx, want) ? s->ast->nodes[idx].data_type : TYPE_ERROR;
+		return 1;
+	}
+	if (sy->kind == SYMBOL_FN) {
+		*out = check_fn_value(s, idx, sym_idx);
+		return 1;
+	}
+	return 0;
+}
+
+static int check_var_nonvar (Sema *s, uint32_t idx, uint32_t sym_idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+	Symbol *sy = &s->table.symbols[sym_idx];
+
+	if (sy->kind == SYMBOL_ENUM) {
+		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is an enum type, not a value", (int)n->len, n->str);
+		n->data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (sy->kind == SYMBOL_TYPE) {
+		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is a type, not a variable", (int)n->len, n->str);
+		n->data_type = TYPE_ERROR;
+		return 1;
+	}
+	return 0;
+}
+
 TypeId check_var_ref (Sema *s, uint32_t idx, int init_refs, TypeId want)
 {
 	ASTNode *n = s->ast->nodes + idx;
 
-	if (n->type == NODE_ID && n->len == 5 && memcmp(n->str, "super", 5) == 0
-			&& s->curr_class != TYPE_ERROR)
-		return check_super_expr(s, idx);
+	if (n->type == NODE_ID && n->len == 5 && memcmp(n->str, "super", 5) == 0 && s->curr_class != TYPE_ERROR) return check_super_expr(s, idx);
 	uint32_t sym_idx = sema_lookup(s, n->str, n->len);
 
 	if (sym_idx == NO_SYMBOL) {
-		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is not declared",
-				(int)n->len, n->str);
+		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is not declared", (int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
-	if (s->table.symbols[sym_idx].kind == SYMBOL_FN
-			&& sema_fn_name_overloaded(s, idx))
-		return sema_fn_value_expected(s, idx, want) ? n->data_type : TYPE_ERROR;
-	if (s->table.symbols[sym_idx].kind == SYMBOL_FN)
-		return check_fn_value(s, idx, sym_idx);
-	if (s->table.symbols[sym_idx].kind == SYMBOL_ENUM) {
-		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is an enum type, not a value", (int)n->len, n->str);
-		n->data_type = TYPE_ERROR;
-		return TYPE_ERROR;
-	}
-
-	if (s->table.symbols[sym_idx].kind == SYMBOL_TYPE) {
-		error_report(s->err, ERR_ERROR, node_loc(n), "'%.*s' is a type, not a variable", (int)n->len, n->str);
-		n->data_type = TYPE_ERROR;
-		return TYPE_ERROR;
-	}
-
+	TypeId out;
+	if (check_var_fn_value(s, idx, sym_idx, want, &out)) return out;
+	if (check_var_nonvar(s, idx, sym_idx)) return TYPE_ERROR;
 	n->sym = sym_idx;
-	if (init_refs && s->init_node != NO_NODE
-			&& s->table.symbols[sym_idx].kind == SYMBOL_VAR) {
+	if (init_refs && s->init_node != NO_NODE && s->table.symbols[sym_idx].kind == SYMBOL_VAR) {
 		if (check_init_ref(s, idx, sym_idx) == TYPE_ERROR) return TYPE_ERROR;
 	}
 	n->data_type = s->table.symbols[sym_idx].type;
@@ -438,6 +465,17 @@ static int assign_copy_op(Sema *s, uint32_t idx, uint32_t left, uint32_t right, 
 	uint32_t method = class_op_node(s, cls, OP_ASSIGN);
 
 	if (method == NO_NODE) return 0;
+	if (is_tmpl_decl(s, method)) {
+		uint32_t chosen = method;
+		int picked = sema_resolve_op(s, cls, OP_ASSIGN, &right, 1, 0, &chosen, idx);
+		if (picked == 4) return 1;
+		if (picked >= 2) {
+			sema_report_op_overload(s, idx, OP_ASSIGN, picked);
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return 1;
+		}
+		method = chosen;
+	}
 	check_op_visibility(s, method, idx);
 	mark_assigned(s, left);
 	set_null_state(s, left, left_kind, 0);
@@ -728,8 +766,9 @@ static int class_compound_assign(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 
 	if (method != NO_NODE) {
 		uint32_t arg = right;
-		int picked = sema_resolve_op(s, cls, assign, &arg, 1, 0, &method);
+		int picked = sema_resolve_op(s, cls, assign, &arg, 1, 0, &method, idx);
 
+		if (picked == 4) return 1;
 		if (picked >= 2) {
 			sema_report_op_overload(s, idx, assign, picked);
 			s->ast->nodes[idx].data_type = TYPE_ERROR;
@@ -743,9 +782,7 @@ static int class_compound_assign(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 	}
 	method = class_op_node(s, cls, base);
 	if (method == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no operator '%s' or '%s'", types[cls].name,
-				op_spelling(assign), op_spelling(base));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s' or '%s'", types[cls].name, op_spelling(assign), op_spelling(base));
 		check_expr(s, right);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 1;
@@ -1050,10 +1087,19 @@ static int inc_dec_class (Sema *s, uint32_t idx, uint32_t target,
 	uint32_t method = class_op_node(s, cls, op);
 
 	if (method == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no operator '%s'", types[cls].name,
-				op_spelling(op));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s'", types[cls].name, op_spelling(op));
 		return 0;
+	}
+	if (is_tmpl_decl(s, method)) {
+		uint32_t chosen = method;
+		int picked = sema_resolve_op(s, cls, op, NULL, 0, 1, &chosen, idx);
+		if (picked == 4) return 0;
+		if (picked >= 2) {
+			sema_report_op_overload(s, idx, op, picked);
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return 0;
+		}
+		method = chosen;
 	}
 	check_op_visibility(s, method, idx);
 	TypeId op_type = sema_op_call(s, idx, target, NO_NODE, method);

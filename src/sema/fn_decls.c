@@ -1,4 +1,5 @@
 #include "sema/common.h"
+#include "sema/tmpl.h"
 
 #include <string.h>
 
@@ -484,7 +485,7 @@ static void check_param_default (Sema *s, uint32_t param, int is_public)
 	else if (is_public) check_default_syms(s, def, pname, plen);
 }
 
-static void check_fn_defaults (Sema *s, uint32_t idx)
+void check_fn_defaults (Sema *s, uint32_t idx)
 {
 	uint32_t args = s->ast->nodes[idx].child;
 	uint32_t param = s->ast->nodes[args].child;
@@ -523,7 +524,8 @@ void check_fn_defaults_all (Sema *s)
 	while (idx != NO_NODE) {
 		ASTNode *n = s->ast->nodes + idx;
 
-		if (n->type == NODE_FN_DEC || n->type == NODE_EXTERN_FN_DEC) {
+		if ((n->type == NODE_FN_DEC && !is_tmpl_decl(s, idx))
+				|| n->type == NODE_EXTERN_FN_DEC) {
 			s->in_imported = (n->flags & NODE_FLAG_IMPORTED) != 0;
 			check_fn_defaults(s, idx);
 			s->in_imported = 0;
@@ -532,7 +534,8 @@ void check_fn_defaults_all (Sema *s)
 
 			s->curr_class = s->table.symbols[n->sym].type;
 			for (uint32_t m = n->child; m != NO_NODE; m = s->ast->nodes[m].next_bro)
-				if (s->ast->nodes[m].type == NODE_FN_DEC) {
+				if (s->ast->nodes[m].type == NODE_FN_DEC
+						&& !is_tmpl_decl(s, m)) {
 					s->in_imported = (s->ast->nodes[m].flags & NODE_FLAG_IMPORTED) != 0;
 					check_fn_defaults(s, m);
 					s->in_imported = 0;

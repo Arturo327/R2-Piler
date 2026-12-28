@@ -55,4 +55,11 @@ uint32_t parse_class (Parser *p);
 uint32_t parse_priv_method (Parser *p);
 uint32_t parse_alloc_decl (Parser *p);
 
+uint32_t parse_tmpl_params (Parser *p);
+uint32_t parse_tmpl_args (Parser *p);
+uint32_t parse_tmpl_args_opt (Parser *p);
+int tmpl_args_ahead (Parser *p, int need_call);
+int tmpl_prev_name_adjacent (Parser *p);
+int parser_is_tmpl_param (Parser *p, Token t);
+
 #endif

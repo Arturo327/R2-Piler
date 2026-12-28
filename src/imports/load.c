@@ -83,6 +83,7 @@ ImportedDecl *import_find_item (ImportModule *m, const char *name, uint16_t len)
 	while (import_index_live(&m->item_index, at)) {
 		uint32_t i = import_index_entry(&m->item_index, at);
 
+		if (m->items[i].hidden) continue;
 		if (m->items[i].len == len && memcmp(m->items[i].name, name, len) == 0)
 			return m->items + i;
 		at = import_index_next(&m->item_index, at);
@@ -558,13 +559,13 @@ static int parse_header (ImportLoader *l, const char *path, char *src, R2iHeader
 		trim_line(&line);
 		if (line.len && line.str[0] != '/') break;
 		if (line_no == 1 && line.len == 9
-				&& memcmp(line.str, "// r2i v5", 9) == 0) {
+				&& memcmp(line.str, "// r2i v6", 9) == 0) {
 			scan.version = 1;
 			continue;
 		}
 		if (header_field(l, path, &line, h, &scan)) return 1;
 	}
-	if (!scan.version) return header_error(path, "missing '// r2i v5' header");
+	if (!scan.version) return header_error(path, "missing '// r2i v6' header");
 	if (!scan.module) return header_error(path, "missing '// module:' header");
 	if (!scan.init) return header_error(path, "missing '// has_dynamic_init:' header");
 	if (!scan.destroy) return header_error(path, "missing '// has_destroy:' header");
@@ -697,7 +698,7 @@ uint32_t imports_add_c_namespace (Sema *s, Arena *a, const char *name, uint16_t 
 	ImportModule *m = s->modules + idx;
 
 	for (uint32_t i = 0; i < ns->item_count; i++) {
-		ImportedDecl item = { ns->items[i].name, ns->items[i].len, ns->items[i].node, 0, 0 };
+		ImportedDecl item = { ns->items[i].name, ns->items[i].len, ns->items[i].node, 0, 0, 0 };
 
 		imports_add_item(a, m, item);
 	}
@@ -993,8 +994,7 @@ static void wildcard_warn_sub (ImportLoader *l, uint32_t idx, uint32_t item,
 			(int)from->len, from->str);
 }
 
-static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod,
-		uint32_t item, FolderEntry *entries, uint32_t count)
+static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod, uint32_t item, FolderEntry *entries, uint32_t count)
 {
 	ImportModule *m = l->c->sema.modules + mod;
 
@@ -1002,6 +1002,7 @@ static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod,
 		const char *name = m->items[i].name;
 		uint16_t len = m->items[i].len;
 
+		if (m->items[i].hidden) continue;
 		if (wildcard_seen(m, i)) continue;
 		if (wildcard_is_sub(entries, count, name, len)) {
 			wildcard_warn_sub(l, idx, item, name, len);
@@ -1011,8 +1012,7 @@ static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod,
 	}
 	for (uint32_t e = 0; e < m->reexport_count; e++) {
 		Reexport *re = m->reexports + e;
-		uint32_t origin = import_find_module(&l->c->sema,
-				re->origin, re->origin_len);
+		uint32_t origin = import_find_module(&l->c->sema, re->origin, re->origin_len);
 		ImportedDecl *od;
 
 		if (origin == NO_MODULE) continue;
@@ -1020,8 +1020,7 @@ static void bind_wildcard_items (ImportLoader *l, uint32_t idx, uint32_t mod,
 			wildcard_warn_sub(l, idx, item, re->name, re->len);
 			continue;
 		}
-		od = import_find_item(l->c->sema.modules + origin,
-				re->name, re->len);
+		od = import_find_item(l->c->sema.modules + origin, re->name, re->len);
 		if (od) add_binding(l, origin, re->name, re->len, od, item, 1);
 	}
 }

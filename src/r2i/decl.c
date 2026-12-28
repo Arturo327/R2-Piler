@@ -534,7 +534,9 @@ void r2i_make_decl_positions (R2i *r)
 		ASTNode *n = ast->nodes + idx;
 
 		if (!(n->flags & NODE_FLAG_PUB) || (n->flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT))) continue;
+		if (n->tmpl != NO_TMPL) continue;
 		if (n->sym == NO_SYMBOL) continue;
+		if (r->sema->table.symbols[n->sym].is_instance) continue;
 		Symbol *s = r->ir->symtab->symbols + n->sym;
 		const char *name = s->name;
 		uint16_t len = 0;
@@ -543,8 +545,7 @@ void r2i_make_decl_positions (R2i *r)
 		while (name[len] && name[len] != ' ' && name[len] != '('
 				&& name[len] != ':' && name[len] != '{') len++;
 		if (!len) continue;
-		r2i_printf(r, "// decl-pos: %.*s=%u:%u\n", (int)len, name,
-				(unsigned)n->line, (unsigned)n->col);
+		r2i_printf(r, "// decl-pos: %.*s=%u:%u\n", (int)len, name, (unsigned)n->line, (unsigned)n->col);
 	}
 }
 
@@ -554,23 +555,29 @@ void r2i_make_decls (R2i *r)
 
 	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
 			idx = ast->nodes[idx].next_bro) {
-		if ((ast->nodes[idx].flags & NODE_FLAG_PUB)
-				&& !(ast->nodes[idx].flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT)))
-			r2i_make_decl(r, ast->nodes + idx);
+		ASTNode *n = ast->nodes + idx;
+
+		if (n->type == NODE_FN_DEC && n->tmpl != NO_TMPL) continue;
+		if (n->sym != NO_SYMBOL && r->sema->table.symbols[n->sym].is_instance)
+			continue;
+		if ((n->flags & NODE_FLAG_PUB)
+				&& !(n->flags & (NODE_FLAG_IMPORTED | NODE_FLAG_C_IMPORT)))
+			r2i_make_decl(r, n);
 	}
 	for (uint32_t i = 0; i < r->ir->defer_count; i++) {
 		IRDefer *df = r->ir->defers + i;
 
 		if (!df->smart || df->syn_fn == NO_REG) continue;
 		if (!r->ir->fns[df->fn].is_pub) continue;
-		r2i_printf(r, "pub fn %s (%.*s : ", r->ir->fns[df->syn_fn].sym,
-				(int)df->var_len, df->var_name);
+		r2i_printf(r, "pub fn %s (%.*s : ", r->ir->fns[df->syn_fn].sym, (int)df->var_len, df->var_name);
 		r2i_print_type(r, df->var_type);
 		r2i_printf(r, ") : void;\n");
 		r2i_make_syn_meta(r, r->ir->fns + df->syn_fn, df->var_type);
 		r2i_printf(r, "\n");
 	}
 }
+
+
 
 void r2i_make_init (R2i *r)
 {

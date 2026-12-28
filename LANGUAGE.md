@@ -37,6 +37,7 @@ en el punto 13.
   - [8.2 Punteros a función](#82-punteros-a-función)
   - [8.3 Sobrecarga de funciones y métodos](#83-sobrecarga-de-funciones-y-métodos)
   - [8.4 Importar headers C](#84-importar-headers-c)
+  - [8.5 Plantillas](#85-plantillas)
 - [9. Globals](#9-globals)
   - [9.1 Visibilidad (`pub` / `export`) y nombre de módulo](#91-visibilidad-pub--export-y-nombre-de-módulo)
   - [9.2 Módulos e importaciones](#92-módulos-e-importaciones)
@@ -142,6 +143,9 @@ está la referencia completa.
   locales/parámetros/retornos/globales/`static`/campos de struct y se llaman con la sintaxis
   postfija normal (`cb(4, 5)`, `s.cb()`, `table[i](x)`), con la firma comprobada al asignar. Ver
   el punto 8.2.
+- Plantillas de funciones, métodos, `init` y operadores parametrizadas por tipos, con
+  restricciones de operadores o contextuales (`class`, `init`, `[]`), inferencia de argumentos
+  de tipo y argumentos explícitos `<T>`. Ver el punto 8.5.
 - Interoperabilidad con C vía declaraciones `extern fn` / `extern var`, que no llevan cuerpo ni
   init y conservan su nombre C; una `extern fn` puede terminar en `, ...` sin tipo (`printf`).
   Ver el punto 8.1.
@@ -1360,7 +1364,9 @@ class Vec {
   - Debe tener al menos un campo (`class 'X' must have at least one field`).
   - Los literales `{.campo = valor}` y `{...} as Clase` están **prohibidos** para clases (el
     punto 3.7).
-- **Métodos con `self`**: `fn nombre(self, ...)` declara un método.
+- **Métodos con `self`**: `fn nombre(self, ...)` declara un método. Un método, un `init` o un
+  `op` puede ser además plantilla (el punto 8.5): `fn nombre<T>(...)`, `init<T>(...)`,
+  `op +<T>(...)`.
   - `self` se escribe **sin tipo**, solo como **primer** parámetro y solo dentro de una clase;
     su tipo implícito es `ptr Clase` (mutable), así que `self.campo` escribe la instancia con el
     auto-deref normal de punteros a struct.
@@ -2539,8 +2545,8 @@ Un ejemplo inválido típico es leer una local antes de asignarla: compila, pero
 > **Idea clave:** las funciones se declaran solo a nivel superior y sus
 > cuerpos pueden llamarse entre sí sin importar el orden. Los subpuntos
 > separan la interoperabilidad con C (el punto 8.1), los punteros a
-> función (el punto 8.2), la sobrecarga (el punto 8.3) y los headers de C
-> (el punto 8.4).
+> función (el punto 8.2), la sobrecarga (el punto 8.3), los headers de C
+> (el punto 8.4) y las plantillas (el punto 8.5).
 
 ```r2
 fn doble (x : i64) : i64 { return x * 2; }
@@ -2856,7 +2862,8 @@ pub fn main () : i64
   aridad, `&T` frente a `T`, variádica tipada frente a slice y `...` cuentan; el tipo de retorno
   **no** participa, así que dos declaraciones con los mismos parámetros son redeclaración (`'f'
   already declared in this scope`) aunque cambien el retorno. Las sobrecargas pueden mezclar
-  `pub`/`priv`.
+  `pub`/`priv`. Las plantillas son candidatos adicionales con sus propias reglas de
+  redeclaración, inferencia y precedencia (el punto 8.5).
 - Se aplica a funciones top-level, a métodos de clase (con `self` y asociados), a los `op` (el
   punto 3.7) y a las `init`. `extern`/`export` usan el nombre C plano y no se sobrecargan;
   `main` y `destroy` tampoco.
@@ -2969,6 +2976,169 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
     como **tipo opaco** del mismo tamaño y alineación (se puede usar por puntero y en firmas,
     pero no acceder a sus campos).
 
+### 8.5 Plantillas
+
+> **Idea clave:** una plantilla es una función, método, `init` u operador parametrizado por
+> tipos que se **monomorfiza**: por cada tupla de tipos concretos se genera una versión propia,
+> sujeta a las restricciones declaradas.
+
+```r2
+fn suma<T: +>(a : T, b : T) : T { return a + b; }
+
+pub fn main () : i64 {
+    var x : i32 = suma<i32>(2, 3);   // 5
+    var y : f64 = suma(1.5, 2.5);    // 4.0
+    return x as i64 + y as i64;      // 9
+}
+```
+
+Un ejemplo inválido típico (error) es instanciar una plantilla con un tipo que no cumple su
+restricción:
+
+```r2
+struct S { a : i64; }
+fn dobla<T: +>(x : T) : T { return x + x; }
+
+pub fn main () : i64 {
+    var s : S = { .a = 1 };
+    return dobla(s).a;   // error: type 'S' does not satisfy constraint '+' of template 'dobla'
+}
+```
+
+#### Declaración y alcance
+
+- La declaración lleva los parámetros de tipo entre `<` y `>` tras el nombre:
+  `fn nombre<T; U: ...>(...)`. Los parámetros se separan con `;` y las restricciones de un
+  parámetro con `,` tras `:`; sin `:` el parámetro no tiene restricciones y no se escribe `;`
+  final (`<T>` y `<T; U: +, *>`).
+- Los parámetros son **solo tipos**, no valores: cada nombre de parámetro es un tipo
+  genérico que puede usarse en cualquier posición donde se espere un tipo (firma, locales,
+  casts, `ptr T`, `T[]`, `T[N]`, `const T`, `fn(T)`, `sizeof`/`alignof(T)`, `offsetof(T,
+  campo)`, `new T` y `T(...)`).
+- Se admiten plantillas en funciones top-level con y sin `pub`, en métodos de clase (con o
+  sin `self`), en `init` y en `op` (el punto 3.7). **No** hay clases plantilla.
+- Restricciones de declaración:
+  - No pueden ser variádicas: `templates cannot have variadic parameters`.
+  - No puede haber dos parámetros con el mismo nombre: `duplicate template parameter 'T'`.
+  - `main` no puede ser plantilla: `'main' cannot be a template`.
+  - `export fn` no puede ser plantilla: `export functions cannot be templates`.
+  - Un método de una clase `export` no puede ser plantilla:
+    `exported class methods cannot be templates`.
+  - Un `destroy` no puede ser plantilla: `a destructor cannot be a template`.
+  - Un método `virtual` no puede ser plantilla: `a virtual method cannot be a template`.
+- Una plantilla **sin instanciar** solo se analiza sintácticamente: su cuerpo no se comprueba
+  y, si es privada y no se usa, avisa `unused function 'nombre'` como cualquier función. Los
+  errores del cuerpo aparecen al instanciar, en la línea del cuerpo original; los avisos del
+  cuerpo se repiten una vez por instancia.
+- Las referencias privadas del módulo de una plantilla (funciones, variables, tipos,
+  métodos) se resuelven en el contexto del módulo que la declara, aunque la instanciación
+  ocurra en otro módulo (el punto 9.2).
+
+#### Restricciones
+
+| Restricción | Significado |
+|---|---|
+| operadores binarios y comparaciones (`+`, `-`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`) | `T` soporta el operador con operandos de tipo `T` |
+| unarios (`!`, `~`, `-`) | `T` soporta el operador unario; `-` vale también por el binario |
+| `=` y compuestos (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`) | `T` soporta la asignación o el compuesto correspondiente |
+| `++`, `--` | `T` soporta incremento o decremento |
+| `[]` | `T` es indexable (puntero, array, slice o clase con `op []`) |
+| `class` | `T` es un tipo de clase |
+| `init` | `T` es una clase con inicializador propio o heredado |
+
+- Varias restricciones se escriben separadas por comas: `<T: +, *>`; cada restricción
+  incumplida produce su propio error en la llamada.
+- En tipos nativos rigen las reglas normales de operadores del punto 4. En clases vale
+  cualquier sobrecarga visible aplicable a operandos de tipo `T`; `priv` solo cuenta si la
+  instanciación está dentro de la clase dueña. `==` y `!=` de una clase con `op` definido
+  siguen las reglas del punto 3.7; sin `op`, la comparación campo a campo cuenta como
+  soporte.
+- Las restricciones **no** eximen de comprobar el cuerpo: si una operación no cubierta por la
+  restricción no es válida para el tipo concreto, el error sale en la línea del cuerpo
+  instanciado con el diagnóstico normal de esa operación.
+- Mensaje de restricción incumplida en el call site:
+  `type 'S' does not satisfy constraint '+' of template 'dobla'`; `class` e `init` aparecen
+  con esos mismos nombres (`type 'i64' does not satisfy constraint 'class' of template
+  'make'`).
+
+#### Inferencia y argumentos de tipo explícitos
+
+- En una llamada sin `<...>`, los argumentos de tipo se **infieren solo de los argumentos de
+  valor**; no se infieren del tipo esperado del resultado, del tipo de retorno ni del tipo
+  esperado de un puntero a función.
+- Los literales flexibles se resuelven por su tipo por defecto (`i64`, `u64`, `i8`, `f64`,
+  `string`/`ptr i8`, `NULL`); se prueba primero la coincidencia exacta y después las
+  conversiones implícitas admitidas (`f32` a `f64`, ensanchamientos, array a slice, etc.).
+- La inferencia es estructural: `ptr T` deduce `T` del puntero o del decay de array/slice,
+  `T[]`/`T[N]` del slice/array, `const T` del tipo sin `const`, `fn(T) : U` de un puntero a
+  función de esa aridad, y un mismo `T` repetido debe unificar al mismo tipo.
+- Si un parámetro de tipo no se puede deducir de los argumentos, el error es
+  `cannot infer template argument 'T' for 'f'; use explicit type arguments`. Usar una
+  plantilla como valor sin `<...>` ni tipo esperado da `template 'f' requires explicit type
+  arguments`.
+- Los argumentos explícitos se escriben entre `<...>` tras el nombre:
+  `f<T>(...)`, `obj.m<T>(...)`, `C::m<T>(...)`, `f<T>` como valor, `C<T>(...)`,
+  `new C<T>(...)`, `reset x<T>(...)` y `super<T>(...)`.
+- Todos los parámetros de tipo deben darse en orden (`f<T, U>`, nunca parciales); el número
+  incorrecto da `wrong number of template arguments in call to 'f': got N, expected M` en
+  llamadas o `wrong number of template arguments in 'f': got N, expected M` en valores.
+- Como valor, `f<T>` solo se reconoce si `<` está **pegado** al nombre de la función; si no,
+  `<` es comparación. En llamadas, tras `>` debe venir `(` para reconocer la lista de tipos;
+  la misma regla de desambiguación se usa en `obj.m<T>(...)` y `C<T>(...)`.
+- Los argumentos de tipo no pueden ser `void` ni `any`
+  (`template type argument cannot be 'void'`, `template type argument cannot be 'any'`); más
+  de 64 argumentos da `too many template type arguments`.
+- `f<T>` sobre algo que no es plantilla da `'f' is not a template`; sobre un método,
+  `'m' is not a template method`; sobre un `init`, `'C' is not a template`.
+- La **clave de instancia** usa el tipo canónico: un alias `type A = i32` instancia lo mismo
+  que `i32`, mientras que `const i32` es un tipo distinto válido.
+
+#### Sobrecarga, instancias y módulos
+
+- Una plantilla convive con funciones y métodos concretos del mismo nombre; una concreta
+  viable gana en una llamada sin `<...>`, y `<...>` explícito fuerza la plantilla aunque
+  exista una concreta. Dos plantillas con el mismo nombre coexisten si difieren en aridad de
+  parámetros de tipo o en la firma de valor; si coinciden ambas son redeclaración
+  (`'f' already declared in this scope`) aunque cambien las restricciones.
+- La selección entre varios candidatos sigue las reglas de sobrecarga del punto 8.3; si no
+  hay candidato viable se informa del fallo de restricción o de inferencia, o de
+  `no overload of 'f' matches the arguments`, y si empate persiste,
+  `ambiguous call to overloaded 'f'`.
+- Cada tupla distinta de tipos concretos produce **una instancia** propia de la función,
+  método, `init` u operador, con su propio código y sus propios `static` locales (un contador
+  estático de `contador<i32>()` no se comparte con `contador<i64>()`). Una llamada recursiva
+  con la misma tupla reutiliza la instancia ya creada.
+- Hay un tope de **256 instancias distintas** en total, contando las de plantillas públicas
+  ya instanciadas por módulos importados; la llamada que lo supera da
+  `too many template instantiations (max 256)`.
+- En módulos, las plantillas `pub` forman parte de la interfaz pública: el importador puede
+  instanciarlas para tipos nuevos y reutiliza las instancias públicas que ya trae la interfaz
+  del módulo origen. Las dependencias privadas usadas por una plantilla pública se incluyen
+  de forma oculta en la interfaz y no son accesibles directamente al importador.
+- Los diagnósticos de una plantilla importada muestran el fichero, línea y columna
+  originales del módulo que la declaró, con el fragmento de esa línea; no hace falta que el
+  fuente original esté presente al compilar el importador.
+
+#### Constructores y formas especiales
+
+- Dentro de una plantilla, si `T` es un parámetro de tipo que en la instancia es una clase,
+  `T(...)` construye un valor de esa clase y `new T(...)` reserva y construye; los argumentos
+  se comprueban contra el `init` del tipo concreto.
+- `C<T>(...)`, `new C<T>(...)`, `reset x<T>(...)` y `super<T>(...)` admiten `<...>`
+  explícito; si se omite, los tipos se infieren de los argumentos del `init`. El `reset`
+  aplica `<...>` al `init` del tipo de `x` y requiere que la clase tenga inicializador y
+  (como siempre) destructor.
+- `drop` y `delete` no llevan argumentos de tipo: se escriben con su sintaxis normal.
+
+#### Diagnósticos sintácticos de plantillas
+
+- `expected at least one template parameter`, `expected a template parameter name`,
+  `expected '>' after the template parameters`, `expected a template parameter after ';'`.
+- `expected at least one constraint after ':'`,
+  `expected an operator, 'class' or 'init' in the constraint list`,
+  `expected ']' after '[' in template constraint`.
+- `expected at least one type argument`, `expected '>' after the type arguments`.
+
 ---
 
 ## 9. Globals
@@ -3022,6 +3192,8 @@ Un ejemplo inválido típico es `var x : i64 = x;` (auto-referencia, error).
 - `pub fn`, `pub var`, `pub arr` los hacen públicos; también se acepta `pub` en `enum`,
   `struct`, `union`/`packed` y `type`/`newtype`. `export` se acepta en los mismos sitios que
   `pub` salvo `extern`; en tipos fija su nombre plano en la cabecera y en la interfaz pública.
+  Una función `pub` puede ser plantilla (el punto 8.5); `export fn` y los métodos de una clase
+  `export` no pueden serlo.
 - `pub` solo vale en top-level (`'pub' is only valid on top-level declarations`). `pub extern`
   sí existe: expone una declaración C con su nombre plano (una `extern` sin `pub` sigue siendo
   privada del fichero y no se expone). `pub static` no existe (error:
@@ -3098,6 +3270,10 @@ pub fn main () : i64 {
 
 - Un fichero es un módulo: se compila de uno en uno y se enlaza después. La **interfaz pública**
   de un módulo son sus declaraciones `pub`/`export`/`pub extern`.
+- Las plantillas `pub` (el punto 8.5) viajan en la interfaz pública: el importador las
+  instancia para tipos nuevos y reutiliza las instancias ya generadas por el módulo origen;
+  sus dependencias privadas se incluyen de forma oculta para poder resolver el cuerpo en su
+  módulo de origen.
 - `import "m";` hace visibles los símbolos `pub`/`export`/`pub extern` de `m` con el
   cualificador `m::`: `m::add(1, 2)`, `m::g`, `m::tabla[0]`, `m::Pair`, `m::E.Two`, `$m::g`,
   `sizeof(m::Pair)`, `offsetof(m::Pair, b)` y `var f : ptr fn(i64) : i64 = m::twice;`.
@@ -3289,7 +3465,7 @@ aviso.
 | Aviso | Detalle |
 |---|---|
 | Literal que no cabe en 64 bits (truncado). | — |
-| Variable, parámetro, función, tipo (`struct`/`union`/`enum`/`type`/`newtype`), campo de struct o variante de enum no usada. | Contar como uso cualquier mención del nombre (init, lectura, escritura, `offsetof`, `sizeof`/`alignof` del campo). Las declaraciones `pub`/`export` nunca avisan (ni los campos/variantes de un tipo `pub`), ni los nombres que empiezan por `_`. Un tipo que no se usa avisa una sola vez, no por cada campo; los campos de un struct alcanzable desde C a través de un `extern`/`export` tampoco avisan. |
+| Variable, parámetro, función, tipo (`struct`/`union`/`enum`/`type`/`newtype`), campo de struct o variante de enum no usada. | Contar como uso cualquier mención del nombre (init, lectura, escritura, `offsetof`, `sizeof`/`alignof` del campo). Las declaraciones `pub`/`export` nunca avisan (ni los campos/variantes de un tipo `pub`), ni los nombres que empiezan por `_`. Un tipo que no se usa avisa una sola vez, no por cada campo; los campos de un struct alcanzable desde C a través de un `extern`/`export` tampoco avisan. Una plantilla privada no usada avisa igual (`unused function`); las referencias privadas mencionadas en cuerpos de plantilla cuentan como usadas. |
 | Cuenta de shift literal fuera del ancho del tipo (o negativa): `shift count N is out of range for type T (W bits)` / `negative shift count`. | — |
 | Comparación de un valor sin signo con 0 que es siempre verdadera o falsa (`x < 0`, `x >= 0`, `0 > x`, `0 <= x`). | — |
 | Variable, campo o elemento usado sin asignar. | — |
@@ -3347,7 +3523,11 @@ import_decl    = "import" ( IDENT module_name [ "as" IDENT ]
 from_decl      = "from" module_name "import" ( from_item { "," from_item } [ "," ]
                                              | "(" from_item { "," from_item } [ "," ] ")" ) ";" ;
 from_item      = IDENT [ "as" IDENT ] | "*" ;
-fn_decl        = "fn" IDENT "(" [ params ] ")" [ ":" ret_type { "," ret_type } ] block ;
+fn_decl        = "fn" IDENT [ tmpl_params ] "(" [ params ] ")" [ ":" ret_type { "," ret_type } ] block ;
+tmpl_params    = "<" tmpl_param { ";" tmpl_param } ">" ;
+tmpl_param     = IDENT [ ":" tmpl_cons { "," tmpl_cons } ] ;
+tmpl_cons      = op_token | "class" | "init" ;
+tmpl_args      = "<" type { "," type } ">" ;
 params         = param { "," param } ;
 param          = "self"
                | IDENT ":" [ "&" | "..." ] type [ "=" expr ] ;
@@ -3368,9 +3548,9 @@ class_decl     = "class" IDENT [ "(" type ")" ] "{" { field_decl | struct_decl |
                                    | priv_op_decl } "}" [ ";" ] ;
 method_decl    = [ "priv" ] [ "virtual" ] fn_decl ;
 priv_op_decl   = "priv" op_decl ;
-init_decl      = "init" "(" "self" [ "," param { "," param } ] ")" block ;
+init_decl      = "init" [ tmpl_params ] "(" "self" [ "," param { "," param } ] ")" block ;
 destroy_decl   = "destroy" "(" [ "self" ] ")" block ;
-op_decl        = "op" op_token "(" "self" [ "," param { "," param } ] ")" ":" type block ;
+op_decl        = "op" op_token [ tmpl_params ] "(" "self" [ "," param { "," param } ] ")" ":" type block ;
 op_token       = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">"
                | ">=" | "&" | "|" | "^" | "<<" | ">>" | "!" | "~" | "[" "]"
                | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
@@ -3391,7 +3571,7 @@ statement      = var_decl | arr_decl | static_decl | block | if_stmt | while_stm
 jump_stmt      = ( "break" | "continue" ) [ INT_LIT ] ";" ;
 delete_stmt    = "delete" [ "(" expr ")" ] expr ";" ;
 drop_stmt      = "drop" expr ";" ;
-reset_stmt     = "reset" lvalue "(" [ args ] ")" ";" ;
+reset_stmt     = "reset" lvalue [ tmpl_args ] "(" [ args ] ")" ";" ;
 multi_assign   = ( lvalue { "," lvalue } | multi_decl { "," multi_decl } ) "=" expr ";" ;
 multi_decl     = ( "var" | "arr" ) IDENT ":" type ;
 inc_dec_stmt   = lvalue ( "++" | "--" ) ";" ;
@@ -3436,11 +3616,11 @@ unary          = ( "-" | "!" | "~" | "@" | "$" ) unary
                | "alignof" "(" ( type | sizeof_arg ) ")"
                | "offsetof" "(" type "," IDENT { "." IDENT } ")"
                | postfix ;
-postfix        = primary { "[" expr "]" | "." IDENT | "(" [ args ] ")" } ;
+postfix        = primary { "[" expr "]" | "." IDENT [ tmpl_args ] | "(" [ args ] ")" } ;
 sizeof_arg     = "@" unary | postfix ;
 primary        = INT_LIT | FLOAT_LIT | CHAR_LIT | STRING_LIT | "NULL"
-               | IDENT | IDENT "(" [ args ] ")"
-               | "new" [ "(" expr ")" ] type_atom ( { "[" expr "]" } | "(" [ args ] ")" )
+               | IDENT [ tmpl_args ] [ "(" [ args ] ")" ]
+               | "new" [ "(" expr ")" ] type_atom [ tmpl_args ] ( { "[" expr "]" } | "(" [ args ] ")" )
                | "(" expr ")"
                | "{" [ init_item { "," init_item } ] "}" ;
 init_item      = expr
@@ -3555,7 +3735,8 @@ Notas:
   índices enteros; el retorno es obligatorio y `priv` puede preceder a `op` igual que a `fn`.
 - `super` y `virtual` son palabras contextuales: `virtual` solo introduce un método dentro de
   una clase y `super` solo tiene significado como expresión, receptor o llamada `super(...)`
-  dentro de métodos, `init` y `destroy` con `self` de una clase derivada (el punto 3.7).
+  (o `super<T>(...)`, el punto 8.5) dentro de métodos, `init` y `destroy` con `self` de una
+  clase derivada (el punto 3.7).
 - Solo el primer parámetro de un método, del `init` o del `destroy` puede ser el identificador
   `self` sin tipo, y `priv` solo precede a un método dentro de una clase.
 - `pub`/`export class` son válidos (el punto 3.7).
@@ -3572,7 +3753,19 @@ Notas:
   y `delete(x);` libera `x` porque no hay nada tras el paréntesis.
 - `drop` y `reset` (el punto 3.7) son keywords de sentencia: `drop expr;` y `reset
   lvalue(args);`; el target de `reset` se analiza como un lvalue (variable, `@`, campo o índice)
-  y los argumentos usan la gramática normal de llamada.
+  y los argumentos usan la gramática normal de llamada. `reset` admite además una lista de
+  argumentos de tipo opcional antes de `(` (`reset x<T>(args);`, el punto 8.5).
+- Los `tmpl_params` declaran plantillas (el punto 8.5) en funciones, métodos, `init` y `op`;
+  `destroy` no los admite. `tmpl_param` es un parámetro de tipo opcionalmente restringido con
+  `tmpl_cons` separados por comas, y `tmpl_params` separa parámetros con `;`.
+- `tmpl_args` es una lista de tipos separada por comas y solo se reconoce tras un nombre cuando
+  el análisis anticipado ve una lista de tipos válida: en una llamada (`f<T>(...)`,
+  `obj.m<T>(...)`, `C<T>(...)`, `new C<T>(...)`) tras `>` debe venir `(`; como valor
+  (`f<T>`) `<` debe estar pegado al nombre; si no, `<` es el operador de comparación. `T`
+  puede ser cualquier `type`, incluido otro parámetro de tipo.
+- Dentro de una plantilla, `T(...)` y `new T(...)` construyen el tipo concreto sustituido por
+  `T` (el punto 8.5); `T` también vale en `sizeof`/`alignof`/`offsetof`, `ptr T`, `T[]`,
+  `T[N]`, `const T` y `fn(T)`.
 
 ---
 
@@ -3657,4 +3850,9 @@ normativa de cada uno está en el punto indicado.
 | dirección de / desreferencia | `$x` es la dirección de un objeto escalar; `@p` es el objeto apuntado por `p`. | 3, 5 |
 | identidad / handle | A efectos de propiedad, copias y alias de un mismo valor cuentan como handles de una sola identidad: se destruye una vez, al morir el último. | 3.8 |
 | propio / prestado | Un valor propio lo destruye su dueño (automático, `drop` o `delete`). Un parámetro llega prestado salvo `own`/`consume`: se lee, pero no se destruye en la callee. | 3.6, 3.8 |
+| plantilla | Declaración de función, método, `init` u operador parametrizada por tipos que se repite por cada tupla concreta usada. | 8.5 |
+| parámetro de tipo | Nombre genérico (`T`, `U`, ...) declarado entre `<...>` que representa un tipo concreto en cada instancia; puede llevar restricciones. | 8.5 |
+| restricción | Requisito de un parámetro de tipo (`+`, `==`, `[]`, `class`, `init`, ...): el tipo concreto debe soportarlo o la instancia es error. | 8.5 |
+| argumento de tipo | Tipo concreto que sustituye a un parámetro de tipo, inferido de los argumentos o escrito explícitamente como `<T>`. | 8.5 |
+| instanciación / monomorfización | Generación de una versión concreta de la plantilla por cada tupla distinta de argumentos de tipo; la misma tupla reutiliza la instancia. | 8.5 |
 

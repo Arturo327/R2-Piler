@@ -21,5 +21,6 @@ _Static_assert(OP_COUNT <= 256, "ASTNode.op is uint8_t");
 
 const char *op_canon (uint8_t op);
 const char *op_spelling (uint8_t op);
+int op_id_from_token (uint8_t token_type);
 
 #endif

@@ -7,6 +7,7 @@
 
 #define NO_NODE 0xFFFFFFFF
 #define NO_TYPE_NODE 0
+#define NO_TMPL 0
 #define NODE_FLAG_STATIC 1
 #define NODE_FLAG_UNION 2
 #define NODE_FLAG_PACKED 4
@@ -46,6 +47,9 @@ typedef struct TypeFx {
 	uint8_t mark;
 } TypeFx;
 
+#define TMPL_CONS_CLASS 200
+#define TMPL_CONS_INIT 201
+
 #define NODE_FLAG_INDIRECT 8
 #define NODE_FLAG_CUSTOM_ALLOC 1
 #define IMPORT_LANG_C 1
@@ -67,7 +71,7 @@ typedef enum {
 	NODE_SWITCH, NODE_CASE, NODE_DEFAULT,					// switch
 	NODE_FN_DEC, NODE_ARGS_DEC, NODE_RET_DEC, NODE_RET, NODE_FN_CALL,	// Functions
 	NODE_VAR_DEC, NODE_ID, NODE_BLOCK, NODE_ROOT,				// misc
-	NODE_ENUM_DEC, NODE_ENUM_VAL, NODE_DOT, NODE_TYPE_REF,
+	NODE_ENUM_DEC, NODE_ENUM_VAL, NODE_DOT, NODE_TYPE_REF, NODE_TYPE_CONCRETE,
 	NODE_TYPE_DEC, NODE_NEWTYPE_DEC, NODE_INDEX_INIT,
 	NODE_EXTERN_FN_DEC, NODE_EXTERN_VAR_DEC,				// Extern (C interop)
 	NODE_DEREF, NODE_ADDR, NODE_LIT_NULL, NODE_TYPE_PTR,
@@ -84,6 +88,8 @@ typedef enum {
 	NODE_DROP, NODE_RESET, NODE_DEFER,					// lifetime
 	NODE_CLASS_DEC,	NODE_CLASS_EQ,						// classes
 	NODE_ALLOCATOR_DEC, NODE_DEALLOCATOR_DEC,				// default heap pair
+	NODE_TMPL_PARAM, NODE_TMPL_CONS, NODE_TMPL_ARG,				// templates
+	NODE_TMPL_CTOR,
 	NODE_COUNT
 } NodeType;
 
@@ -100,6 +106,7 @@ typedef struct ASTNode {
 	uint32_t child;
 	uint32_t next_bro;
 	uint32_t sym;
+	uint32_t tmpl;
 
 	uint16_t type_node;
 	uint16_t line;

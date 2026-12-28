@@ -1,4 +1,5 @@
 #include "sema/common.h"
+#include "sema/tmpl.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +72,7 @@ static void init_import_state (Sema *s)
 	s->pre_count = 0;
 	s->pre_cap = 0;
 	s->fn_expected = TYPE_ERROR;
+	init_tmpl_state(s);
 }
 
 void sema_init (Sema *s, Arena *arena, AST *ast, ErrorReporter *err)
@@ -174,6 +176,11 @@ static int declarations_collide (Sema *s, uint32_t decl, uint32_t old_idx)
 	if (old->kind != SYMBOL_FN) return 1;
 	if (!fn_overloadable(s, decl)) return 1;
 	if (old->decl == NO_NODE || !fn_overloadable(s, old->decl)) return 1;
+	if (is_tmpl_decl(s, decl) || is_tmpl_decl(s, old->decl)) {
+		if (!is_tmpl_decl(s, decl) || !is_tmpl_decl(s, old->decl)) return 0;
+		if (tmpl_param_count(s, decl) != tmpl_param_count(s, old->decl)) return 0;
+		return tmpl_decls_equal(s, decl, old->decl);
+	}
 	return fn_signatures_equal(s, decl, old->decl);
 }
 
@@ -356,7 +363,9 @@ uint32_t sema_wrap_addr (Sema *s, uint32_t child)
 void reserve_cast_nodes (Sema *s)
 {
 	uint32_t old_cap = s->ast->cap;
-	uint64_t want = (uint64_t)s->ast->count * 8 + 64;
+	uint32_t max_t = tmpl_max_subtree(s);
+	uint64_t want = (uint64_t)s->ast->count * 8 + 64
+			+ (uint64_t)max_t * 258;
 	uint32_t new_cap = want > UINT32_MAX ? UINT32_MAX : (uint32_t)want;
 
 	if (new_cap <= old_cap) return;

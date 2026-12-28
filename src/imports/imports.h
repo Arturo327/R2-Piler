@@ -17,6 +17,7 @@ typedef struct ImportedDecl {
 	uint32_t node;
 	uint16_t line;
 	uint16_t col;
+	uint8_t hidden;
 } ImportedDecl;
 
 typedef struct Reexport {

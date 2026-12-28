@@ -199,6 +199,18 @@ char *fn_signature_suffix (Arena *arena, AST *ast, const char *mod, uint32_t fn_
 	return sig_end(&b);
 }
 
+char *type_args_key (Arena *arena, AST *ast, const char *mod,
+		const TypeId *args, uint16_t count)
+{
+	SigBuf b = { arena, NULL, 0, 0 };
+
+	for (uint16_t i = 0; i < count; i++) {
+		if (i) sig_put(&b, ",", 1);
+		sig_type(&b, ast, mod, args[i]);
+	}
+	return sig_end(&b);
+}
+
 char *mangle_with_signature (Arena *arena, const char *base, const char *sig)
 {
 	size_t blen = strlen(base);

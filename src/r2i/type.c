@@ -215,6 +215,9 @@ void r2i_make_class (R2i *r, ASTNode *n)
 		r2i_print_type(r, types[cls].parent);
 		r2i_printf(r, ")");
 	}
+	uint32_t idx = (uint32_t)(n - r->ir->ast->nodes);
+	int has_tmpl = r2i_has_templates_class(r->sema, idx);
+
 	r2i_printf(r, " {\n");
 	for (uint32_t m = n->child; m != NO_NODE; m = r->ir->ast->nodes[m].next_bro) {
 		ASTNode *member = r->ir->ast->nodes + m;
@@ -222,8 +225,16 @@ void r2i_make_class (R2i *r, ASTNode *n)
 		if (member->type == NODE_FIELD_DEC) r2i_make_field(r, member, 1);
 		else if (member->type == NODE_STRUCT_DEC) r2i_make_nested(r, member, 1);
 		else if (member->type == NODE_FN_DEC
-				&& !(member->flags & NODE_FLAG_PRIV))
+				&& (!(member->flags & NODE_FLAG_PRIV) || has_tmpl)
+				&& member->tmpl == NO_TMPL) {
+			if (has_tmpl && member->sym != NO_SYMBOL) {
+				uint32_t ir_id = r->ir->symtab->symbols[member->sym].ir_id;
+
+				if (ir_id < r->ir->fn_count)
+					r->ir->fns[ir_id].is_pub = 1;
+			}
 			r2i_make_method(r, member);
+		}
 	}
 	r2i_printf(r, "};\n\n");
 }

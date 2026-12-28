@@ -73,6 +73,7 @@ static const char *node_names[NODE_COUNT] = {
 	[NODE_ENUM_VAL] = "NODE_ENUM_VAL",
 	[NODE_DOT] = "NODE_DOT",
 	[NODE_TYPE_REF] = "NODE_TYPE_REF",
+	[NODE_TYPE_CONCRETE] = "NODE_TYPE_CONCRETE",
 	[NODE_TYPE_DEC] = "NODE_TYPE_DEC",
 	[NODE_NEWTYPE_DEC] = "NODE_NEWTYPE_DEC",
 	[NODE_EXTERN_FN_DEC] = "NODE_EXTERN_FN_DEC",
@@ -115,6 +116,10 @@ static const char *node_names[NODE_COUNT] = {
 	[NODE_DEFER] = "NODE_DEFER",
 	[NODE_ALLOCATOR_DEC] = "NODE_ALLOCATOR_DEC",
 	[NODE_DEALLOCATOR_DEC] = "NODE_DEALLOCATOR_DEC",
+	[NODE_TMPL_PARAM] = "NODE_TMPL_PARAM",
+	[NODE_TMPL_CONS] = "NODE_TMPL_CONS",
+	[NODE_TMPL_ARG] = "NODE_TMPL_ARG",
+	[NODE_TMPL_CTOR] = "NODE_TMPL_CTOR",
 };
 
 static void dump_decl_flags (ASTNode *n)
@@ -122,6 +127,7 @@ static void dump_decl_flags (ASTNode *n)
 	if (n->str && !(n->flags & NODE_FLAG_INDIRECT))
 		printf(" name=\"%.*s\"", (int)n->len, n->str);
 	if (n->op != OP_NONE) printf(" op=%s", op_canon(n->op));
+	if (n->tmpl != NO_TMPL) printf(" tmpl=%u", n->tmpl);
 	if (n->flags & NODE_FLAG_STATIC) printf(" static");
 	if (n->flags & NODE_FLAG_PUB) {
 		if (n->flags & NODE_FLAG_EXPORT) printf(" export");
@@ -332,6 +338,10 @@ static void dump_type_name (AST *ast, ASTNode *n)
 	}
 	if (n->type == NODE_TYPE_FN) {
 		dump_fn_type(ast, n);
+		return;
+	}
+	if (n->type == NODE_TYPE_CONCRETE) {
+		printf("%s", types[n->data_type].name);
 		return;
 	}
 	if (n->type == NODE_TYPE_REF) {

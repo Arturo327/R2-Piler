@@ -1,0 +1,12 @@
+class NC [3:7] depth=0 size=8 align=8
+  field x type=i64 offset=0
+struct S [4:8] depth=0 size=8 align=8
+  field a type=i64 offset=0
+fn need [1:8] depth=0 type=error
+fn make [2:8] depth=0 type=error
+fn main [5:8] depth=0 type=i64
+var s [6:9] depth=1 type=S
+var a [7:9] depth=1 type=S
+var b [8:9] depth=1 type=i64
+var c [9:9] depth=1 type=NC
+var d [10:9] depth=1 type=i64

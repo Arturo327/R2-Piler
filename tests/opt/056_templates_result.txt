@@ -1,0 +1,15 @@
+fn __r2_init(0 params, 0 regs) : void
+    ret
+
+fn main(0 params, 9 regs) : i64
+    r3 = const.i64 42
+    ret.i64 r3
+    ret
+
+fn add(2 params, 5 regs) : i32
+    r0 = param.i32 #0
+    r1 = param.i32 #1
+    r4 = add.i32 r0, r1
+    ret.i32 r4
+    ret
+

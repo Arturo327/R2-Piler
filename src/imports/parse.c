@@ -514,25 +514,37 @@ static void import_fx_attach (ImportLoader *l, const char *src)
 	}
 }
 
-static int collect_body_decls (ImportLoader *l, uint32_t module_idx,
-		uint32_t first, const char *path)
+static int collect_body_decls (ImportLoader *l, uint32_t module_idx, uint32_t first, const char *path)
 {
 	AST *ast = &l->c->parser.ast;
 	ImportModule *m = l->c->sema.modules + module_idx;
 
 	for (uint32_t node = first; node != NO_NODE; node = ast->nodes[node].next_bro) {
 		ast->nodes[node].flags |= NODE_FLAG_IMPORTED;
+		ASTNode *n = ast->nodes + node;
+		for (uint32_t h = 0; h < l->hidden_count; h++) {
+			HiddenName *hn = l->hidden + h;
+			if (n->str && n->len == hn->tlen
+					&& memcmp(n->str, hn->target, n->len) == 0) {
+				n->flags &= (uint16_t)~NODE_FLAG_PUB;
+				if (n->type == NODE_CLASS_DEC)
+					record_class_links(l, m, node, hn->source, hn->slen);
+				ImportedDecl item = { hn->source, hn->slen, node, 0, 0, 1 };
+				imports_add_item(&l->c->arena, m, item);
+				n = NULL;
+				break;
+			}
+		}
+		if (!n) continue;
 		add_decl(l, m, node);
 	}
 	if (m->has_init && m->init_node == NO_NODE) {
-		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_init prototype\n",
-				path);
+		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_init prototype\n", path);
 		l->failed = 1;
 		return 1;
 	}
 	if (m->has_destroy && m->destroy_node == NO_NODE) {
-		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_destroy prototype\n",
-				path);
+		fprintf(stderr, "Error: invalid .r2i file '%s': missing __r2_destroy prototype\n", path);
 		l->failed = 1;
 		return 1;
 	}
@@ -563,7 +575,7 @@ static int collect_c_block (ImportLoader *l, ImportModule *m, uint32_t first)
 			link[len] = '\0';
 			sema_add_import_link(&c->sema, node, link);
 		}
-		ImportedDecl item = { name, len, node, 0, 0 };
+		ImportedDecl item = { name, len, node, 0, 0, 0 };
 
 		imports_add_item(&c->arena, m, item);
 	}
@@ -606,8 +618,7 @@ int import_parse_c_block (ImportLoader *l, uint32_t module_idx, char *src, const
 	return collect_c_block(l, m, first);
 }
 
-int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
-		const char *path, uint32_t use)
+int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src, const char *path, uint32_t use)
 {
 	Compiler *c = l->c;
 	AST *ast = &c->parser.ast;
@@ -615,6 +626,10 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 	Lexer lex;
 	Parser p;
 
+	if (import_prepare_hidden(l, src)) {
+		l->failed = 1;
+		return 1;
+	}
 	error_init(&er, path, src, &c->arena);
 	init_lexer(&lex, src, &c->arena, &er);
 	lex.r2i_mode = 1;
@@ -643,5 +658,6 @@ int import_parse_body (ImportLoader *l, uint32_t module_idx, char *src,
 	release_attach(l, src, first);
 	import_fx_attach(l, src);
 	rewrite_positions(ast, start, use);
-	return collect_body_decls(l, module_idx, first, path);
+	if (collect_body_decls(l, module_idx, first, path)) return 1;
+	return import_load_templates(l, module_idx, src, use);
 }

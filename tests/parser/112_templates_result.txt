@@ -1,0 +1,48 @@
+NODE_ROOT [0:0]
+  NODE_FN_DEC [1:4] name="add" tmpl=2
+    NODE_ARGS_DEC [1:23]
+      NODE_VAR_DEC [1:24] name="a" type=T
+      NODE_VAR_DEC [1:31] name="b" type=U
+    NODE_RET_DEC [1:38] type=T
+    NODE_BLOCK [1:42]
+      NODE_RET [2:5]
+        NODE_ADD [2:14]
+          NODE_ID [2:12] str="a"
+          NODE_LIT_i64 [2:16] i64=1
+  NODE_CLASS_DEC [4:7] name="C"
+    NODE_FIELD_DEC [5:5] name="x" type=i64
+    NODE_FN_DEC [6:5] name="init" tmpl=21 init
+      NODE_ARGS_DEC [6:15]
+        NODE_VAR_DEC [6:16] name="self" self untyped
+        NODE_VAR_DEC [6:22] name="v" type=T
+      NODE_RET_DEC [6:5] type=void
+      NODE_BLOCK [6:29]
+        NODE_ASSIGN [6:38]
+          NODE_DOT [6:35] field="x"
+            NODE_ID [6:31] str="self"
+          NODE_CAST [6:42] type=i64
+            NODE_ID [6:40] str="v"
+    NODE_FN_DEC [7:8] name="m" tmpl=35
+      NODE_ARGS_DEC [7:18]
+        NODE_VAR_DEC [7:19] name="self" self untyped
+        NODE_VAR_DEC [7:25] name="v" type=T
+      NODE_RET_DEC [7:32] type=T
+      NODE_BLOCK [7:36]
+        NODE_RET [7:38]
+          NODE_ID [7:45] str="v"
+  NODE_FN_DEC [9:8] name="main" pub
+    NODE_ARGS_DEC [9:13]
+    NODE_RET_DEC [9:16] type=i64
+    NODE_BLOCK [9:22]
+      NODE_VAR_DEC [10:9] name="f" type=ptr fn(i64) : i64
+        NODE_ID [10:33] str="add"
+      NODE_VAR_DEC [11:9] name="c" type=C
+        NODE_FN_CALL [11:17] name="C" tmpl=60
+          NODE_LIT_i64 [11:24] i64=3
+      NODE_RET [12:5]
+        NODE_ADD [12:17]
+          NODE_FN_CALL [12:12] name="f"
+            NODE_LIT_i64 [12:14] i64=1
+          NODE_FN_CALL [12:19] name="C::m" tmpl=66
+            NODE_ID [12:29] str="c"
+            NODE_LIT_i64 [12:32] i64=2

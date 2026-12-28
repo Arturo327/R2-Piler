@@ -40,6 +40,18 @@ static TypeId check_expr_node (Sema *s, uint32_t idx, TypeId want)
 	case NODE_NEW: return check_new(s, idx);
 	case NODE_NEW_CTOR: return check_new_ctor(s, idx);
 	case NODE_CTOR_CALL: case NODE_CLASS_EQ: return n->data_type;
+	case NODE_TMPL_CTOR: {
+		TypeId cls = type_canon(n->data_type);
+
+		if (type_kind(cls) != TK_CLASS) {
+			error_report(s->err, ERR_ERROR, node_loc(n),
+					"constructor syntax requires a class type, not %s",
+					type_display_name(n->data_type));
+			n->data_type = TYPE_ERROR;
+			return TYPE_ERROR;
+		}
+		return check_ctor_call(s, idx, cls);
+	}
 	case NODE_FN_CALL: return check_fn_call(s, idx);
 	case NODE_ASSIGN: return check_assign(s, idx);
 	case NODE_ADD_ASSIGN: case NODE_SUB_ASSIGN: case NODE_MUL_ASSIGN:

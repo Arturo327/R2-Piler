@@ -1,5 +1,6 @@
 #include "sema/common.h"
 #include "sema/expr_internal.h"
+#include "sema/tmpl.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -232,8 +233,12 @@ TypeId sema_class_reverse (Sema *s, uint32_t idx, uint8_t op, int *handled)
 	if (method == NO_NODE) return TYPE_ERROR;
 	*handled = 1;
 	uint32_t arg = left;
-	int picked = sema_resolve_op(s, cls, op, &arg, 1, 1, &method);
+	int picked = sema_resolve_op(s, cls, op, &arg, 1, 1, &method, idx);
 
+	if (picked == 4) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return TYPE_ERROR;
+	}
 	if (picked >= 2) {
 		sema_report_op_overload(s, idx, op, picked);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
@@ -278,8 +283,10 @@ static int resolve_op_method (Sema *s, uint32_t idx, TypeId cls, uint8_t op,
 		uint32_t args, uint32_t *method)
 {
 	uint32_t chosen = *method;
-	int picked = sema_resolve_op(s, cls, op, &args, 1, 0, &chosen);
+	uint32_t count = args == NO_NODE ? 0u : 1u;
+	int picked = sema_resolve_op(s, cls, op, count ? &args : NULL, count, 0, &chosen, idx);
 
+	if (picked == 4) return -1;
 	if (picked < 2) {
 		*method = chosen;
 		return picked;
@@ -326,7 +333,7 @@ TypeId sema_class_operator (Sema *s, uint32_t idx, uint32_t args, uint8_t op, in
 	if (op == OP_NONE || cls == TYPE_ERROR) return TYPE_ERROR;
 	*handled = 1;
 	method = class_op_node(s, cls, op);
-	if (method != NO_NODE && args != NO_NODE) {
+	if (method != NO_NODE && (args != NO_NODE || is_tmpl_decl(s, method))) {
 		picked = resolve_op_method(s, idx, cls, op, args, &method);
 		if (picked < 0) return TYPE_ERROR;
 	}
@@ -336,9 +343,7 @@ TypeId sema_class_operator (Sema *s, uint32_t idx, uint32_t args, uint8_t op, in
 	if (method == NO_NODE) {
 		const char *qual = unary_canon(op) ? "unary " : "";
 
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-				"class '%s' has no %soperator '%s'", types[cls].name, qual,
-				op_spelling(op));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no %soperator '%s'", types[cls].name, qual, op_spelling(op));
 		if (args != NO_NODE && !checked) check_expr(s, args);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
@@ -648,6 +653,10 @@ TypeId check_ctor_call (Sema *s, uint32_t idx, TypeId cls)
 		uint32_t chosen = init;
 
 		picked = sema_resolve_init(s, idx, cls, &chosen);
+		if (picked == 4) {
+			s->ast->nodes[idx].data_type = TYPE_ERROR;
+			return TYPE_ERROR;
+		}
 		if (picked >= 2) {
 			sema_report_init_overload(s, idx, cls, picked);
 			s->ast->nodes[idx].data_type = TYPE_ERROR;

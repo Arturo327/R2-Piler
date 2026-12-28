@@ -1,0 +1,26 @@
+class C [4:7] depth=0 size=8 align=8
+  field v type=i64 offset=0
+fn id [1:4] depth=0 type=error
+fn plus [2:4] depth=0 type=error
+fn plus [3:4] depth=0 type=i64
+fn C::init [6:5] depth=0 type=error
+fn C::add [7:8] depth=0 type=error
+fn main [9:8] depth=0 type=i64
+param x [3:9] depth=1 type=i64
+fn _r2_tf__4plus_3c1275baa77bb01c_25a78a513414c3bf [2:4] depth=0 type=i32
+param a [2:18] depth=3 type=i32
+param b [2:25] depth=3 type=i32
+var a [10:9] depth=1 type=i32
+var b [11:9] depth=1 type=i64
+var c [12:9] depth=1 type=i64
+fn _r2_tm__1C_4init_b8b5afbd461fbf93_25a78a513414c3bf [6:5] depth=0 type=void
+param self [6:16] depth=3 type=ptr C
+param x [6:22] depth=3 type=i32
+var d [13:9] depth=1 type=C
+fn _r2_tm__1C_3add_1c181e46dfe951d0_2596925134065e24 [7:8] depth=0 type=i64
+param self [7:18] depth=3 type=ptr C
+param y [7:24] depth=3 type=i64
+var e [14:9] depth=1 type=i64
+fn _r2_tf__2id_bf5f28579148d67b_2596925134065e24 [1:4] depth=0 type=i64
+param x [1:10] depth=3 type=i64
+var f [15:9] depth=1 type=i64

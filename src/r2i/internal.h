@@ -11,6 +11,9 @@ void r2i_build_types (R2i *r);
 void r2i_collect_imports (R2i *r);
 void r2i_print_type (R2i *r, TypeId type);
 
+void r2i_make_templates (R2i *r);
+void r2i_mark_template_imports (R2i *r);
+int r2i_has_templates_class (Sema *s, uint32_t cls);
 void r2i_make_decls (R2i *r);
 void r2i_make_decl (R2i *r, ASTNode *n);
 void r2i_make_c_namespaces (R2i *r);

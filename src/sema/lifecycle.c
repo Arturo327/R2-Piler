@@ -158,6 +158,7 @@ static int check_reset_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *init, 
 	call.len = types[cls].len;
 	call.sym = NO_SYMBOL;
 	call.type_node = NO_TYPE_NODE;
+	call.tmpl = s->ast->nodes[idx].tmpl;
 	call.line = s->ast->nodes[idx].line;
 	call.col = s->ast->nodes[idx].col;
 
@@ -165,6 +166,7 @@ static int check_reset_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *init, 
 	uint32_t chosen = *init;
 	int picked = sema_resolve_init(s, call_idx, cls, &chosen);
 
+	if (picked == 4) return 0;
 	if (picked >= 2) {
 		sema_report_init_overload(s, idx, cls, picked);
 		return 0;

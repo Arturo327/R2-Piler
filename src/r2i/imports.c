@@ -182,4 +182,5 @@ void r2i_collect_imports (R2i *r)
 		r->import_used[s->bindings[i].module] = 1;
 	for (uint32_t i = 0; i < s->alias_reexport_count; i++)
 		r->import_used[s->alias_reexports[i].module] = 1;
+	r2i_mark_template_imports(r);
 }

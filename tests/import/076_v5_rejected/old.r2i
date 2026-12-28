@@ -1,0 +1,11 @@
+// r2i v5
+// source: old.r2
+// target: x86-64-sysv
+// module: 3old
+// has_dynamic_init: 0
+// has_destroy: 0
+// imports:
+// depends:
+// total_imports:
+
+pub fn _r2_pf_3old_1f_0 () : i64;

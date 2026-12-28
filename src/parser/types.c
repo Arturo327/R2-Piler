@@ -546,7 +546,7 @@ uint32_t parse_sizeof (Parser *p)
 	uint32_t node = new_node(p, NODE_SIZEOF, line, col);
 	consume(p, TOK_LPAREN, "expected '(' after sizeof");
 
-	if (is_type_token(p->curr.type)) {
+	if (is_type_token(p->curr.type) || parser_is_tmpl_param(p, p->curr)) {
 		uint16_t type_node;
 		TypeId type = parse_type(p, 1, node, &type_node);
 		p->ast.nodes[node].data_type = type;
@@ -569,7 +569,7 @@ uint32_t parse_alignof (Parser *p)
 	uint32_t node = new_node(p, NODE_ALIGNOF, line, col);
 	consume(p, TOK_LPAREN, "expected '(' after alignof");
 
-	if (is_type_token(p->curr.type)) {
+	if (is_type_token(p->curr.type) || parser_is_tmpl_param(p, p->curr)) {
 		uint16_t type_node;
 		TypeId type = parse_type(p, 1, node, &type_node);
 		p->ast.nodes[node].data_type = type;

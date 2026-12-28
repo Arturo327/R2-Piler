@@ -140,16 +140,24 @@ static uint32_t parse_id_or_call (Parser *p)
 	char *name = qualify_name(p, first, &len, &ok);
 	(void)ok;
 
+	uint32_t type_args = NO_TMPL;
+	if (p->curr.type == TOK_LT) {
+		if (tmpl_args_ahead(p, 1)
+				|| (tmpl_prev_name_adjacent(p) && tmpl_args_ahead(p, 0)))
+			type_args = parse_tmpl_args(p);
+	}
 	if (p->curr.type != TOK_LPAREN) {
 		uint32_t node = new_node(p, NODE_ID, line, col);
 		p->ast.nodes[node].str = name;
 		p->ast.nodes[node].len = len;
+		p->ast.nodes[node].tmpl = type_args;
 		return node;
 	}
 
 	uint32_t node = new_node(p, NODE_FN_CALL, line, col);
 	p->ast.nodes[node].str = name;
 	p->ast.nodes[node].len = len;
+	p->ast.nodes[node].tmpl = type_args;
 	return parse_call_args(p, node);
 }
 
@@ -228,10 +236,11 @@ static uint32_t parse_new (Parser *p)
 
 	uint32_t dims = parse_new_dims(p, node, &last);
 
+	uint32_t args = parse_tmpl_args_opt(p);
+	if (args != NO_TMPL) p->ast.nodes[node].tmpl = args;
 	if (p->curr.type == TOK_LPAREN && !p->panic_mode) {
 		if (dims) {
-			error_report(p->err, ERR_ERROR, token_loc(p->curr),
-					"constructor arguments are not supported on array allocations yet");
+			error_report(p->err, ERR_ERROR, token_loc(p->curr), "constructor arguments are not supported on array allocations yet");
 			uint32_t skip = new_node(p, NODE_FN_CALL, kw.line, kw.col);
 
 			parse_call_args(p, skip);
@@ -327,6 +336,8 @@ static uint32_t parse_dot (Parser *p, uint32_t left)
 		p->ast.nodes[node].str = p->prev.str;
 		p->ast.nodes[node].len = p->prev.len;
 	}
+	if (p->curr.type == TOK_LT && tmpl_args_ahead(p, 1))
+		p->ast.nodes[node].tmpl = parse_tmpl_args(p);
 	return node;
 }
 
@@ -354,12 +365,15 @@ static uint32_t parse_index (Parser *p, uint32_t left)
 
 static uint32_t parse_indirect_call (Parser *p, uint32_t callee)
 {
-	uint32_t node = new_node(p, NODE_FN_CALL,
-			p->ast.nodes[callee].line, p->ast.nodes[callee].col);
+	uint32_t node = new_node(p, NODE_FN_CALL, p->ast.nodes[callee].line, p->ast.nodes[callee].col);
 
 	p->ast.nodes[node].u64 = callee;
 	p->ast.nodes[node].len = p->ast.nodes[callee].len;
 	p->ast.nodes[node].flags |= NODE_FLAG_INDIRECT;
+	if (p->ast.nodes[callee].tmpl != NO_TMPL) {
+		p->ast.nodes[node].tmpl = p->ast.nodes[callee].tmpl;
+		p->ast.nodes[callee].tmpl = NO_TMPL;
+	}
 	return parse_call_args(p, node);
 }
 
@@ -431,9 +445,10 @@ uint32_t parse_reset (Parser *p)
 	uint32_t target = parse_reset_target(p);
 
 	p->ast.nodes[node].u64 = target;
+	uint32_t type_args = parse_tmpl_args_opt(p);
+	if (type_args != NO_TMPL) p->ast.nodes[node].tmpl = type_args;
 	if (p->curr.type != TOK_LPAREN) {
-		error_report(p->err, ERR_ERROR, token_loc(p->curr),
-				"expected '(' and the initializer arguments after the target of 'reset'");
+		error_report(p->err, ERR_ERROR, token_loc(p->curr), "expected '(' and the initializer arguments after the target of 'reset'");
 		p->panic_mode = 1;
 		return node;
 	}
