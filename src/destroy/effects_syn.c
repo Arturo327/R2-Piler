@@ -309,16 +309,15 @@ static int create_legacy_pre_fn (Destroyer *d, uint32_t i)
 {
 	IR *ir = d->ir;
 	IRDefer *df = ir->defers + i;
+	IRFn *fn = ir->fns + df->fn;
 
 	if (!df->smart || !df->returns_value || df->direct_release
 			|| df->early_exec || df->new_pre || df->syn_fn != NO_REG)
 		return 0;
-	IRFn *fn = ir->fns + df->fn;
-
 	if (fn->ret_annot && df->ret_slot < (fn->ret_count > 1 ? fn->ret_count : 1)
 			&& fn->ret_annot[df->ret_slot])
 		return 0;
-	uint32_t members[64] = {0};
+	uint32_t *members = arena_alloc(ir->arena, sizeof(uint32_t) * (ir->defer_count - i));
 	uint32_t n_members = 0;
 
 	for (uint32_t j = i; j < ir->defer_count; j++) {
@@ -331,7 +330,7 @@ static int create_legacy_pre_fn (Destroyer *d, uint32_t i)
 				|| mj->var_reg != df->var_reg
 				|| mj->var_type != df->var_type)
 			continue;
-		if (n_members < 64) members[n_members++] = j;
+		members[n_members++] = j;
 	}
 	uint32_t fidx = create_syn_fn(d, i, members, n_members);
 

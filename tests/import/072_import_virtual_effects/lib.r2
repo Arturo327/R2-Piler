@@ -8,8 +8,8 @@ pub class B {
 	x : i64;
 	init (self, x : i64) { self.x = x; }
 	virtual fn get (self) : i64 { return self.x; }
-	virtual fn die (self) { delete self; }
-	virtual fn wipe (self) { drop self; }
+	virtual fn die (self) { var _p : ptr B = self; delete _p; }
+	virtual fn wipe (self) { var _p : ptr B = self; drop _p; }
 	fn touch (self) : i64 { return self.x + 1; }
 	destroy (self) { self.x = self.x; hits = hits * 10 + 1; }
 }
@@ -25,8 +25,8 @@ pub class C {
 	x : i64;
 	init (self, x : i64) { self.x = x; }
 	fn touch (self) : i64 { return self.x + 1; }
-	fn die (self) { delete self; }
-	fn wipe (self) { drop self; }
+	fn die (self) { var _p : ptr C = self; delete _p; }
+	fn wipe (self) { var _p : ptr C = self; drop _p; }
 	destroy (self) { self.x = self.x; hits = hits * 10 + 5; }
 }
 

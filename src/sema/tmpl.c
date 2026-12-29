@@ -1,4 +1,5 @@
 #include "sema/common.h"
+#include "sema/expr_internal.h"
 #include "sema/tmpl.h"
 
 #include <stdio.h>
@@ -747,6 +748,24 @@ static int cons_class_ok (Sema *s, TypeId t)
 	return type_kind(cls) == TK_CLASS;
 }
 
+static int cons_index_params_ok (Sema *s, ASTNode *fn)
+{
+	uint32_t args = fn->child;
+	uint32_t count = 0;
+
+	for (uint32_t p = s->ast->nodes[args].child; p != NO_NODE;
+			p = s->ast->nodes[p].next_bro) {
+		ASTNode *pn = s->ast->nodes + p;
+		if (pn->flags & NODE_FLAG_SELF) continue;
+		TypeId pt = pn->data_type;
+		TypeKind k = type_kind(type_canon(type_unconst_of(pt)));
+		if (pt == TYPE_ERROR) return 1;
+		if (k != TK_INT && k != TK_ENUM) return 0;
+		count++;
+	}
+	return count > 0;
+}
+
 static int cons_quality_vis (Sema *s, uint32_t method, TypeId arg)
 {
 	ASTNode *fn = s->ast->nodes + method;
@@ -758,6 +777,9 @@ static int cons_quality_vis (Sema *s, uint32_t method, TypeId arg)
 	Symbol *ms = s->table.symbols + sym;
 	if ((fn->flags & NODE_FLAG_PRIV) && s->curr_class != ms->owner) return 0;
 	if (fn->tmpl != NO_TMPL) return 1;
+	if (fn->op == OP_INDEX) return cons_index_params_ok(s, fn);
+	if (fn->op == OP_NEG || fn->op == OP_NOT || fn->op == OP_BNOT
+			|| fn->op == OP_INC || fn->op == OP_DEC) return 1;
 	args = fn->child;
 	for (p = s->ast->nodes[args].child; p != NO_NODE; p = s->ast->nodes[p].next_bro) {
 		ASTNode *pn = s->ast->nodes + p;
@@ -768,7 +790,7 @@ static int cons_quality_vis (Sema *s, uint32_t method, TypeId arg)
 				&& !sema_implicit_cast_ok(arg, pt)) return 0;
 		pcount++;
 	}
-	return pcount > 0 || args == NO_NODE;
+	return pcount > 0;
 }
 
 static int class_find_op_cons (Sema *s, TypeId cls, uint8_t op, TypeId recv, int need_operand, int *exists)
@@ -797,6 +819,51 @@ static int class_find_op_cons (Sema *s, TypeId cls, uint8_t op, TypeId recv, int
 	return 0;
 }
 
+static uint32_t cons_zero_op_node (Sema *s, TypeId cls, uint8_t op)
+{
+	uint32_t best = NO_NODE;
+
+	for (int depth = 0; depth < type_count && cls != TYPE_ERROR; depth++) {
+		uint32_t decl = class_decl_node(s, cls);
+
+		if (decl == NO_NODE) break;
+		for (uint32_t m = s->ast->nodes[decl].child; m != NO_NODE;
+				m = s->ast->nodes[m].next_bro) {
+			ASTNode *fn = s->ast->nodes + m;
+			uint32_t args, first, operand;
+			TypeId type;
+
+			if (fn->type != NODE_FN_DEC || fn->op != op) continue;
+			if (fn->sym == NO_SYMBOL) continue;
+			args = fn->child;
+			first = s->ast->nodes[args].child;
+			if (first == NO_NODE) continue;
+			operand = s->ast->nodes[first].next_bro;
+			if (operand == NO_NODE) continue;
+			type = s->ast->nodes[operand].data_type;
+			if (!is_integer_operand(type)) continue;
+			if (type_canon(type_unconst_of(type)) == TYPE_i64) return m;
+			if (best == NO_NODE) best = m;
+		}
+		cls = class_parent_of(cls);
+	}
+	return best;
+}
+
+static int cons_zero_truth_ok (Sema *s, TypeId cls)
+{
+	uint32_t m = cons_zero_op_node(s, cls, OP_NE);
+
+	if (m == NO_NODE) m = cons_zero_op_node(s, cls, OP_EQ);
+	if (m == NO_NODE) return 0;
+	ASTNode *fn = s->ast->nodes + m;
+	Symbol *ms;
+
+	if (!(fn->flags & NODE_FLAG_PRIV)) return 1;
+	ms = s->table.symbols + fn->sym;
+	return s->curr_class == ms->owner;
+}
+
 static int class_op_ok (Sema *s, TypeId cls, uint8_t op, TypeId recv)
 {
 	int exists = 0;
@@ -823,12 +890,7 @@ static int class_op_ok (Sema *s, TypeId cls, uint8_t op, TypeId recv)
 	if (op == OP_NOT) {
 		if (class_find_op_cons(s, cls, OP_NOT, recv, 0, &exists)) return 1;
 		if (exists) return 0;
-		exists = 0;
-		if (class_find_op_cons(s, cls, OP_NE, recv, 1, &exists)) return 1;
-		if (exists) return 0;
-		exists = 0;
-		if (class_find_op_cons(s, cls, OP_EQ, recv, 1, &exists)) return 1;
-		return 0;
+		return cons_zero_truth_ok(s, cls);
 	}
 	return class_find_op_cons(s, cls, op, recv, operand, &exists);
 }
@@ -1461,6 +1523,7 @@ static uint32_t tmpl_finish_build (TmplBuild *b, uint32_t decl)
 	Sema *s = b->s;
 
 	if (s->ast->nodes[b->tdecl].sym != NO_SYMBOL) s->table.symbols[s->ast->nodes[b->tdecl].sym].read = 1;
+	if (b->is_method) check_op_instance_types(s, decl, b->owner);
 	check_fn_defaults(s, decl);
 	check_fn_dec(s, decl);
 	s->instances[b->inst_idx].checking = 0;

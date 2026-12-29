@@ -1051,6 +1051,14 @@ static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 	register_op_method(s, fn_idx, owner);
 }
 
+int check_op_instance_types (Sema *s, uint32_t fn_idx, TypeId owner)
+{
+	ASTNode *fn = s->ast->nodes + fn_idx;
+
+	if (fn->type != NODE_FN_DEC || fn->op == OP_NONE) return 1;
+	return op_types_ok(s, fn_idx, owner);
+}
+
 static void declare_template_op (Sema *s, uint32_t fn_idx, TypeId owner)
 {
 	ASTNode *fn = s->ast->nodes + fn_idx;

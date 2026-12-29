@@ -13,6 +13,7 @@ static int insert_cmp (const void *a, const void *b)
 	int ye = y->cell && y->space == 2;
 
 	if (xe != ye) return xe ? -1 : 1;
+	if (xe && x->off != y->off) return x->off > y->off ? -1 : 1;
 	if (x->birth != y->birth) return x->birth > y->birth ? -1 : 1;
 	if ((x->defer != NO_DEFER) != (y->defer != NO_DEFER))
 		return x->defer != NO_DEFER ? -1 : 1;

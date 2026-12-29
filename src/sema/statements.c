@@ -1180,6 +1180,24 @@ typedef struct DeferWalk {
 	int assigned;
 } DeferWalk;
 
+static int defer_writes_target (Sema *s, DeferWalk *w, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	if (n->type == NODE_ID && n->sym == w->xsym) return 1;
+	if (w->target == NO_NODE) return 0;
+	for (;;) {
+		while (n->type == NODE_CAST && n->child != NO_NODE) {
+			idx = n->child;
+			n = s->ast->nodes + idx;
+		}
+		if (defer_same_path(s, idx, w->target)) return 1;
+		if (n->type != NODE_DOT && n->type != NODE_INDEX) return 0;
+		idx = n->child;
+		n = s->ast->nodes + idx;
+	}
+}
+
 static int defer_declared_in (Sema *s, uint32_t idx, uint32_t sym)
 {
 	ASTNode *n = s->ast->nodes + idx;
@@ -1216,26 +1234,15 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 
 		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0) {
 			w->reported = 1;
-			error_report(s->err, ERR_ERROR, node_loc(n),
-					"a 'defer (%.*s)' body cannot use local '%.*s'"
-					" (copy it to a new variable before the"
-					" 'defer', or use a global)",
-					(int)xs->len, xs->name, (int)n->len, n->str);
+			error_report(s->err, ERR_ERROR, node_loc(n), "a 'defer (%.*s)' body cannot use local '%.*s' (copy it to a new variable before the 'defer', or use a global)", (int)xs->len, xs->name, (int)n->len, n->str);
 		}
 	}
 	if (((n->type >= NODE_ASSIGN && n->type <= NODE_RS_ASSIGN)
 			|| n->type == NODE_INC || n->type == NODE_DEC)
 			&& n->child != NO_NODE && !w->assigned) {
-		ASTNode *c = s->ast->nodes + n->child;
-		int is_tgt = c->type == NODE_ID && c->sym == w->xsym;
-
-		if (!is_tgt && w->target != NO_NODE)
-			is_tgt = defer_same_path(s, n->child, w->target);
-		if (is_tgt) {
+		if (defer_writes_target(s, w, n->child)) {
 			w->assigned = 1;
-			error_report(s->err, ERR_ERROR, node_loc(n),
-					"a 'defer (%.*s)' body cannot assign to '%.*s'",
-					(int)xs->len, xs->name, (int)xs->len, xs->name);
+			error_report(s->err, ERR_ERROR, node_loc(n), "a 'defer (%.*s)' body cannot assign to '%.*s'", (int)xs->len, xs->name, (int)xs->len, xs->name);
 		}
 	}
 	for (uint32_t k = n->child; k != NO_NODE; k = s->ast->nodes[k].next_bro)

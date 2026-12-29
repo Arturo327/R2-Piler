@@ -200,6 +200,8 @@ typedef struct Destroyer {
 	LoopGuard *loop_guards;
 	uint32_t loop_guard_count;
 	uint32_t loop_guard_cap;
+	uint8_t *defer_stack_used;
+	uint32_t *defer_heads;
 } Destroyer;
 
 static inline int ident_owned (const Ident *id)

@@ -1,6 +1,6 @@
 defer 0: fn 3, node 42, tracked 'p' syn _r2_d_5tests7destroy24028_defer_return_pre_src_8make_ptr_1p_0 pre slot 0 releases arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_ptr_1p_0_arm
 defer 1: fn 4, node 63, tracked 'c' syn _r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1 pre slot 0 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1_arm
-defer 2: fn 5, node 91, tracked 'p' syn _r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2 pre slot 0 releases arm @_r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2_arm
+defer 2: fn 5, node 93, tracked 'p' syn _r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2 pre slot 0 releases arm @_r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2_arm
 effects C::init: 0=reinit 1=escape ret=none
 effects C::destroy: 0=dropped ret=none
 effects make_ptr: 0=none ret=delete
@@ -11,13 +11,13 @@ pre-defers make_ptr: 0:_r2_d_5tests7destroy24028_defer_return_pre_src_8make_ptr_
 pre-defers make_val: 0:_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1 slot=0 arm=@_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1_arm
 pre-defers make_pair: 0:_r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2 slot=0 releases arm=@_r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2_arm
 ident 0: fn 3, heap escaped, birth +3, death +21, line 10:1, name 'p', release free, by 'C::destroy'
-ident 1: fn 4, stack escaped, birth +5, death +18, line 16:1
+ident 1: fn 4, stack escaped, birth +5, death +20, line 16:1
 ident 2: fn 5, heap escaped, birth +4, death +22, line 22:1, name 'p', release free, by 'C::destroy'
 ident 3: fn 6, heap released, birth +2, death +33, line 28:1, name 'p', by 'C::destroy'
 ident 4: fn 6, stack destroy, birth +7, death +22, line 29:1
 ident 5: fn 6, heap released, birth +12, death +38, line 30:1, name 'q', by 'C::destroy'
 insert 0: fn 3, arm-write defer 0 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_ptr_1p_0_arm before +21
-insert 1: fn 4, arm-write defer 1 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1_arm before +19
+insert 1: fn 4, arm-write defer 1 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1_arm before +21
 insert 2: fn 5, arm-write defer 2 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_9make_pair_1p_2_arm before +27
 insert 3: fn 6, capture pre 0 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_ptr_1p_0_arm at +2
 insert 4: fn 6, capture pre 1 arm @_r2_d_5tests7destroy24028_defer_return_pre_src_8make_val_1c_1_arm at +6

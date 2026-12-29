@@ -244,6 +244,12 @@ typedef struct SummaryState {
 	TypeId frec_type[FIELD_REC_CAP];
 	const char *frec_release[FIELD_REC_CAP];
 	uint32_t frec_destroy[FIELD_REC_CAP];
+	uint32_t relem_n;
+	uint8_t relem_slot[FIELD_REC_CAP];
+	int64_t relem_off[FIELD_REC_CAP];
+	TypeId relem_type[FIELD_REC_CAP];
+	uint32_t relem_destroy[FIELD_REC_CAP];
+	const char *relem_release[FIELD_REC_CAP];
 } SummaryState;
 
 typedef struct FnState {

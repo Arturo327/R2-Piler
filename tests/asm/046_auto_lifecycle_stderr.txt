@@ -1,7 +1,0 @@
-tests/asm/046_auto_lifecycle_src.r2:161:2: WARNING: '_a' is passed to 'f270_maybe', which releases it only on some paths; it may leak on the others and will not be released automatically
-    161 |         f270_maybe(0, _a);
-        |         ^~
-tests/asm/046_auto_lifecycle_src.r2:162:2: WARNING: '_b' is passed to 'f270_maybe', which releases it only on some paths; it may leak on the others and will not be released automatically
-    162 |         f270_maybe(1, _b);
-        |         ^~
-0 errors, 2 warnings

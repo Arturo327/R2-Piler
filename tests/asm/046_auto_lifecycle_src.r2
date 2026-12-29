@@ -153,7 +153,8 @@ class f270_C {
 	destroy () { f270_dc += 1; }
 }
 fn f270_maybe (c : i64, p : ptr f270_C) : void {
-	if (c != 0) { delete p; }
+	var _q : ptr f270_C = p;
+	if (c != 0) { delete _q; }
 }
 pub fn f270_main () : i64 {
 	var _a : ptr f270_C = new f270_C(1);

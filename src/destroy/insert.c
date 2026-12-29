@@ -1460,12 +1460,13 @@ static TypeId gsweep_type_at (TypeId t, int64_t off)
 {
 	TypeId rt = type_repr(t);
 
-	if (type_kind(rt) == TK_STRUCT) {
+	if (type_kind(rt) == TK_STRUCT || type_kind(rt) == TK_CLASS) {
 		for (uint16_t f = 0; f < types[rt].field_count; f++) {
 			TypeId ft = types[rt].fields[f].type;
 			int64_t fo = (int64_t)types[rt].fields[f].offset;
 
-			if (off >= fo && off < fo + (int64_t)types[ft].size)
+			if (off == fo) return ft;
+			if (off > fo && off < fo + (int64_t)types[ft].size)
 				return gsweep_type_at(ft, off - fo);
 		}
 		return TYPE_ERROR;
@@ -1475,6 +1476,7 @@ static TypeId gsweep_type_at (TypeId t, int64_t off)
 		int64_t esz = (int64_t)types[base].size;
 
 		if (!esz) return TYPE_ERROR;
+		if (off % esz == 0) return base;
 		return gsweep_type_at(base, off % esz);
 	}
 	return rt;
@@ -1526,6 +1528,11 @@ static void make_global_sweep (GlobalSweep *gs, uint32_t addr, TypeId t)
 	switch (type_kind(rt)) {
 	case TK_CLASS:
 		make_destroy(gs->d, gs->b, gsweep_destroy_sym(gs, rt), addr);
+		for (uint16_t f = 0; f < types[rt].field_count; f++) {
+			uint32_t faddr = gsweep_addr_off(gs, addr, (int64_t)types[rt].fields[f].offset);
+
+			make_global_sweep(gs, faddr, types[rt].fields[f].type);
+		}
 		break;
 	case TK_PTR:
 		gsweep_ptr(gs, addr, rt);
@@ -1603,7 +1610,7 @@ static void make_global_ident (Destroyer *d, IRBuf *b, Insertion *ins)
 	TypeId t = g->type;
 	TypeKind tk = type_kind(type_repr(t));
 
-	if (tk == TK_STRUCT || tk == TK_ARRAY || tk == TK_SLICE) {
+	if (tk == TK_STRUCT || tk == TK_ARRAY || tk == TK_SLICE || tk == TK_CLASS) {
 		make_global_agg_ident(d, b, ins, id, t);
 		return;
 	}
@@ -1708,6 +1715,196 @@ static void make_defer_body_once (Destroyer *d, IRBuf *b, Insertion *ins, IRDefe
 	clone_range(&cs, ir->instrs + df->body_start, ir->origins + df->body_start, ir->origin_ids + df->body_start, df->body_count);
 }
 
+static uint32_t emit_const_v (Destroyer *d, IRBuf *b, TypeId t, int64_t v)
+{
+	IRInstr i = blank(IR_CONST);
+	uint32_t r = new_reg(d->ir, t);
+
+	i.dst = r;
+	i.imm64 = v;
+	i.data_type = t;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	return r;
+}
+
+static uint32_t emit_ld_ptr_v (Destroyer *d, IRBuf *b, uint32_t base,
+		int64_t off, TypeId t)
+{
+	IRInstr i = blank(IR_LD_PTR);
+	uint32_t r = new_reg(d->ir, t);
+
+	i.dst = r;
+	i.src1 = base;
+	i.imm64 = off;
+	i.data_type = t;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	return r;
+}
+
+static void emit_str_ptr_v (Destroyer *d, IRBuf *b, uint32_t base,
+		int64_t off, uint32_t val, TypeId t)
+{
+	IRInstr i = blank(IR_STR_PTR);
+
+	i.src1 = base;
+	i.imm64 = off;
+	i.src2 = val;
+	i.data_type = t;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+}
+
+static void emit_move_v (Destroyer *d, IRBuf *b, uint32_t dst,
+		uint32_t src, TypeId t)
+{
+	IRInstr i = blank(IR_MOVE);
+
+	i.dst = dst;
+	i.src1 = src;
+	i.data_type = t;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+}
+
+static uint32_t emit_eq_v (Destroyer *d, IRBuf *b, uint32_t a, int64_t v)
+{
+	uint32_t c = emit_const_v(d, b, TYPE_i64, v);
+	IRInstr i = blank(IR_EQ);
+	uint32_t r = new_reg(d->ir, TYPE_i64);
+
+	i.dst = r;
+	i.src1 = a;
+	i.src2 = c;
+	i.data_type = TYPE_i64;
+	buf_push(d->ir, b, &i, IR_ORIGIN_NONE, NO_REG);
+	return r;
+}
+
+static uint32_t emit_node_alloc (Destroyer *d, IRBuf *b)
+{
+	IR *ir = d->ir;
+	TypeId pt = type_ptr_to(TYPE_VOID);
+	uint32_t sz = emit_const_v(d, b, TYPE_i64, 16);
+	uint32_t dst = new_reg(ir, pt);
+	IRInstr c = blank(IR_CALL);
+
+	make_arg_ins(ir, b, sz, 0);
+	c.dst = dst;
+	c.op = IR_CALL;
+	c.target = ir_libc_fn(ir, 0);
+	c.argc = 1;
+	c.data_type = pt;
+	buf_push(ir, b, &c, IR_ORIGIN_NONE, NO_REG);
+	return dst;
+}
+
+static void emit_defer_push (Destroyer *d, IRBuf *b, uint32_t head,
+		uint32_t defer_id)
+{
+	TypeId pt = type_ptr_to(TYPE_VOID);
+	uint32_t node = emit_node_alloc(d, b);
+	uint32_t idv = emit_const_v(d, b, TYPE_i64, defer_id);
+
+	emit_str_ptr_v(d, b, node, 0, head, pt);
+	emit_str_ptr_v(d, b, node, 8, idv, TYPE_i64);
+	emit_move_v(d, b, head, node, pt);
+}
+
+static void emit_event_free (Destroyer *d, IRBuf *b, uint32_t node)
+{
+	make_arg_ins(d->ir, b, node, 0);
+	make_call_ins(d->ir, b, ir_libc_fn(d->ir, 1), 1);
+}
+
+static void emit_defer_dec (Destroyer *d, IRBuf *b, IRDefer *df)
+{
+	if (df->count_reg == NO_REG) return;
+	uint32_t one = sweep_const(d, b, 1);
+	uint32_t dec = new_reg(d->ir, TYPE_i64);
+	SweepBinSpec sp = { .d = d, .b = b, .op = IR_SUB, .dst = dec,
+			.a = df->count_reg, .c = one };
+
+	sweep_bin(&sp);
+	emit_move_v(d, b, df->count_reg, dec, TYPE_i64);
+}
+
+static void emit_group_dispatch (Destroyer *d, IRBuf *b, uint32_t id_reg,
+		uint32_t start, uint32_t count, uint32_t lmatched)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		Insertion *ins = d->inserts + start + i;
+		uint32_t gid = ins->defer;
+		IRDefer *df = d->ir->defers + gid;
+		uint32_t lnext = d->ir->label_count++;
+		uint32_t cmp = emit_eq_v(d, b, id_reg, gid);
+
+		sweep_jump(d, b, IR_JZ, cmp, lnext);
+		make_defer_body_once(d, b, ins, df);
+		emit_defer_dec(d, b, df);
+		sweep_jump(d, b, IR_JMP, NO_REG, lmatched);
+		sweep_label(d, b, lnext);
+	}
+}
+
+static void emit_group_reverse (Destroyer *d, IRBuf *b, uint32_t cur,
+		uint32_t rev, uint32_t zero, uint32_t lrev, uint32_t lrevdone)
+{
+	IR *ir = d->ir;
+	TypeId pt = type_ptr_to(TYPE_VOID);
+
+	emit_move_v(d, b, rev, zero, pt);
+	sweep_label(d, b, lrev);
+	sweep_jump(d, b, IR_JZ, cur, lrevdone);
+	uint32_t n2 = emit_ld_ptr_v(d, b, cur, 0, pt);
+	emit_str_ptr_v(d, b, cur, 0, rev, pt);
+	emit_move_v(d, b, rev, cur, pt);
+	emit_move_v(d, b, cur, n2, pt);
+	sweep_jump(d, b, IR_JMP, NO_REG, lrev);
+	sweep_label(d, b, lrevdone);
+	(void)ir;
+}
+
+static void emit_group_loop (Destroyer *d, IRBuf *b, uint32_t head,
+		uint32_t start, uint32_t count)
+{
+	IR *ir = d->ir;
+	TypeId pt = type_ptr_to(TYPE_VOID);
+	uint32_t zero = emit_const_v(d, b, pt, 0);
+	uint32_t cur = new_reg(ir, pt);
+	uint32_t keep = new_reg(ir, pt);
+	uint32_t ltop = ir->label_count++;
+	uint32_t lmatched = ir->label_count++;
+	uint32_t ladv = ir->label_count++;
+	uint32_t ldone = ir->label_count++;
+	uint32_t lrev = ir->label_count++;
+	uint32_t lrevdone = ir->label_count++;
+
+	emit_move_v(d, b, cur, head, pt);
+	emit_move_v(d, b, keep, zero, pt);
+	sweep_label(d, b, ltop);
+	sweep_jump(d, b, IR_JZ, cur, ldone);
+	uint32_t next = emit_ld_ptr_v(d, b, cur, 0, pt);
+	uint32_t idv = emit_ld_ptr_v(d, b, cur, 8, TYPE_i64);
+	emit_group_dispatch(d, b, idv, start, count, lmatched);
+	emit_str_ptr_v(d, b, cur, 0, keep, pt);
+	emit_move_v(d, b, keep, cur, pt);
+	sweep_jump(d, b, IR_JMP, NO_REG, ladv);
+	sweep_label(d, b, lmatched);
+	emit_event_free(d, b, cur);
+	sweep_label(d, b, ladv);
+	emit_move_v(d, b, cur, next, pt);
+	sweep_jump(d, b, IR_JMP, NO_REG, ltop);
+	sweep_label(d, b, ldone);
+	emit_move_v(d, b, cur, keep, pt);
+	uint32_t rev = new_reg(ir, pt);
+	emit_group_reverse(d, b, cur, rev, zero, lrev, lrevdone);
+	emit_move_v(d, b, head, rev, pt);
+}
+
+static void make_defer_group (Destroyer *d, IRBuf *b, uint32_t f,
+		uint32_t start, uint32_t count)
+{
+	emit_group_loop(d, b, d->defer_heads[f], start, count);
+}
+
 static void make_defer_body (Destroyer *d, IRBuf *b, Insertion *ins)
 {
 	IR *ir = d->ir;
@@ -1795,6 +1992,38 @@ static void emit_arm_write (Destroyer *d, IRBuf *b, Insertion *ins)
 	buf_push(ir, b, &st, IR_ORIGIN_NONE, NO_REG);
 }
 
+static int defer_uses_stack (Destroyer *d, uint32_t i);
+
+static uint32_t defer_group_count (Destroyer *d, uint32_t pos)
+{
+	uint32_t count = 0;
+
+	while (pos + count < d->insert_count) {
+		Insertion *ins = d->inserts + pos + count;
+		Insertion *first = d->inserts + pos;
+
+		if (ins->defer == NO_DEFER || !defer_uses_stack(d, ins->defer)) break;
+		if (ins->fn != first->fn || ins->point != first->point
+				|| ins->before != first->before) break;
+		count++;
+	}
+	return count;
+}
+
+static int point_defer_group (PointCtx *cx, Insertion *ins)
+{
+	Destroyer *d = cx->d;
+
+	if (ins->defer == NO_DEFER || !defer_uses_stack(d, ins->defer)
+			|| d->defer_heads[cx->f] == NO_REG) return 0;
+	uint32_t count = defer_group_count(d, *cx->pos);
+
+	make_defer_group(d, cx->b, cx->f, *cx->pos, count);
+	*cx->pos += count;
+	*cx->touched = 1;
+	return 1;
+}
+
 static void make_point (PointCtx *cx, uint32_t k, int before)
 {
 	Destroyer *d = cx->d;
@@ -1805,6 +2034,7 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 		Insertion *ins = d->inserts + *cx->pos;
 		Ident *p = d->idents + ins->ident;
 
+		if (point_defer_group(cx, ins)) continue;
 		if (ins->capture) {
 			emit_capture(d, cx->b, ins);
 			*cx->touched = 1;
@@ -1836,21 +2066,41 @@ static void make_point (PointCtx *cx, uint32_t k, int before)
 	}
 }
 
+static int defer_uses_stack (Destroyer *d, uint32_t i)
+{
+	return d->defer_stack_used && i < d->ir->defer_count
+			&& d->defer_stack_used[i];
+}
+
+static void emit_defer_head_init (Destroyer *d, IRBuf *b, uint32_t f)
+{
+	uint32_t found = NO_REG;
+
+	for (uint32_t i = 0; i < d->ir->defer_count; i++)
+		if (defer_uses_stack(d, i) && d->ir->defers[i].fn == f) {
+			found = i;
+			break;
+		}
+	if (found == NO_REG) return;
+	if (d->defer_heads[f] == NO_REG)
+		d->defer_heads[f] = new_reg(d->ir, type_ptr_to(TYPE_VOID));
+	emit_move_v(d, b, d->defer_heads[f],
+			emit_const_v(d, b, type_ptr_to(TYPE_VOID), 0),
+			type_ptr_to(TYPE_VOID));
+}
+
 static void emit_defer_inits (Destroyer *d, IRBuf *b, uint32_t f)
 {
 	IR *ir = d->ir;
 
+	emit_defer_head_init(d, b, f);
 	for (uint32_t i = 0; i < ir->defer_count; i++) {
 		IRDefer *df = ir->defers + i;
 
 		if (df->fn != f || !df->smart || !df->conditional) continue;
 		if (df->count_reg == NO_REG) df->count_reg = new_reg(ir, TYPE_i64);
-		IRInstr c = blank(IR_CONST);
-
-		c.dst = df->count_reg;
-		c.imm64 = 0;
-		c.data_type = TYPE_i64;
-		buf_push(ir, b, &c, IR_ORIGIN_NONE, NO_REG);
+		emit_move_v(d, b, df->count_reg,
+				emit_const_v(d, b, TYPE_i64, 0), TYPE_i64);
 	}
 }
 
@@ -1875,6 +2125,8 @@ static void emit_defer_incs (Destroyer *d, IRBuf *b, uint32_t f, uint32_t start,
 		mv.src1 = sum;
 		mv.data_type = TYPE_i64;
 		buf_push(ir, b, &mv, IR_ORIGIN_NONE, NO_REG);
+		if (defer_uses_stack(d, i) && d->defer_heads[f] != NO_REG)
+			emit_defer_push(d, b, d->defer_heads[f], i);
 	}
 }
 
@@ -2011,11 +2263,42 @@ static void rebuild_fn (Destroyer *d, IRBuf *b, uint32_t f, uint32_t *pos)
 	rebuild_finish(ir, fn, b, touched);
 }
 
+static void setup_defer_stacks (Destroyer *d)
+{
+	IR *ir = d->ir;
+	uint32_t any = 0;
+
+	if (!ir->defer_count) return;
+	d->defer_stack_used = arena_alloc(ir->arena, ir->defer_count);
+	memset(d->defer_stack_used, 0, ir->defer_count);
+	for (uint32_t i = 0; i < d->insert_count; i++) {
+		Insertion *ins = d->inserts + i;
+		IRDefer *df;
+
+		if (ins->defer == NO_DEFER || ins->defer >= ir->defer_count) continue;
+		df = ir->defers + ins->defer;
+		if (!df->smart || !df->conditional || df->fn != ins->fn) continue;
+		if (!d->defer_stack_used[ins->defer]) {
+			d->defer_stack_used[ins->defer] = 1;
+			any = 1;
+		}
+	}
+	if (!any) {
+		d->defer_stack_used = NULL;
+		return;
+	}
+	ir_libc_fn(ir, 0);
+	ir_libc_fn(ir, 1);
+	d->defer_heads = arena_alloc(ir->arena, sizeof(uint32_t) * ir->fn_count);
+	for (uint32_t f = 0; f < ir->fn_count; f++) d->defer_heads[f] = NO_REG;
+}
+
 void insert_destroyers (Destroyer *d)
 {
 	IR *ir = d->ir;
 
 	if (!d->insert_count) return;
+	setup_defer_stacks(d);
 	uint32_t pos = 0;
 
 	IRBuf b;

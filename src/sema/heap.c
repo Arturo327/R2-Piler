@@ -301,6 +301,12 @@ void check_delete (Sema *s, uint32_t idx)
 	TypeId type = check_expr(s, target);
 	n = s->ast->nodes + idx;
 
+	if (type != TYPE_ERROR && sema_target_is_param(s, target)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + target),
+				"'delete' cannot be applied to a parameter");
+		n->data_type = TYPE_ERROR;
+		return;
+	}
 	if (custom) check_deallocator(s, dealloc, type, idx);
 	if (type != TYPE_ERROR && type != TYPE_NULL
 			&& type_ptr_repr(type) == TYPE_ERROR && type_kind(type) != TK_SLICE)

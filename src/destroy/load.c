@@ -556,6 +556,21 @@ static int handle_store_space (FnState *st, CellRef *c)
 	return 0;
 }
 
+static void move_slice_elem_cells (FnState *st, int32_t oldroot,
+		int32_t root, uint32_t k)
+{
+	if (oldroot < 0 || root < 0 || oldroot == root) return;
+	for (uint32_t i = 0; i < st->ncell; i++) {
+		Cell *cell = st->cells + i;
+
+		if (cell->dead || cell->space != 2
+				|| (int32_t)cell->root != oldroot) continue;
+		cell->root = (uint32_t)root;
+		cell->use_k = k;
+		touch_ident(st, (int32_t)cell->ident, k);
+	}
+}
+
 static int handle_store_local (FnState *st, CellRef *c)
 {
 	int32_t root = (int32_t)c->root;
@@ -568,6 +583,13 @@ static int handle_store_local (FnState *st, CellRef *c)
 
 	if (off == 0 && class_copy_child(st, root, src, k, id)) return 1;
 	if (root >= 0 && off == 0 && cell_space(st, (uint32_t)root, local)) {
+		if (type_kind(st->fn->reg_types[root]) == TK_SLICE
+				&& src < st->nn && st->regs[src].load_root >= 0) {
+			int32_t oroot = st->regs[src].load_root;
+
+			if (find_cell(st, (uint32_t)oroot, 0, 0) < 0)
+				move_slice_elem_cells(st, oroot, root, k);
+		}
 		kill_cell(st, (uint32_t)root, off, k, 0);
 		put_cell(st, &(CellRef){ .root = (uint32_t)root, .off = off, .id = id, .k = k, .space = 0 });
 		if (type_kind(st->fn->reg_types[root]) == TK_SLICE

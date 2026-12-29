@@ -648,6 +648,37 @@ static void apply_ret_none (FnState *st, RetCtx *cx)
 	}
 }
 
+static void install_ret_slice_elems (FnState *st, IRFn *fn, uint32_t slot,
+		uint32_t root, uint32_t k)
+{
+	for (uint32_t e = 0; e < fn->ret_elem_count; e++) {
+		if (fn->ret_elem_slot[e] != slot) continue;
+		int64_t off = fn->ret_elem_off[e];
+		int32_t at = find_cell(st, root, off, 2);
+		int32_t id = at >= 0 ? (int32_t)st->cells[at].ident : -1;
+
+		if (id < 0) id = new_ident(st, IDENT_STACK, k, root);
+		if (id < 0) continue;
+		Ident *p = st->d->idents + id;
+
+		p->owned = 1;
+		p->inited = 1;
+		p->escaped = 0;
+		p->released = 0;
+		p->dropped = 0;
+		p->returned = 0;
+		p->unproven = 0;
+		p->exit_scheduled = 0;
+		p->destroy_sym = fn->ret_elem_destroy[e];
+		p->release_sym = fn->ret_elem_release[e];
+		p->cell_type = fn->ret_elem_type[e];
+		set_alias_of(st, id, -1);
+		put_cell(st, &(CellRef){ .root = root, .off = off, .id = id,
+				.k = k, .space = 2 });
+		touch_ident(st, id, k);
+	}
+}
+
 static void apply_ret_sret (FnState *st, RetCtx *cx)
 {
 	uint32_t sret_reg = cx->sret_reg;
@@ -678,6 +709,7 @@ static void apply_ret_sret (FnState *st, RetCtx *cx)
 
 		ret_cell(st, &rs);
 		ret_struct_fields(st, cx, root, rs.off);
+		install_ret_slice_elems(st, cx->fn, cx->i, root, cx->k);
 	}
 }
 

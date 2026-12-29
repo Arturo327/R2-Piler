@@ -139,6 +139,12 @@ typedef struct IRFn {
 	uint8_t *param_pointee_inferred;
 	uint8_t *ret_cell;
 	const char **ret_cell_release;
+	uint32_t ret_elem_count;
+	uint8_t *ret_elem_slot;
+	int64_t *ret_elem_off;
+	TypeId *ret_elem_type;
+	uint32_t *ret_elem_destroy;
+	const char **ret_elem_release;
 	uint32_t field_rec_count;
 	uint8_t *field_rec_kind;
 	uint32_t *field_rec_slot;

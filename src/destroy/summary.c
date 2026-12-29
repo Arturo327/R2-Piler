@@ -465,6 +465,38 @@ static void write_ret_slot_result (FnState *st, uint32_t i, uint8_t eff, const c
 	*changed |= write_slot_release(st, i, release);
 }
 
+static int write_ret_elems (FnState *st)
+{
+	IRFn *fn = st->fn;
+	SummaryState *sum = &st->sum;
+	int changed = fn->ret_elem_count != sum->relem_n;
+
+	for (uint32_t i = 0; !changed && i < sum->relem_n; i++)
+		if (fn->ret_elem_slot[i] != sum->relem_slot[i]
+				|| fn->ret_elem_off[i] != sum->relem_off[i]
+				|| fn->ret_elem_type[i] != sum->relem_type[i]
+				|| fn->ret_elem_destroy[i] != sum->relem_destroy[i]
+				|| fn->ret_elem_release[i] != sum->relem_release[i])
+			changed = 1;
+	if (!changed) return 0;
+	uint32_t n = sum->relem_n ? sum->relem_n : 1;
+
+	fn->ret_elem_slot = arena_alloc(st->root_arena, n);
+	fn->ret_elem_off = arena_alloc(st->root_arena, sizeof(int64_t) * n);
+	fn->ret_elem_type = arena_alloc(st->root_arena, sizeof(TypeId) * n);
+	fn->ret_elem_destroy = arena_alloc(st->root_arena, sizeof(uint32_t) * n);
+	fn->ret_elem_release = arena_alloc(st->root_arena, sizeof(char *) * n);
+	for (uint32_t i = 0; i < sum->relem_n; i++) {
+		fn->ret_elem_slot[i] = sum->relem_slot[i];
+		fn->ret_elem_off[i] = sum->relem_off[i];
+		fn->ret_elem_type[i] = sum->relem_type[i];
+		fn->ret_elem_destroy[i] = sum->relem_destroy[i];
+		fn->ret_elem_release[i] = sum->relem_release[i];
+	}
+	fn->ret_elem_count = sum->relem_n;
+	return 1;
+}
+
 static int write_ret_effects (FnState *st)
 {
 	IRFn *fn = st->fn;
@@ -496,6 +528,7 @@ static int write_ret_effects (FnState *st)
 		write_ret_destroy_sym(st, i, &changed);
 		write_ret_slot_result(st, i, eff, release, &changed);
 	}
+	changed |= write_ret_elems(st);
 	return changed;
 }
 

@@ -1411,6 +1411,25 @@ static void apply_transfer_install (FnState *st, IRFn *fn, uint32_t i, CellRef *
 	record_transfer(st, c->root, c->off, id);
 }
 
+static void apply_global_transfer (FnState *st, IRFn *fn, uint32_t i,
+		uint32_t reg, uint32_t k)
+{
+	uint32_t gid = st->regs[reg].gref;
+	CellRef c = { .root = reg, .off = fn->field_rec_off[i], .k = k };
+
+	apply_transfer_install(st, fn, i, &c);
+	int32_t at = find_cell(st, c.root, c.off, 0);
+
+	if (at >= 0 && (uint32_t)gid < st->d->ident_count) {
+		c.id = st->cells[at].ident;
+		Ident *p = st->d->idents + c.id;
+
+		p->in_container = 1;
+		p->returned = 1;
+		record_global_elem(st, gid, &c);
+	}
+}
+
 static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)
 {
 	uint32_t reg = NO_REG;
@@ -1422,6 +1441,11 @@ static void apply_one_transfer (FnState *st, IRFn *fn, uint32_t i, uint32_t k)
 	int64_t off;
 	uint32_t root;
 
+	if (st->regs[reg].addr_global && st->regs[reg].gref >= 0
+			&& reg_agg_addr(st, reg)) {
+		apply_global_transfer(st, fn, i, reg, k);
+		return;
+	}
 	if (st->regs[reg].alias >= 0) {
 		root = (uint32_t)st->regs[reg].alias;
 		off = st->regs[reg].alias_off + fn->field_rec_off[i];

@@ -36,6 +36,7 @@ void sema_resolve_types (Sema *s);
 void sema_resolve_types_retry (Sema *s);
 void sema_finalize_types (Sema *s);
 uint32_t sema_wrap_cast (Sema *s, uint32_t child, TypeId to_type);
+int sema_target_is_param (Sema *s, uint32_t idx);
 void check_global_var_init (Sema *s, uint32_t idx);
 
 void record_init_order (Sema *s, uint32_t idx);
@@ -131,6 +132,7 @@ int receiver_is_const (TypeId type);
 void reject_const_receiver (Sema *s, uint32_t use, TypeId type, const char *what);
 TypeId sema_class_operator (Sema *s, uint32_t idx, uint32_t args, uint8_t op, int *handled);
 TypeId sema_class_reverse (Sema *s, uint32_t idx, uint8_t op, int *handled);
+int check_op_instance_types (Sema *s, uint32_t fn_idx, TypeId owner);
 TypeId sema_truth_value (Sema *s, uint32_t idx, TypeId type);
 void check_op_visibility (Sema *s, uint32_t method, uint32_t use);
 void maybe_copy_init (Sema *s, uint32_t idx);

@@ -263,6 +263,16 @@ uint32_t sema_new_node (Sema *s, const ASTNode *node)
 	return idx;
 }
 
+int sema_target_is_param (Sema *s, uint32_t idx)
+{
+	ASTNode *n = s->ast->nodes + idx;
+
+	while (n->type == NODE_CAST && n->child != NO_NODE)
+		n = s->ast->nodes + n->child;
+	if (n->type != NODE_ID || n->sym == NO_SYMBOL) return 0;
+	return s->table.symbols[n->sym].kind == SYMBOL_PARAM;
+}
+
 uint32_t sema_wrap_cast (Sema *s, uint32_t child, TypeId to_type)
 {
 	ASTNode *c = s->ast->nodes + child;

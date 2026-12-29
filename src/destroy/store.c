@@ -472,6 +472,73 @@ static int32_t sret_whole_snap (FnState *st, IRInstr *in)
 	return -1;
 }
 
+static void ret_elem_add (FnState *st, uint32_t slot, int64_t off,
+		TypeId type, uint32_t destroy, const char *release)
+{
+	SummaryState *sum = &st->sum;
+	uint32_t pos = 0;
+
+	while (pos < sum->relem_n) {
+		if (sum->relem_slot[pos] == slot && sum->relem_off[pos] == off) {
+			sum->relem_destroy[pos] = destroy;
+			sum->relem_release[pos] = release;
+			return;
+		}
+		if (sum->relem_slot[pos] > slot
+				|| (sum->relem_slot[pos] == slot && sum->relem_off[pos] < off))
+			break;
+		pos++;
+	}
+	if (sum->relem_n >= FIELD_REC_CAP) return;
+	if (pos < sum->relem_n) {
+		memmove(sum->relem_slot + pos + 1, sum->relem_slot + pos,
+				sum->relem_n - pos);
+		memmove(sum->relem_off + pos + 1, sum->relem_off + pos,
+				sizeof(int64_t) * (sum->relem_n - pos));
+		memmove(sum->relem_type + pos + 1, sum->relem_type + pos,
+				sizeof(TypeId) * (sum->relem_n - pos));
+		memmove(sum->relem_destroy + pos + 1, sum->relem_destroy + pos,
+				sizeof(uint32_t) * (sum->relem_n - pos));
+		memmove(sum->relem_release + pos + 1, sum->relem_release + pos,
+				sizeof(char *) * (sum->relem_n - pos));
+	}
+	sum->relem_slot[pos] = (uint8_t)slot;
+	sum->relem_off[pos] = off;
+	sum->relem_type[pos] = type;
+	sum->relem_destroy[pos] = destroy;
+	sum->relem_release[pos] = release;
+	sum->relem_n++;
+}
+
+static void ret_collect_slice_elems (FnState *st, uint32_t slot, int32_t rid,
+		uint32_t src_reg)
+{
+	TypeId rt = fn_ret_type_at(st->ir, st->fn, slot);
+	Ident *sp;
+	uint32_t root;
+
+	if (type_kind(type_repr(rt)) != TK_SLICE) return;
+	if (rid < 0 || (uint32_t)rid >= st->d->ident_count) return;
+	sp = st->d->idents + rid;
+	if (!sp->owned || sp->borrowed || sp->released || sp->dropped) return;
+	root = sp->root;
+	if (src_reg < st->nn && st->regs[src_reg].load_root >= 0)
+		root = (uint32_t)st->regs[src_reg].load_root;
+	for (uint32_t c = 0; c < st->ncell; c++) {
+		Cell *cell = st->cells + c;
+		Ident *p;
+
+		if (cell->dead || cell->space != 2 || cell->root != root) continue;
+		if (cell->ident >= st->d->ident_count) continue;
+		p = st->d->idents + cell->ident;
+		if (!p->inited || p->destroy_sym == NO_SYMBOL
+				|| p->released || p->dropped) continue;
+		if (type_kind(type_repr(p->cell_type)) != TK_CLASS) continue;
+		ret_elem_add(st, slot, cell->off, type_repr(p->cell_type),
+				p->destroy_sym, p->release_sym);
+	}
+}
+
 static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 {
 	if (!(root == ALIAS_SRET && in->src2 < st->nn)) return;
@@ -484,6 +551,10 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 			if ((int64_t)st->sum.ret_offs[i] != off) continue;
 			int32_t pid = cell_at_value(st, in->src2);
 			if (rid >= 0) ret_track(st, i, rid, did >= 0 && rid == did);
+			int32_t sr = rid;
+			if (sr < 0 && st->regs[in->src2].load_root >= 0)
+				sr = st->root_init[st->regs[in->src2].load_root];
+			if (sr >= 0) ret_collect_slice_elems(st, i, sr, in->src2);
 			if (rid >= 0 && st->sum.ret_borrowed
 					&& st->d->idents[rid].borrowed)
 				st->sum.ret_borrowed[i] = 1;
@@ -1012,19 +1083,33 @@ void record_global_elem (FnState *st, int32_t gid, CellRef *c)
 	uint32_t gi = st->d->idents[gid].root;
 	TypeKind gk = type_kind(type_repr(st->ir->globals[gi].type));
 	Destroyer *d = st->d;
+	int lifo = gk == TK_STRUCT || gk == TK_CLASS;
+	uint32_t pos = d->global_elem_count;
+	uint32_t first = d->global_elem_count;
 
 	if (c->space == 0 && gk == TK_SLICE) return;
-	if (c->space == 0 && gk != TK_STRUCT && gk != TK_ARRAY) return;
+	if (c->space == 0 && gk != TK_STRUCT && gk != TK_ARRAY && gk != TK_CLASS) return;
 	for (uint32_t i = 0; i < d->global_elem_count; i++) {
-		if (d->global_elems[i].global == gi && d->global_elems[i].off == c->off) {
+		if (d->global_elems[i].global != gi) continue;
+		if (first == d->global_elem_count) first = i;
+		if (d->global_elems[i].off == c->off) {
 			d->global_elems[i].ident = c->id;
+			if (!lifo || i == first) return;
+			GlobalElem moved = d->global_elems[i];
+			memmove(d->global_elems + first + 1, d->global_elems + first, sizeof(GlobalElem) * (i - first));
+			d->global_elems[first] = moved;
 			return;
 		}
+		if (!lifo && pos == d->global_elem_count && d->global_elems[i].off < c->off)
+			pos = i;
 	}
+	if (lifo && first != d->global_elem_count) pos = first;
 	if (d->global_elem_count >= d->global_elem_cap) return;
-	d->global_elems[d->global_elem_count].global = gi;
-	d->global_elems[d->global_elem_count].off = c->off;
-	d->global_elems[d->global_elem_count].ident = c->id;
+	if (pos < d->global_elem_count)
+		memmove(d->global_elems + pos + 1, d->global_elems + pos, sizeof(GlobalElem) * (d->global_elem_count - pos));
+	d->global_elems[pos].global = gi;
+	d->global_elems[pos].off = c->off;
+	d->global_elems[pos].ident = c->id;
 	d->global_elem_count++;
 }
 
@@ -1108,7 +1193,7 @@ static int global_is_aggregate (FnState *st, int32_t gid)
 
 	if (gi >= st->ir->global_count) return 0;
 	TypeKind k = type_kind(type_repr(st->ir->globals[gi].type));
-	return k == TK_STRUCT || k == TK_ARRAY || k == TK_SLICE;
+	return k == TK_STRUCT || k == TK_ARRAY || k == TK_SLICE || k == TK_CLASS;
 }
 
 static void global_elem_remove (Destroyer *d, uint32_t gi, int64_t off)
@@ -1116,7 +1201,8 @@ static void global_elem_remove (Destroyer *d, uint32_t gi, int64_t off)
 	for (uint32_t i = 0; i < d->global_elem_count; i++) {
 		if (d->global_elems[i].global != gi || d->global_elems[i].off != off)
 			continue;
-		d->global_elems[i] = d->global_elems[d->global_elem_count - 1];
+		memmove(d->global_elems + i, d->global_elems + i + 1,
+				sizeof(GlobalElem) * (d->global_elem_count - i - 1));
 		d->global_elem_count--;
 		return;
 	}

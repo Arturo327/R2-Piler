@@ -65,6 +65,11 @@ static int drop_target (Sema *s, uint32_t idx, uint32_t *target, TypeId *cls, in
 	int is_ptr = 0;
 
 	if (type == TYPE_ERROR) return 0;
+	if (sema_target_is_param(s, t)) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
+				"the target of 'drop' cannot be a parameter");
+		return 0;
+	}
 	if (target_const(type)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"the target of 'drop' cannot be const");

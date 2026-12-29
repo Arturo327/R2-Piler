@@ -1,0 +1,10 @@
+tests/sema/238_defer_field_errors_src.r2:10:16: ERROR: a 'defer (c)' body cannot assign to 'c'
+     10 |         defer (c) c.x = 2;
+        |                       ^
+tests/sema/238_defer_field_errors_src.r2:11:16: ERROR: a 'defer (c)' body cannot assign to 'c'
+     11 |         defer (c) c.x += 1;
+        |                       ^~
+tests/sema/238_defer_field_errors_src.r2:12:15: ERROR: a 'defer (c)' body cannot assign to 'c'
+     12 |         defer (c) c.x++;
+        |                      ^~
+3 errors, 0 warnings

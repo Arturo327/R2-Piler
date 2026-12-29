@@ -14,7 +14,7 @@ fn make_ptr (flag : i64) : ptr C {
 
 fn make_val (flag : i64) : C {
 	var c : C = C(5);
-	if (flag != 0) { defer (c) c.x = c.x; }
+	if (flag != 0) { defer (c) { if (c.x == 0) { } } }
 	return c;
 }
 

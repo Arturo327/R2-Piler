@@ -9,7 +9,8 @@ fn maybe_free (p : ptr i64, flag : i64) : void {
 	if (flag != 0) { core::free(p); }
 }
 fn maybe_drop (p : ptr C, flag : i64) : void {
-	if (flag != 0) { drop p; }
+	var _q : ptr C = p;
+	if (flag != 0) { drop _q; }
 }
 pub fn main () : i64 {
 	maybe_free(NULL, 0);
