@@ -1,12 +1,14 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "error/error.h"
 
 #define COL_RED "\033[1;31m"
 #define COL_PUR "\033[1;35m"
+#define COL_CYAN "\033[1;36m"
 #define COL_RESET "\033[0m"
 #define TAB_WIDTH 8
 
@@ -28,6 +30,16 @@ void error_init (ErrorReporter *er, const char *file, char *src, Arena *arena)
 	er->warn_count = 0;
 	er->line_starts = NULL;
 	er->line_count = 0;
+	er->diag_allow = NULL;
+	er->diag_after = NULL;
+	er->diag_ctx = NULL;
+}
+
+void error_set_hooks (ErrorReporter *er, int (*allow)(void *ctx, ErrorLevel level, const char *file, ErrorLoc loc, const char *msg), void (*after)(void *ctx, ErrorLevel level), void *ctx)
+{
+	er->diag_allow = allow;
+	er->diag_after = after;
+	er->diag_ctx = ctx;
 }
 
 void error_source_stats (const char *src, size_t *lines, size_t *longest)
@@ -75,6 +87,10 @@ static const char *level_str (ErrorLevel level, char **col)
 	if (level == ERR_WARNING) {
 		*col = colors_on() ? COL_PUR : "";
 		return colors_on() ? COL_PUR "WARNING" COL_RESET : "WARNING";
+	}
+	if (level == ERR_NOTE) {
+		*col = colors_on() ? COL_CYAN : "";
+		return colors_on() ? COL_CYAN "note" COL_RESET : "note";
 	}
 
 	*col = colors_on() ? COL_RED : "";
@@ -197,20 +213,67 @@ static void print_context (ErrorReporter *er, ErrorLoc loc, const char *color)
 	print_caret(vis_start, vis_end - vis_start, color);
 }
 
-void error_report (ErrorReporter *er, ErrorLevel level, ErrorLoc loc, const char *fmt, ...)
+static char *format_message (ErrorReporter *er, const char *fmt, va_list ap)
+{
+	va_list copy;
+	int n;
+
+	va_copy(copy, ap);
+	n = vsnprintf(NULL, 0, fmt, copy);
+	va_end(copy);
+	if (n < 0) n = 0;
+	char *msg = arena_alloc(er->arena, (size_t)n + 1);
+	vsnprintf(msg, (size_t)n + 1, fmt, ap);
+	return msg;
+}
+
+static void error_vreport (ErrorReporter *er, ErrorLevel level, ErrorLoc loc, const char *fmt, va_list ap)
 {
 	char *color;
+	char *msg = format_message(er, fmt, ap);
+
+	if (level == ERR_WARNING && er->diag_allow
+			&& !er->diag_allow(er->diag_ctx, level, er->file, loc, msg))
+		return;
+	fprintf(stderr, "%s:%d:%d: %s: %s\n", er->file, loc.line, loc.col, level_str(level, &color), msg);
+	print_context(er, loc, color);
+	if (level == ERR_ERROR) er->err_count++;
+	else if (level == ERR_WARNING) er->warn_count++;
+	if (level != ERR_NOTE && er->diag_after) er->diag_after(er->diag_ctx, level);
+}
+
+void error_report (ErrorReporter *er, ErrorLevel level, ErrorLoc loc, const char *fmt, ...)
+{
 	va_list ap;
 
-	fprintf(stderr, "%s:%d:%d: %s: ", er->file, loc.line, loc.col, level_str(level, &color));
+	va_start(ap, fmt);
+	error_vreport(er, level, loc, fmt, ap);
+	va_end(ap);
+}
+
+void error_report_src (ErrorReporter *er, const ErrorSrc *src, ErrorLevel level, ErrorLoc loc, const char *fmt, ...)
+{
+	const char *s_file = er->file;
+	char *s_src = er->src;
+	char **s_lines = er->line_starts;
+	int s_count = er->line_count;
+	int switched = src && src->src;
+
+	if (switched) {
+		er->file = src->file ? src->file : "";
+		er->src = src->src;
+		er->line_starts = NULL;
+		er->line_count = 0;
+	}
+	va_list ap;
 
 	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
+	error_vreport(er, level, loc, fmt, ap);
 	va_end(ap);
-	fprintf(stderr, "\n");
-
-	print_context(er, loc, color);
-
-	if (level == ERR_ERROR) er->err_count++;
-	else er->warn_count++;
+	if (switched) {
+		er->file = s_file;
+		er->src = s_src;
+		er->line_starts = s_lines;
+		er->line_count = s_count;
+	}
 }

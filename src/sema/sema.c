@@ -100,6 +100,7 @@ void sema_init (Sema *s, Arena *arena, AST *ast, ErrorReporter *err)
 	s->type_deferred = 0;
 	init_import_state(s);
 	symtab_init(&s->table, arena);
+	error_set_hooks(s->err, tmpl_diag_allow, tmpl_diag_after, s);
 }
 
 void sema_add_import_link (Sema *s, uint32_t node, const char *sym)

@@ -544,7 +544,7 @@ static char *tok_copy (Arena *a, const char *tok, size_t len)
 	return out;
 }
 
-static int load_inst_line (ImportLoader *l, const char *line, const char *end, uint32_t use)
+static int load_inst_line (ImportLoader *l, uint32_t module_idx, const char *line, const char *end, uint32_t use)
 {
 	Compiler *c = l->c;
 	const char *p = line;
@@ -555,9 +555,7 @@ static int load_inst_line (ImportLoader *l, const char *line, const char *end, u
 	const char *mod, *hash, *link, *hex;
 	size_t ml, hl, ll, xl;
 
-	if (!read_tok(&p, end, &mod, &ml) || !read_tok(&p, end, &hash, &hl)
-			|| !read_tok(&p, end, &link, &ll)
-			|| !read_tok(&p, end, &hex, &xl)) {
+	if (!read_tok(&p, end, &mod, &ml) || !read_tok(&p, end, &hash, &hl) || !read_tok(&p, end, &link, &ll) || !read_tok(&p, end, &hex, &xl)) {
 		fprintf(stderr, "Error: invalid template instance record\n");
 		return 1;
 	}
@@ -570,9 +568,10 @@ static int load_inst_line (ImportLoader *l, const char *line, const char *end, u
 	char *lcopy = tok_copy(&c->arena, link, ll);
 	Sema *s = &c->sema;
 
-	if (!tmpl_find_instance(s, mcopy, hcopy, akey)
-			&& s->instance_count >= 256) {
-		error_report(&c->err, ERR_ERROR, node_loc(c->parser.ast.nodes + use), "too many template instantiations (max 256)");
+	if (!tmpl_find_instance(s, mcopy, hcopy, akey) && s->instance_count >= 256) {
+		ImportModule *imod = c->sema.modules + module_idx;
+
+		error_report(&c->err, ERR_ERROR, node_loc(c->parser.ast.nodes + use), "too many template instantiations (max 256) while importing module '%.*s'", (int)imod->name_len, imod->name);
 		return 1;
 	}
 	tmpl_register_import_instance(s, mcopy, hcopy, akey, lcopy);
@@ -601,7 +600,7 @@ int import_load_templates (ImportLoader *l, uint32_t module_idx, const char *src
 			if (len >= 13 && memmem(p, len, "begin", 5)) active = 1;
 			if (len >= 3 && memmem(p, len, "end", 3)) active = 0;
 		} else if (line_prefix(p, len, "// r2i-inst: ")) {
-			if (load_inst_line(l, p, end, use)) {
+			if (load_inst_line(l, module_idx, p, end, use)) {
 				l->failed = 1;
 				return 1;
 			}

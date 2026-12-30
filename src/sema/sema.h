@@ -76,6 +76,21 @@ typedef struct TmplInstance {
 	uint8_t is_public;
 } TmplInstance;
 
+typedef struct TmplFrame {
+	char *name;
+	const char *file;
+	char *src;
+	ErrorLoc loc;
+} TmplFrame;
+
+typedef struct WarnSeen {
+	char *file;
+	int line;
+	int col;
+	int len;
+	char *msg;
+} WarnSeen;
+
 struct CImport;
 
 typedef struct Sema {
@@ -196,6 +211,12 @@ typedef struct Sema {
 	const char *mod_mangle;
 	uint32_t sym_floor;
 	uint8_t hide_locals;
+	TmplFrame *tmpl_frames;
+	uint32_t tmpl_frame_count;
+	uint32_t tmpl_frame_cap;
+	WarnSeen *warn_seen;
+	uint32_t warn_seen_count;
+	uint32_t warn_seen_cap;
 } Sema;
 
 void sema_init (Sema *sema, Arena *arena, AST *ast, ErrorReporter *err);

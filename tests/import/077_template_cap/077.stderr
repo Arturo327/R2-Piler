@@ -1,0 +1,55 @@
+app.r2:3:12: ERROR: too many template instantiations (max 256): cannot instantiate 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...'
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: in instantiation of 'chain<ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr...' requested here
+      3 |     return chain(p);
+        |            ^~~~~
+app.r2:3:12: note: ... (240 more instantiations)
+      3 |     return chain(p);
+        |            ^~~~~
+1 error, 0 warnings

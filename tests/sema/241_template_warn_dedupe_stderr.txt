@@ -1,0 +1,7 @@
+tests/sema/241_template_warn_dedupe_src.r2:2:9: WARNING: unused variable 'unused'
+      2 |     var unused : i64 = 0;
+        |         ^~~~~~
+tests/sema/241_template_warn_dedupe_src.r2:7:19: note: in instantiation of 'f<i32>' requested here
+      7 |     var a : i64 = f<i32>(1);
+        |                   ^
+0 errors, 1 warning

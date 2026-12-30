@@ -13,6 +13,12 @@ tests/sema/215_overload_err_src.r2:12:9: ERROR: ambiguous call to overloaded 'am
 tests/sema/215_overload_err_src.r2:12:18: ERROR: no overload of 'nope' matches the arguments
      12 |         return amb(1) + nope(s);
         |                         ^~~~
+tests/sema/215_overload_err_src.r2:5:4: note: candidate 'nope(ptr i64) : i64' rejected: argument 1 has type 'ptr i8', expected 'ptr i64'
+      5 | fn nope (x : ptr i64) : i64 { return 0; }
+        |    ^~~~
+tests/sema/215_overload_err_src.r2:4:4: note: candidate 'nope(i64) : i64' rejected: argument 1 has type 'ptr i8', expected 'i64'
+      4 | fn nope (x : i64) : i64 { return x; }
+        |    ^~~~
 tests/sema/215_overload_err_src.r2:11:6: WARNING: unused variable 'bad'
      11 |         var bad = amb;
         |             ^~~

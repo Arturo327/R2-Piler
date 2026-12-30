@@ -1,0 +1,26 @@
+struct S [1:8] depth=0 size=8 align=8
+  field a type=i64 offset=0
+class C [8:7] depth=0 size=8 align=8
+  field v type=i64 offset=0
+fn take [3:8] depth=0 type=i64
+fn take [4:8] depth=0 type=error
+fn make [5:8] depth=0 type=i64
+fn make [6:8] depth=0 type=error
+fn C::init [10:5] depth=0 type=void
+fn C::init [11:5] depth=0 type=error
+fn C::m [12:8] depth=0 type=i64
+fn C::m [13:8] depth=0 type=error
+fn main [16:8] depth=0 type=i64
+param x [3:14] depth=1 type=i64
+param x [5:14] depth=1 type=i64
+param self [10:11] depth=1 type=ptr C
+param x [10:17] depth=1 type=i64
+param self [12:11] depth=1 type=ptr C
+param x [12:17] depth=1 type=i64
+var s [17:9] depth=1 type=S
+var c [18:9] depth=1 type=C
+var _a [19:9] depth=1 type=i64
+var _b [20:9] depth=1 type=i64
+var _d [21:9] depth=1 type=i64
+var _e [22:9] depth=1 type=i64
+var _f [23:9] depth=1 type=C

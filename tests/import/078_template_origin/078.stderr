@@ -1,0 +1,13 @@
+lib.r2:1:35: ERROR: 'x' is not an array or a slice
+      1 | pub fn bad<T>(x : T) : T { return x.nope; }
+        |                                   ^
+app.r2:4:12: note: in instantiation of 'bad<i32>' requested here
+      4 |     return lib::bad<i32>(1) as i64;
+        |            ^~~~~~~~
+lib.r2:1:15: WARNING: unused parameter 'x'
+      1 | pub fn bad<T>(x : T) : T { return x.nope; }
+        |               ^
+app.r2:4:12: note: in instantiation of 'bad<i32>' requested here
+      4 |     return lib::bad<i32>(1) as i64;
+        |            ^~~~~~~~
+1 error, 1 warning

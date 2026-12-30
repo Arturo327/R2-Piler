@@ -93,6 +93,10 @@ Fíjate en tres ideas que se repiten en todo el lenguaje:
   el texto exacto que emite el compilador.
 - **Si un ejemplo no compila**: el texto que lo acompaña dice por qué. Los
   ejemplos marcados como «no vale» o «error» son intencionadamente inválidos.
+- Además de `ERROR:` y `WARNING:`, el compilador emite líneas `note:` con contexto adicional
+  de un error o aviso (por ejemplo, la traza de una instanciación de plantilla, el punto 8.5,
+  o el motivo del rechazo de una candidata sobrecargada, el punto 8.3). Una línea `note:` no
+  cuenta como error ni como aviso y no afecta a `-F`/`--werror`.
 
 ### 1.3 Mapa del lenguaje
 
@@ -2885,6 +2889,37 @@ pub fn main () : i64
   - En métodos, `p.m(...)` prefiere el candidato con `self` y `C::m(...)`/`m(...)` el asociado.
   - Si aún empatan: `ambiguous call to overloaded 'f'`. Si ninguno encaja:
     `no overload of 'f' matches the arguments`.
+- **Diagnóstico sin candidata viable**:
+  - Con varias candidatas (concretas o plantillas) y ninguna viable, detrás de
+    `no overload of 'f' matches the arguments` (o del error de operador/inicializador) se
+    emite una línea `note:` por cada candidata distinta, en su declaración, con el motivo del
+    rechazo (`candidate '<firma>' rejected: <motivo>`).
+  - Motivo de aridad: `note: candidate 'f(i64) : i64' rejected: wrong number of arguments (got 1, expected 2)`;
+    con defaults o variádicas se usa `too few arguments (got N, expected at least M)` o
+    `too many arguments (got N, expected at most M)`.
+  - Motivo de argumento: `note: candidate 'f(i64) : i64' rejected: argument 1 has type 'f64', expected 'i64'`;
+    para un `&T` el esperado se escribe `&T`, y si el argumento no tiene tipo comprobable se
+    usa `argument 1 does not match parameter type '<tipo>'`.
+  - Argumento con nombre desconocido o repetido: `unknown named argument 'x'` y
+    `argument for parameter 'x' is given more than once`. Spread inválido:
+    `spread argument does not match parameter type '<tipo>'` o
+    `spread argument is not valid for this candidate`.
+  - En plantillas también aparecen `cannot infer template argument 'T'`,
+    `wrong number of template arguments (got N, expected M)`,
+    `type 'S' does not satisfy constraint '+'` (con varias restricciones del mismo tipo:
+    `does not satisfy constraints 'class', 'init'`; tipos distintos se separan con `; `),
+    `cannot instantiate template with these arguments` y `arguments do not match`.
+  - Las candidatas de método, `op` e `init` usan la misma forma en su declaración:
+    `candidate 'C::m(i64) : i64' rejected: ...`, `candidate 'C::op +(i32) : C' rejected: ...`
+    y `candidate 'C::init(i64)' rejected: ...`; el error principal es el del punto 8.3 o
+    `no overload of operator '+' matches the arguments` /
+    `no overload of the initializer of class 'C' matches the arguments`.
+  - Cada línea `note:` muestra su propio fichero, línea, columna y fragmento de código; no
+    cuenta como error ni como aviso (el punto 1.2). Las declaraciones de plantillas importadas
+    usan su fichero original (el punto 8.5).
+  - Con una **única** candidata que falla no se usa `no overload ...` + nota: se conserva el
+    error específico de conversión, de inferencia (`cannot infer template argument ...`) o de
+    restricción (`type 'S' does not satisfy constraint ...`).
 - Los argumentos con nombre y el spread (el punto 8) siguen sus reglas sobre el candidato
   elegido. Los argumentos se comprueban y evalúan una sola vez; un argumento que es a su vez un
   nombre sobrecargado se resuelve con el tipo del parámetro del candidato.
@@ -3028,8 +3063,9 @@ pub fn main () : i64 {
   - Un método `virtual` no puede ser plantilla: `a virtual method cannot be a template`.
 - Una plantilla **sin instanciar** solo se analiza sintácticamente: su cuerpo no se comprueba
   y, si es privada y no se usa, avisa `unused function 'nombre'` como cualquier función. Los
-  errores del cuerpo aparecen al instanciar, en la línea del cuerpo original; los avisos del
-  cuerpo se repiten una vez por instancia.
+  errores del cuerpo aparecen al instanciar, en la línea del cuerpo original; cada aviso del
+  cuerpo se emite una sola vez por ubicación de origen y mensaje, con la traza de la primera
+  instancia que lo pidió, y no se repite en las demás instancias.
 - Las referencias privadas del módulo de una plantilla (funciones, variables, tipos,
   métodos) se resuelven en el contexto del módulo que la declara, aunque la instanciación
   ocurra en otro módulo (el punto 9.2).
@@ -3103,14 +3139,27 @@ pub fn main () : i64 {
 - La selección entre varios candidatos sigue las reglas de sobrecarga del punto 8.3; si no
   hay candidato viable se informa del fallo de restricción o de inferencia, o de
   `no overload of 'f' matches the arguments`, y si empate persiste,
-  `ambiguous call to overloaded 'f'`.
+  `ambiguous call to overloaded 'f'`. Con una sola candidata se conserva el error específico;
+  con varias se emite `no overload of 'f' matches the arguments` y una nota por candidata con
+  el motivo (el punto 8.3).
+- **Traza de instanciación**: todo error emitido durante la comprobación de una instancia va
+  seguido de una línea `note: in instantiation of 'f<i32>' requested here` por cada
+  instanciación activa, de la más interna a la llamada original, cada una con la ubicación y
+  el fragmento de la petición. Se muestran como máximo 16 niveles y, si hay más, se añade
+  `note: ... (N more instantiations)`. Las instrucciones de la traza usan el fichero original
+  de la plantilla (el punto 9.2) y son líneas `note:` (el punto 1.2), también para la traza
+  que acompaña a un aviso.
 - Cada tupla distinta de tipos concretos produce **una instancia** propia de la función,
   método, `init` u operador, con su propio código y sus propios `static` locales (un contador
   estático de `contador<i32>()` no se comparte con `contador<i64>()`). Una llamada recursiva
   con la misma tupla reutiliza la instancia ya creada.
 - Hay un tope de **256 instancias distintas** en total, contando las de plantillas públicas
-  ya instanciadas por módulos importados; la llamada que lo supera da
-  `too many template instantiations (max 256)`.
+  ya instanciadas por módulos importados. La llamada que lo supera emite el error con el
+  prefijo `too many template instantiations (max 256)`; el texto completo es
+  `too many template instantiations (max 256): cannot instantiate 'f<i32>'` en la posición que
+  pide la instancia, seguido de la cadena de instanciaciones activas. Al cargar una interfaz
+  importada que supera el tope, el error es
+  `too many template instantiations (max 256) while importing module 'lib'`.
 - En módulos, las plantillas `pub` forman parte de la interfaz pública: el importador puede
   instanciarlas para tipos nuevos y reutiliza las instancias públicas que ya trae la interfaz
   del módulo origen. Las dependencias privadas usadas por una plantilla pública se incluyen

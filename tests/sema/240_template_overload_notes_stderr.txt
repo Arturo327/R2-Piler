@@ -1,0 +1,46 @@
+tests/sema/240_template_overload_notes_src.r2:19:20: ERROR: no overload of 'take' matches the arguments
+     19 |     var _a : i64 = take(1.5);
+        |                    ^~~~
+tests/sema/240_template_overload_notes_src.r2:4:8: note: candidate 'take<T: +>(T, T) : T' rejected: wrong number of arguments (got 1, expected 2)
+      4 | pub fn take<T: +>(x : T, y : T) : T { return x + y; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:3:8: note: candidate 'take(i64) : i64' rejected: argument 1 has type 'f64', expected 'i64'
+      3 | pub fn take (x : i64) : i64 { return x; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:20:20: ERROR: no overload of 'take' matches the arguments
+     20 |     var _b : i64 = take(s, s);
+        |                    ^~~~
+tests/sema/240_template_overload_notes_src.r2:4:8: note: candidate 'take<T: +>(T, T) : T' rejected: type 'S' does not satisfy constraint '+'
+      4 | pub fn take<T: +>(x : T, y : T) : T { return x + y; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:3:8: note: candidate 'take(i64) : i64' rejected: argument 1 has type 'S', expected 'i64'
+      3 | pub fn take (x : i64) : i64 { return x; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:21:20: ERROR: no overload of 'make' matches the arguments
+     21 |     var _d : i64 = make();
+        |                    ^~~~
+tests/sema/240_template_overload_notes_src.r2:6:8: note: candidate 'make<T>() : T' rejected: cannot infer template argument 'T'
+      6 | pub fn make<T>() : T { var x : T; return x; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:5:8: note: candidate 'make(i64) : i64' rejected: wrong number of arguments (got 0, expected 1)
+      5 | pub fn make (x : i64) : i64 { return x; }
+        |        ^~~~
+tests/sema/240_template_overload_notes_src.r2:22:21: ERROR: no overload of 'm' matches the arguments
+     22 |     var _e : i64 = c.m(1.5);
+        |                     ^
+tests/sema/240_template_overload_notes_src.r2:12:8: note: candidate 'C::m(i64) : i64' rejected: argument 1 has type 'f64', expected 'i64'
+     12 |     fn m (self, x : i64) : i64 { return x + self.v; }
+        |        ^
+tests/sema/240_template_overload_notes_src.r2:13:8: note: candidate 'C::m<T: +>(T, T) : T' rejected: wrong number of arguments (got 1, expected 2)
+     13 |     fn m<T: +>(self, x : T, y : T) : T { return x + y; }
+        |        ^
+tests/sema/240_template_overload_notes_src.r2:23:18: ERROR: no overload of the initializer of class 'C' matches the arguments
+     23 |     var _f : C = C(1.5);
+        |                  ^
+tests/sema/240_template_overload_notes_src.r2:10:5: note: candidate 'C::init(i64)' rejected: argument 1 has type 'f64', expected 'i64'
+     10 |     init (self, x : i64) { self.v = x; }
+        |     ^~~~
+tests/sema/240_template_overload_notes_src.r2:11:5: note: candidate 'C::init<T: +>(T, T)' rejected: wrong number of arguments (got 1, expected 2)
+     11 |     init<T: +>(self, x : T, y : T) { self.v = x as i64; }
+        |     ^~~~
+5 errors, 0 warnings

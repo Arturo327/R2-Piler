@@ -3,6 +3,8 @@
 #include "sema/tmpl.h"
 #include "sema/overload.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef struct FnCand {
@@ -38,6 +40,25 @@ typedef struct MapResult {
 	uint32_t defaults;
 	int variadic;
 } MapResult;
+
+typedef struct MapFailure {
+	int kind;
+	int ref;
+	uint32_t arg;
+	TypeId got;
+	TypeId want;
+	const char *name;
+	uint16_t name_len;
+} MapFailure;
+
+enum {
+	MAP_FAIL_NONE = 0,
+	MAP_FAIL_ARITY,
+	MAP_FAIL_NAMED,
+	MAP_FAIL_DUP,
+	MAP_FAIL_SPREAD,
+	MAP_FAIL_ARG
+};
 
 typedef struct MapView {
 	const CallShape *sh;
@@ -80,6 +101,7 @@ typedef struct MapCtx {
 	uint32_t cost;
 	uint32_t defaults;
 	int variadic;
+	MapFailure *fail;
 } MapCtx;
 
 int fn_overloadable (Sema *s, uint32_t decl)
@@ -480,47 +502,109 @@ static int spread_score (Sema *s, const CallArg *a, const FnParams *p)
 	return sema_array_slice_compat(a->type, slice) ? 2 : -1;
 }
 
+static int map_fail_arg (MapCtx *m, const CallArg *a, uint32_t i, TypeId want, int ref)
+{
+	if (m->fail) {
+		m->fail->kind = MAP_FAIL_ARG;
+		m->fail->ref = ref;
+		m->fail->arg = i;
+		m->fail->got = a->type;
+		m->fail->want = want;
+	}
+	return 0;
+}
+
+static void map_fail_named (MapCtx *m, int kind, const CallArg *a, uint32_t i)
+{
+	if (!m->fail) return;
+	m->fail->kind = kind;
+	m->fail->arg = i;
+	m->fail->name = a->name;
+	m->fail->name_len = a->name_len;
+}
+
+static void map_fail_kind (MapCtx *m, int kind, uint32_t i)
+{
+	if (!m->fail) return;
+	m->fail->kind = kind;
+	m->fail->arg = i;
+}
+
 static int map_named (MapCtx *m, const CallArg *a, uint32_t i)
 {
-	if (m->p->typed_vararg || m->p->c_vararg) return 0;
+	if (m->p->typed_vararg || m->p->c_vararg) {
+		map_fail_kind(m, MAP_FAIL_ARITY, i);
+		return 0;
+	}
 	uint32_t pi = param_named(m->s, m->p, a->name, a->name_len);
-	if (pi == NO_NODE || m->claimed[pi]) return 0;
+	if (pi == NO_NODE) {
+		map_fail_named(m, MAP_FAIL_NAMED, a, i);
+		return 0;
+	}
+	if (m->claimed[pi]) {
+		map_fail_named(m, MAP_FAIL_DUP, a, i);
+		return 0;
+	}
 	m->claimed[pi] = 1;
 	m->map[i].param = pi;
-	int score = arg_param_score(m->s, a, m->s->ast->nodes + m->p->nodes[pi]);
-	if (score < 0) return 0;
+	ASTNode *pn = m->s->ast->nodes + m->p->nodes[pi];
+	int score = arg_param_score(m->s, a, pn);
+	if (score < 0) return map_fail_arg(m, a, i, pn->data_type, (pn->flags & NODE_FLAG_REF_LOWERED) != 0);
 	m->cost += (uint32_t)score;
 	return 1;
 }
 
 static int map_spread (MapCtx *m, const CallArg *a, uint32_t i)
 {
-	if (!m->p->typed_vararg || i + 1 != m->sh->count) return 0;
+	if (!m->p->typed_vararg || i + 1 != m->sh->count) {
+		map_fail_kind(m, MAP_FAIL_SPREAD, i);
+		return 0;
+	}
 	int score = spread_score(m->s, a, m->p);
-	if (score < 0) return 0;
+	if (score < 0) {
+		TypeId slice = m->s->ast->nodes[m->p->nodes[m->p->count - 1]].data_type;
+
+		map_fail_kind(m, MAP_FAIL_SPREAD, i);
+		if (m->fail) m->fail->want = slice;
+		return 0;
+	}
 	m->cost += (uint32_t)score;
 	m->variadic = 1;
 	m->map[i].extra = 1;
 	return 1;
 }
 
+static int map_positional_param (MapCtx *m, const CallArg *a, uint32_t i)
+{
+	uint32_t pi = m->pos++;
+
+	if (m->claimed[pi]) {
+		map_fail_kind(m, MAP_FAIL_ARITY, i);
+		return 0;
+	}
+	m->claimed[pi] = 1;
+	m->map[i].param = pi;
+	ASTNode *pn = m->s->ast->nodes + m->p->nodes[pi];
+	int score = arg_param_score(m->s, a, pn);
+	if (score < 0) return map_fail_arg(m, a, i, pn->data_type, (pn->flags & NODE_FLAG_REF_LOWERED) != 0);
+	m->cost += (uint32_t)score;
+	return 1;
+}
+
 static int map_positional (MapCtx *m, const CallArg *a, uint32_t i)
 {
-	if (m->pos < m->p->fixed) {
-		uint32_t pi = m->pos++;
-
-		if (m->claimed[pi]) return 0;
-		m->claimed[pi] = 1;
-		m->map[i].param = pi;
-		int score = arg_param_score(m->s, a, m->s->ast->nodes + m->p->nodes[pi]);
-		if (score < 0) return 0;
-		m->cost += (uint32_t)score;
-		return 1;
-	}
+	if (m->pos < m->p->fixed) return map_positional_param(m, a, i);
 	if (m->p->c_vararg) return 1;
-	if (!m->p->typed_vararg) return 0;
+	if (!m->p->typed_vararg) {
+		map_fail_kind(m, MAP_FAIL_ARITY, i);
+		return 0;
+	}
 	int score = typed_extra_score(m->s, a, m->p);
-	if (score < 0) return 0;
+	if (score < 0) {
+		TypeId slice = m->s->ast->nodes[m->p->nodes[m->p->count - 1]].data_type;
+
+		return map_fail_arg(m, a, i, types[slice].base, 0);
+	}
 	m->cost += (uint32_t)score;
 	m->variadic = 1;
 	m->map[i].extra = 1;
@@ -536,10 +620,11 @@ static int map_arg (MapCtx *m, uint32_t i)
 	return map_positional(m, a, i);
 }
 
-static int map_candidate (Sema *s, const FnParams *p, const CallShape *sh, ArgMap *map, MapResult *res)
+static int map_candidate_ex (Sema *s, const FnParams *p, const CallShape *sh, ArgMap *map, MapResult *res, MapFailure *fail)
 {
-	MapCtx m = { s, p, sh, map, NULL, 0, 0, 0, 0 };
+	MapCtx m = { s, p, sh, map, NULL, 0, 0, 0, 0, fail };
 
+	if (fail) memset(fail, 0, sizeof(*fail));
 	m.claimed = arena_alloc(s->arena, p->count ? p->count : 1);
 	memset(m.claimed, 0, p->count);
 	if (p->implicit_self) {
@@ -547,17 +632,267 @@ static int map_candidate (Sema *s, const FnParams *p, const CallShape *sh, ArgMa
 		m.claimed[0] = 1;
 		m.pos = 1;
 	}
-	for (uint32_t i = 0; i < sh->count; i++)
-		if (!map_arg(&m, i)) return 0;
+	for (uint32_t i = 0; i < sh->count; i++) {
+		if (map_arg(&m, i)) continue;
+		if (fail && fail->kind == MAP_FAIL_NONE) {
+			fail->kind = MAP_FAIL_ARITY;
+			fail->arg = i;
+		}
+		return 0;
+	}
 	for (uint32_t i = 0; i < p->fixed; i++) {
 		if (m.claimed[i]) continue;
 		if (s->ast->nodes[p->nodes[i]].child != NO_NODE) { m.defaults++; continue; }
+		if (fail) {
+			fail->kind = MAP_FAIL_ARITY;
+			fail->arg = sh->count;
+		}
 		return 0;
 	}
 	res->cost = m.cost;
 	res->defaults = m.defaults;
 	res->variadic = m.variadic;
 	return 1;
+}
+
+static inline int map_candidate (Sema *s, const FnParams *p, const CallShape *sh, ArgMap *map, MapResult *res)
+{
+	return map_candidate_ex(s, p, sh, map, res, NULL);
+}
+
+static char *vformat_alloc (Arena *a, const char *fmt, va_list ap)
+{
+	va_list copy;
+	int n;
+
+	va_copy(copy, ap);
+	n = vsnprintf(NULL, 0, fmt, copy);
+	va_end(copy);
+	if (n < 0) n = 0;
+	char *out = arena_alloc(a, (size_t)n + 1);
+	vsnprintf(out, (size_t)n + 1, fmt, ap);
+	return out;
+}
+
+static char *format_alloc (Arena *a, const char *fmt, ...)
+{
+	va_list ap;
+	char *out;
+
+	va_start(ap, fmt);
+	out = vformat_alloc(a, fmt, ap);
+	va_end(ap);
+	return out;
+}
+
+static void cand_note (Sema *s, uint32_t decl, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	char *reason = vformat_alloc(s->arena, fmt, ap);
+	va_end(ap);
+	const char *label = tmpl_decl_label(s, decl);
+	char *msg = format_alloc(s->arena, "candidate '%s' rejected: %s", label, reason);
+	ErrorSrc src = { s->err->file, s->err->src };
+	TmplInfo *info = tmpl_find_info(s, decl);
+
+	if (info && info->origin_src && info->origin_file) {
+		src.file = info->origin_file;
+		src.src = info->origin_src;
+	}
+	error_report_src(s->err, &src, ERR_NOTE, node_loc(s->ast->nodes + decl), "%s", msg);
+}
+
+static void fn_arity_range (Sema *s, const FnParams *p, uint32_t *min, uint32_t *max)
+{
+	uint32_t start = p->implicit_self ? 1 : 0;
+	uint32_t lo = 0;
+
+	for (uint32_t i = start; i < p->fixed; i++)
+		if (s->ast->nodes[p->nodes[i]].child == NO_NODE) lo++;
+	*min = lo;
+	*max = (p->c_vararg || p->typed_vararg) ? UINT32_MAX : p->fixed - start;
+}
+
+static char *arity_reason (Sema *s, uint32_t got, uint32_t min, uint32_t max)
+{
+	if (min == max)
+		return format_alloc(s->arena, "wrong number of arguments (got %u, expected %u)", got, min);
+	if (got < min)
+		return format_alloc(s->arena, "too few arguments (got %u, expected at least %u)", got, min);
+	return format_alloc(s->arena, "too many arguments (got %u, expected at most %u)", got, max);
+}
+
+typedef struct CandDiag {
+	Sema *s;
+	const CallShape *sh;
+	const TypeId *exp;
+	uint16_t exp_count;
+	int dot_form;
+} CandDiag;
+
+static const char *map_want_text (Sema *s, const MapFailure *fail)
+{
+	if (fail->want == TYPE_ERROR || !fail->want) return "?";
+	if (fail->ref && type_kind(fail->want) == TK_PTR)
+		return format_alloc(s->arena, "&%s", type_display_name(types[fail->want].base));
+	return type_display_name(fail->want);
+}
+
+static void diag_arg_failure (Sema *s, uint32_t decl, const MapFailure *fail)
+{
+	const char *want = map_want_text(s, fail);
+
+	if (fail->got == TYPE_ERROR || !fail->got) cand_note(s, decl, "argument %u does not match parameter type '%s'", fail->arg + 1, want);
+	else cand_note(s, decl, "argument %u has type '%s', expected '%s'", fail->arg + 1, type_display_name(fail->got), want);
+}
+
+static void diag_map_failure (Sema *s, uint32_t decl, const FnParams *p, const MapFailure *fail, uint32_t got_args)
+{
+	if (fail->kind == MAP_FAIL_ARITY) {
+		uint32_t min, max;
+
+		fn_arity_range(s, p, &min, &max);
+		cand_note(s, decl, "%s", arity_reason(s, got_args, min, max));
+	} else if (fail->kind == MAP_FAIL_NAMED) {
+		cand_note(s, decl, "unknown named argument '%.*s'", (int)fail->name_len, fail->name);
+	} else if (fail->kind == MAP_FAIL_DUP) {
+		cand_note(s, decl, "argument for parameter '%.*s' is given more than once", (int)fail->name_len, fail->name);
+	} else if (fail->kind == MAP_FAIL_SPREAD) {
+		if (fail->want != TYPE_ERROR && fail->want) cand_note(s, decl, "spread argument does not match parameter type '%s'", types[fail->want].name);
+		else cand_note(s, decl, "spread argument is not valid for this candidate");
+	} else if (fail->kind == MAP_FAIL_ARG) {
+		diag_arg_failure(s, decl, fail);
+	}
+}
+
+static void diag_concrete_candidate (const CandDiag *d, uint32_t decl)
+{
+	Sema *s = d->s;
+	FnParams p;
+	MapFailure fail;
+	MapResult res;
+	ArgMap *map = arena_alloc(s->arena, sizeof(ArgMap) * (d->sh->count + 2u));
+
+	memset(map, 0, sizeof(ArgMap) * (d->sh->count + 2u));
+	load_fn_params(s, decl, &p);
+	p.implicit_self = d->dot_form && class_fn_has_self(s, decl) != 0;
+	if (map_candidate_ex(s, &p, d->sh, map, &res, &fail))
+		return;
+	diag_map_failure(s, decl, &p, &fail, d->sh->count);
+}
+
+static void diag_why_failure (const CandDiag *d, uint32_t tdecl, const TmplWhy *why)
+{
+	Sema *s = d->s;
+
+	if (why->kind == TMPL_WHY_ARITY) {
+		cand_note(s, tdecl, "%s", arity_reason(s, why->got_args, why->min_args, why->max_args));
+	} else if (why->kind == TMPL_WHY_NAMED) {
+		cand_note(s, tdecl, "unknown named argument '%.*s'", (int)why->name_len, why->name);
+	} else if (why->kind == TMPL_WHY_DUPLICATE) {
+		cand_note(s, tdecl, "argument for parameter '%.*s' is given more than once", (int)why->name_len, why->name);
+	} else if (why->kind == TMPL_WHY_SPREAD) {
+		cand_note(s, tdecl, "spread argument is not valid for this candidate");
+	} else if (why->kind == TMPL_WHY_ARG_TYPE && why->got != TYPE_ERROR && why->got) {
+		cand_note(s, tdecl, "argument %d has type '%s', expected '%s'", why->arg + 1, type_display_name(why->got), why->want_text ? why->want_text : "?");
+	} else {
+		cand_note(s, tdecl, "argument %d does not match parameter type '%s'", why->arg + 1, why->want_text ? why->want_text : "?");
+	}
+}
+
+static void diag_infer_failure (const CandDiag *d, uint32_t tdecl, const TmplWhy *why, uint32_t pc)
+{
+	Sema *s = d->s;
+
+	if (why->kind == TMPL_WHY_EXPLICIT) cand_note(s, tdecl, "wrong number of template arguments (got %u, expected %u)", (unsigned)d->exp_count, (unsigned)pc);
+	else if (why->name) cand_note(s, tdecl, "cannot infer template argument '%.*s'", (int)why->name_len, why->name);
+	else cand_note(s, tdecl, "cannot infer template arguments");
+}
+
+static void diag_template_preview (const CandDiag *d, uint32_t tdecl, const TypeId *args, uint16_t cnt)
+{
+	Sema *s = d->s;
+	int eph = 0;
+	uint32_t mark = s->ast->count;
+	uint32_t prev = tmpl_preview(s, tdecl, args, cnt, &eph);
+
+	if (prev == NO_NODE) {
+		cand_note(s, tdecl, "cannot instantiate template with these arguments");
+		return;
+	}
+	FnParams p;
+	MapFailure fail;
+	MapResult res;
+	ArgMap *map = arena_alloc(s->arena, sizeof(ArgMap) * (d->sh->count + 2u));
+
+	memset(map, 0, sizeof(ArgMap) * (d->sh->count + 2u));
+	load_fn_params(s, prev, &p);
+	p.implicit_self = d->dot_form && class_fn_has_self(s, prev) != 0;
+	if (!map_candidate_ex(s, &p, d->sh, map, &res, &fail))
+		diag_map_failure(s, tdecl, &p, &fail, d->sh->count);
+	else cand_note(s, tdecl, "arguments do not match");
+	if (eph && s->ast->count > mark) s->ast->count = mark;
+}
+
+static void diag_template_candidate (const CandDiag *d, uint32_t tdecl)
+{
+	Sema *s = d->s;
+	uint32_t pc = tmpl_param_count(s, tdecl);
+
+	if (!pc || pc > 64) {
+		cand_note(s, tdecl, "invalid template parameter list");
+		return;
+	}
+	if (d->exp_count && (uint32_t)d->exp_count != pc) {
+		cand_note(s, tdecl, "wrong number of template arguments (got %u, expected %u)", (unsigned)d->exp_count, (unsigned)pc);
+		return;
+	}
+	TypeId *args = arena_alloc(s->arena, sizeof(TypeId) * pc);
+	uint16_t cnt = 0;
+	int missing = -1;
+	TmplWhy why;
+	int skip_self = d->dot_form && class_fn_has_self(s, tdecl) != 0;
+
+	memset(&why, 0, sizeof(why));
+	int r = tmpl_infer_args(s, tdecl, d->sh, skip_self, d->exp, d->exp_count, args, &cnt, &missing, &why);
+	if (r == 0) {
+		diag_infer_failure(d, tdecl, &why, pc);
+		return;
+	}
+	if (r < 0) {
+		diag_why_failure(d, tdecl, &why);
+		return;
+	}
+	char *creason = tmpl_constraint_fail_reason(s, tdecl, args, cnt);
+
+	if (creason) {
+		cand_note(s, tdecl, "%s", creason);
+		return;
+	}
+	diag_template_preview(d, tdecl, args, cnt);
+}
+
+static void report_candidate_decls (const uint32_t *decls, uint32_t count, const CandDiag *d)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t decl = decls[i];
+		int dup = 0;
+
+		for (uint32_t j = 0; j < i; j++)
+			if (decls[j] == decl) { dup = 1; break; }
+		if (dup) continue;
+		if (is_tmpl_decl(d->s, decl)) diag_template_candidate(d, decl);
+		else diag_concrete_candidate(d, decl);
+	}
+}
+
+static void report_candidate_list (const CandDiag *d, const CandList *all)
+{
+	uint32_t *decls = arena_alloc(d->s->arena, sizeof(uint32_t) * (all->count ? all->count : 1));
+
+	for (uint32_t i = 0; i < all->count; i++) decls[i] = all->items[i].decl;
+	report_candidate_decls(decls, all->count, d);
 }
 
 static void count_call_args (Sema *s, uint32_t call, CallShape *sh)
@@ -1024,24 +1359,11 @@ static int tmpl_select_eval (Sema *s, const CallShape *sh, uint32_t *tdecls, uin
 	return have_best ? (ties == 1 ? 1 : 2) : 0;
 }
 
-static int tmpl_handle_no_best (Sema *s, uint32_t idx, const char *what, uint16_t len, const char *kind, TmplEval *fail_cons, TmplEval *fail_infer, int missing)
-{
-	ASTNode *n = s->ast->nodes + idx;
-
-	if (fail_cons->args) tmpl_report_constraint_fail(s, fail_cons, idx);
-	else if (fail_infer->args)
-		tmpl_report_infer_fail(s, fail_infer->decl, missing, idx);
-	else if (kind)
-		error_report(s->err, ERR_ERROR, node_loc(n), "no overload of %s '%.*s' matches the arguments", kind, (int)len, what);
-	else error_report(s->err, ERR_ERROR, node_loc(n), "no overload of '%.*s' matches the arguments", (int)len, what);
-	n->data_type = TYPE_ERROR;
-	return 2;
-}
-
 typedef struct MethodResolve {
 	Sema *s;
 	uint32_t idx;
 	const MethodRef *ref;
+	const CandList *all;
 	uint32_t *tdecls;
 	uint32_t tcount;
 	uint32_t *chosen;
@@ -1059,7 +1381,14 @@ static int method_multi_explicit (MethodResolve *m, uint32_t *match, uint32_t mc
 	int missing;
 	int r = tmpl_select_eval(s, &m->sh, match, mcount, m->exp, m->exp_count, m->ref->dot_form, &best, &fc, &fi, &missing, &ties);
 
-	if (r == 0) return tmpl_handle_no_best(s, m->idx, m->ref->name, m->ref->len, NULL, &fc, &fi, missing);
+	if (r == 0) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "no overload of '%.*s' matches the arguments", (int)m->ref->len, m->ref->name);
+		CandDiag d = { s, &m->sh, m->exp, m->exp_count, m->ref->dot_form };
+
+		report_candidate_decls(match, mcount, &d);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
 	if (r == 2) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "ambiguous call to overloaded '%.*s'", (int)m->ref->len, m->ref->name);
 		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
@@ -1169,7 +1498,14 @@ static int method_multi (MethodResolve *m)
 	int missing;
 	int r = tmpl_select_eval(s, &m->sh, m->tdecls, m->tcount, NULL, 0, m->ref->dot_form, &best, &fc, &fi, &missing, &ties);
 
-	if (r == 0) return tmpl_handle_no_best(s, m->idx, m->ref->name, m->ref->len, NULL, &fc, &fi, missing);
+	if (r == 0) {
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "no overload of '%.*s' matches the arguments", (int)m->ref->len, m->ref->name);
+		CandDiag d = { s, &m->sh, NULL, 0, m->ref->dot_form };
+
+		report_candidate_list(&d, m->all);
+		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
+		return 2;
+	}
 	if (r == 2) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + m->idx), "ambiguous call to overloaded '%.*s'", (int)m->ref->len, m->ref->name);
 		s->ast->nodes[m->idx].data_type = TYPE_ERROR;
@@ -1185,7 +1521,7 @@ int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *
 {
 	CandList all = {0};
 	CandList concrete = {0};
-	MethodResolve m = { .s = s, .idx = idx, .ref = ref, .chosen = chosen, .use = idx };
+	MethodResolve m = { .s = s, .idx = idx, .ref = ref, .all = &all, .chosen = chosen, .use = idx };
 
 	collect_class_cands(s, ref->cls, ref->name, ref->len, &all);
 	if (!all.count) return 0;
@@ -1199,7 +1535,8 @@ int sema_resolve_method (Sema *s, uint32_t idx, const MethodRef *ref, uint32_t *
 	if (has_explicit) return method_explicit(&m);
 	int r = method_concrete(&m, &concrete);
 	if (r) return r;
-	if (m.tcount == 1) return method_single(&m, m.tdecls[0]);
+	if (m.tcount == 1 && concrete.count == 0)
+		return method_single(&m, m.tdecls[0]);
 	return method_multi(&m);
 }
 
@@ -1237,7 +1574,7 @@ static int tmpl_eval_candidate (Sema *s, uint32_t tdecl, const CallShape *sh, co
 	TypeId *args = arena_alloc(s->arena, sizeof(TypeId) * pc);
 	uint16_t cnt = 0;
 	int skip_self = dot_form && class_fn_has_self(s, tdecl) != 0;
-	int r = tmpl_infer_args(s, tdecl, sh, skip_self, exp, exp_count, args, &cnt, missing);
+	int r = tmpl_infer_args(s, tdecl, sh, skip_self, exp, exp_count, args, &cnt, missing, NULL);
 
 	ev->decl = tdecl;
 	ev->args = args;
@@ -1301,13 +1638,16 @@ static void tmpl_install_call (Sema *s, uint32_t idx, uint32_t inst, const CallS
 	s->ast->nodes[idx].data_type = type_unconst_of(s->table.symbols[sym].type);
 }
 
-static int tmpl_select_and_call (Sema *s, uint32_t idx, const CallShape *sh, uint32_t *tdecls, uint32_t tcount, const TypeId *exp, uint16_t exp_count, int dot_form, int report_errors)
+static int tmpl_select_and_call (Sema *s, uint32_t idx, const CallShape *sh, uint32_t *tdecls, uint32_t tcount, const TypeId *exp, uint16_t exp_count, int dot_form)
 {
 	TmplEval best, fc, fi;
 	uint32_t ties;
 	int missing;
 	int r = tmpl_select_eval(s, sh, tdecls, tcount, exp, exp_count, dot_form, &best, &fc, &fi, &missing, &ties);
 
+	(void)fc;
+	(void)fi;
+	(void)missing;
 	if (r == 1) {
 		uint32_t inst = tmpl_instantiate(s, best.decl, best.args, best.nargs, idx);
 		if (inst == NO_NODE) {
@@ -1318,17 +1658,12 @@ static int tmpl_select_and_call (Sema *s, uint32_t idx, const CallShape *sh, uin
 		return 1;
 	}
 	if (r == 2) {
-		if (report_errors) error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to overloaded '%.*s'", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "ambiguous call to overloaded '%.*s'", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 1;
 	}
-	if (report_errors) {
-		if (fc.args) tmpl_report_constraint_fail(s, &fc, idx);
-		else if (fi.args) tmpl_report_infer_fail(s, fi.decl, missing, idx);
-		else error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
-	}
 	s->ast->nodes[idx].data_type = TYPE_ERROR;
-	return report_errors ? 1 : 0;
+	return 0;
 }
 
 static int tmpl_try_single_explicit (Sema *s, uint32_t idx, const CallShape *sh, uint32_t tdecl, const TypeId *exp, uint16_t exp_count)
@@ -1402,6 +1737,9 @@ static int call_plain (Sema *s, uint32_t idx, const CandList *concrete)
 	int kind = pick_candidate(s, concrete, &sh, &pick);
 	if (kind == 0) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+		CandDiag d = { s, &sh, NULL, 0, 0 };
+
+		report_candidate_list(&d, concrete);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 1;
 	}
@@ -1436,7 +1774,14 @@ static int call_explicit (CallResolve *c)
 	}
 	shape_fill(s, c->idx, &c->sh);
 	if (mcount == 1) return tmpl_try_single_explicit(s, c->idx, &c->sh, match[0], c->exp, c->exp_count);
-	return tmpl_select_and_call(s, c->idx, &c->sh, match, mcount, c->exp, c->exp_count, 0, 1);
+	if (tmpl_select_and_call(s, c->idx, &c->sh, match, mcount, c->exp, c->exp_count, 0))
+		return 1;
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[c->idx].len, s->ast->nodes[c->idx].str);
+	CandDiag d = { s, &c->sh, c->exp, c->exp_count, 0 };
+
+	report_candidate_decls(match, mcount, &d);
+	s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+	return 1;
 }
 
 static int call_concrete (CallResolve *c, const CandList *concrete)
@@ -1523,9 +1868,15 @@ int sema_resolve_call (Sema *s, uint32_t idx)
 	shape_fill(s, idx, &c.sh);
 	int r = call_concrete(&c, &concrete);
 	if (r) return r;
-	if (tcount == 1) return call_single(&c, tdecls[0]);
-	int done = tmpl_select_and_call(s, idx, &c.sh, tdecls, tcount, NULL, 0, 0, 1);
-	(void)done;
+	int multi = concrete.count > 0 || tcount > 1;
+	if (!multi) return call_single(&c, tdecls[0]);
+	if (tcount && tmpl_select_and_call(s, idx, &c.sh, tdecls, tcount, NULL, 0, 0))
+		return 1;
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "no overload of '%.*s' matches the arguments", (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+	CandDiag d = { s, &c.sh, NULL, 0, 0 };
+
+	report_candidate_list(&d, &all);
+	s->ast->nodes[idx].data_type = TYPE_ERROR;
 	return 1;
 }
 
@@ -1622,9 +1973,11 @@ static void shape_fill_nodes (Sema *s, const uint32_t *nodes, uint32_t count, Ca
 
 typedef struct OpResolve {
 	Sema *s;
+	const CandList *all;
 	CallShape sh;
 	uint32_t use;
 	uint32_t *chosen;
+	uint8_t op;
 } OpResolve;
 
 static int op_concrete (OpResolve *c, const CandList *concrete)
@@ -1686,24 +2039,22 @@ static int op_multi (OpResolve *c, uint32_t *tdecls, uint32_t tcount)
 	int missing;
 	int r = tmpl_select_eval(s, &c->sh, tdecls, tcount, NULL, 0, 1, &best, &fc, &fi, &missing, &ties);
 
-	if (r == 0) {
-		if (fc.args) {
-			tmpl_report_constraint_fail(s, &fc, c->use);
-			s->ast->nodes[c->use].data_type = TYPE_ERROR;
-			return 4;
-		}
-		if (fi.args) {
-			tmpl_report_infer_fail(s, fi.decl, missing, c->use);
-			s->ast->nodes[c->use].data_type = TYPE_ERROR;
-			return 4;
-		}
-		return 2;
-	}
+	(void)fc;
+	(void)fi;
+	(void)missing;
 	if (r == 2) return 3;
-	uint32_t inst = tmpl_instantiate_pick(s, c->use, &c->sh, &best);
-	if (inst == NO_NODE) return 4;
-	*c->chosen = inst;
-	return 1;
+	if (r == 1) {
+		uint32_t inst = tmpl_instantiate_pick(s, c->use, &c->sh, &best);
+		if (inst == NO_NODE) return 4;
+		*c->chosen = inst;
+		return 1;
+	}
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->use), "no overload of operator '%s' matches the arguments", op_spelling(c->op));
+	CandDiag d = { s, &c->sh, NULL, 0, 1 };
+
+	report_candidate_list(&d, c->all);
+	s->ast->nodes[c->use].data_type = TYPE_ERROR;
+	return 4;
 }
 
 int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args, uint32_t count, int checked, uint32_t *chosen, uint32_t use)
@@ -1717,18 +2068,19 @@ int sema_resolve_op (Sema *s, TypeId cls, uint8_t op, const uint32_t *args, uint
 	uint32_t tcount = tmpl_collect(s, &all, tdecls);
 	tmpl_collect_concrete(s, &all, &concrete);
 	if (!tcount && concrete.count <= 1) return 0;
-	OpResolve c = { .s = s, .use = use, .chosen = chosen };
+	OpResolve c = { .s = s, .all = &all, .use = use, .chosen = chosen, .op = op };
 	shape_alloc(s, &c.sh, count);
 	if (checked) shape_fill_types(s, args, count, &c.sh);
 	else shape_fill_nodes(s, args, count, &c.sh);
 	int r = op_concrete(&c, &concrete);
 	if (r) return r;
-	if (tcount == 1) return op_single(&c, tdecls[0]);
+	if (tcount == 1 && concrete.count == 0) return op_single(&c, tdecls[0]);
 	return op_multi(&c, tdecls, tcount);
 }
 
 typedef struct InitResolve {
 	Sema *s;
+	const CandList *all;
 	uint32_t idx;
 	TypeId cls;
 	uint32_t *chosen;
@@ -1748,18 +2100,16 @@ static int init_multi_explicit (InitResolve *c, uint32_t *match, uint32_t mcount
 	int missing;
 	int r = tmpl_select_eval(s, &c->sh, match, mcount, c->exp, c->exp_count, 1, &best, &fc, &fi, &missing, &ties);
 
+	(void)fc;
+	(void)fi;
+	(void)missing;
 	if (r == 0) {
-		if (fc.args) {
-			tmpl_report_constraint_fail(s, &fc, c->idx);
-			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
-			return 4;
-		}
-		if (fi.args) {
-			tmpl_report_infer_fail(s, fi.decl, missing, c->idx);
-			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
-			return 4;
-		}
-		return 2;
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "no overload of the initializer of class '%s' matches the arguments", types[c->cls].name);
+		CandDiag d = { s, &c->sh, c->exp, c->exp_count, 1 };
+
+		report_candidate_decls(match, mcount, &d);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
 	}
 	if (r == 2) return 3;
 	uint32_t inst = tmpl_instantiate_pick(s, c->idx, &c->sh, &best);
@@ -1859,18 +2209,16 @@ static int init_multi (InitResolve *c)
 	int missing;
 	int r = tmpl_select_eval(s, &c->sh, c->tdecls, c->tcount, NULL, 0, 1, &best, &fc, &fi, &missing, &ties);
 
+	(void)fc;
+	(void)fi;
+	(void)missing;
 	if (r == 0) {
-		if (fc.args) {
-			tmpl_report_constraint_fail(s, &fc, c->idx);
-			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
-			return 4;
-		}
-		if (fi.args) {
-			tmpl_report_infer_fail(s, fi.decl, missing, c->idx);
-			s->ast->nodes[c->idx].data_type = TYPE_ERROR;
-			return 4;
-		}
-		return 2;
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + c->idx), "no overload of the initializer of class '%s' matches the arguments", types[c->cls].name);
+		CandDiag d = { s, &c->sh, NULL, 0, 1 };
+
+		report_candidate_list(&d, c->all);
+		s->ast->nodes[c->idx].data_type = TYPE_ERROR;
+		return 4;
 	}
 	if (r == 2) return 3;
 	uint32_t inst = tmpl_instantiate_pick(s, c->idx, &c->sh, &best);
@@ -1892,13 +2240,13 @@ int sema_resolve_init (Sema *s, uint32_t idx, TypeId cls, uint32_t *chosen)
 	int has_explicit = s->ast->nodes[idx].tmpl != NO_TMPL;
 
 	if (!has_explicit && !tcount && concrete.count <= 1) return 0;
-	InitResolve c = { .s = s, .idx = idx, .cls = cls, .chosen = chosen, .use = idx, .tdecls = tdecls, .tcount = tcount };
+	InitResolve c = { .s = s, .all = &all, .idx = idx, .cls = cls, .chosen = chosen, .use = idx, .tdecls = tdecls, .tcount = tcount };
 
 	shape_fill(s, idx, &c.sh);
 	if (has_explicit) return init_explicit(&c);
 	int r = init_concrete(&c, &concrete);
 	if (r) return r;
-	if (tcount == 1) return init_single(&c, tdecls[0]);
+	if (tcount == 1 && concrete.count == 0) return init_single(&c, tdecls[0]);
 	return init_multi(&c);
 }
 

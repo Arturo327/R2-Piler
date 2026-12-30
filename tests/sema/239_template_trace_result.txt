@@ -1,0 +1,10 @@
+fn a [1:4] depth=0 type=error
+fn b [2:4] depth=0 type=error
+fn c [3:4] depth=0 type=error
+fn main [4:8] depth=0 type=i64
+fn _r2_tf__1a_5bc2e723933802f4_25a78a513414c3bf [1:4] depth=0 type=i32
+param _x [1:9] depth=3 type=i32
+fn _r2_tf__1b_2185d0ef344fcf0f_25a78a513414c3bf [2:4] depth=0 type=i32
+param _x [2:9] depth=5 type=i32
+fn _r2_tf__1c_c5a2459f6381420e_25a78a513414c3bf [3:4] depth=0 type=i32
+param _x [3:9] depth=7 type=i32

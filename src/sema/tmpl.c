@@ -20,6 +20,12 @@ void init_tmpl_state (Sema *s)
 	s->mod_mangle = NULL;
 	s->sym_floor = 0;
 	s->hide_locals = 0;
+	s->tmpl_frames = NULL;
+	s->tmpl_frame_count = 0;
+	s->tmpl_frame_cap = 0;
+	s->warn_seen = NULL;
+	s->warn_seen_count = 0;
+	s->warn_seen_cap = 0;
 }
 
 uint32_t tmpl_param_count (Sema *s, uint32_t decl)
@@ -145,6 +151,215 @@ static void kstr (Kbuf *b, const char *s, uint16_t len)
 	knum(b, len);
 	kputc(b, ':');
 	kput(b, s, len);
+}
+
+static void type_text_into (Sema *s, Kbuf *b, uint32_t owner, uint16_t tn, TypeId dt);
+
+static void type_text_dim (Sema *s, Kbuf *b, uint32_t child)
+{
+	ASTNode *dim = child == NO_NODE ? NULL : s->ast->nodes + child;
+	char digits[24];
+
+	if (dim && (dim->type == NODE_LIT_u64 || dim->type == NODE_LIT_i64)) {
+		int n = snprintf(digits, sizeof(digits), "%llu", (unsigned long long)dim->u64);
+
+		kput(b, digits, (size_t)n);
+		return;
+	}
+	if (dim && dim->type == NODE_ID) {
+		kput(b, dim->str, dim->len);
+		return;
+	}
+	kputc(b, '?');
+}
+
+static void type_text_compound (Sema *s, Kbuf *b, uint32_t at, ASTNode *n)
+{
+	if (n->type == NODE_TYPE_PTR || n->type == NODE_TYPE_CONST) {
+		const char *prefix = n->type == NODE_TYPE_PTR ? "ptr " : "const ";
+
+		kput(b, prefix, strlen(prefix));
+		type_text_into(s, b, at, n->type_node, n->data_type);
+		return;
+	}
+	type_text_into(s, b, at, n->type_node, n->data_type);
+	if (n->type == NODE_TYPE_SLICE) {
+		kput(b, "[]", 2);
+		return;
+	}
+	kputc(b, '[');
+	type_text_dim(s, b, n->child);
+	kputc(b, ']');
+}
+
+static void type_text_fn (Sema *s, Kbuf *b, ASTNode *n)
+{
+	uint32_t item = n->child;
+	uint32_t count = n->sym;
+	uint16_t rcount = (uint16_t)n->u64;
+
+	kput(b, "fn(", 3);
+	for (uint32_t i = 0; item != NO_NODE && i < count + rcount; i++) {
+		ASTNode *it = s->ast->nodes + item;
+
+		if (i == count) kput(b, ") : ", 4);
+		else if (i) kput(b, ", ", 2);
+		type_text_into(s, b, item, it->type_node, it->data_type);
+		item = it->next_bro;
+	}
+	kputc(b, ')');
+}
+
+static void type_text_into (Sema *s, Kbuf *b, uint32_t owner, uint16_t tn, TypeId dt)
+{
+	if (tn == NO_TYPE_NODE) {
+		const char *name = dt == TYPE_ERROR ? "?" : type_display_name(dt);
+
+		kput(b, name, strlen(name));
+		return;
+	}
+	uint32_t at = owner + tn;
+	ASTNode *n = s->ast->nodes + at;
+
+	if (n->type == NODE_TYPE_REF) {
+		kput(b, n->str, n->len);
+		return;
+	}
+	if (n->type == NODE_TYPE_CONCRETE) {
+		const char *name = n->data_type == TYPE_ERROR ? "?" : type_display_name(n->data_type);
+
+		kput(b, name, strlen(name));
+		return;
+	}
+	if (n->type == NODE_TYPE_FN) type_text_fn(s, b, n);
+	else if (n->type == NODE_TYPE_PTR || n->type == NODE_TYPE_CONST
+			|| n->type == NODE_TYPE_SLICE || n->type == NODE_TYPE_ARRAY)
+		type_text_compound(s, b, at, n);
+	else kputc(b, '?');
+}
+
+const char *tmpl_type_text (Sema *s, uint32_t owner, uint16_t tn, TypeId dt)
+{
+	Kbuf b = { s->arena, NULL, 0, 0 };
+
+	type_text_into(s, &b, owner, tn, dt);
+	return b.data ? b.data : "";
+}
+
+static void label_name_into (Sema *s, Kbuf *b, uint32_t decl)
+{
+	ASTNode *fn = s->ast->nodes + decl;
+
+	if ((fn->flags & NODE_FLAG_METHOD) && fn->sym != NO_SYMBOL) {
+		TypeId owner = s->table.symbols[fn->sym].owner;
+
+		if (owner && owner < type_count) {
+			kput(b, types[owner].name, types[owner].len);
+			kput(b, "::", 2);
+		}
+	}
+	if (fn->flags & NODE_FLAG_INIT) kput(b, "init", 4);
+	else if (fn->op != OP_NONE) {
+		const char *sp = op_spelling(fn->op);
+
+		kput(b, "op ", 3);
+		kput(b, sp, strlen(sp));
+	} else kput(b, fn->str ? fn->str : "?", fn->len);
+}
+
+static void label_cons_into (Kbuf *b, ASTNode *cn)
+{
+	if (cn->op == TMPL_CONS_CLASS) {
+		kput(b, "class", 5);
+		return;
+	}
+	if (cn->op == TMPL_CONS_INIT) {
+		kput(b, "init", 4);
+		return;
+	}
+	const char *sp = op_spelling(cn->op);
+
+	kput(b, sp, strlen(sp));
+}
+
+static void label_tmpl_params_into (Sema *s, Kbuf *b, uint32_t first)
+{
+	kputc(b, '<');
+	for (uint32_t p = first; p != NO_TMPL && p != NO_NODE; p = s->ast->nodes[p].next_bro) {
+		ASTNode *pn = s->ast->nodes + p;
+
+		if (p != first) kput(b, "; ", 2);
+		kput(b, pn->str, pn->len);
+		if (pn->child != NO_NODE) kput(b, ": ", 2);
+		for (uint32_t c = pn->child; c != NO_NODE; c = s->ast->nodes[c].next_bro) {
+			ASTNode *cn = s->ast->nodes + c;
+
+			if (c != pn->child) kput(b, ", ", 2);
+			label_cons_into(b, cn);
+		}
+	}
+	kputc(b, '>');
+}
+
+static void label_ret_into (Sema *s, Kbuf *b, uint32_t decl)
+{
+	ASTNode *fn = s->ast->nodes + decl;
+	ASTNode *args = s->ast->nodes + fn->child;
+	ASTNode *ret = s->ast->nodes + args->next_bro;
+
+	if (ret->type_node == NO_TYPE_NODE && ret->data_type == TYPE_VOID
+			&& ret->child == NO_NODE) return;
+	kput(b, " : ", 3);
+	if (ret->child == NO_NODE) {
+		type_text_into(s, b, args->next_bro, ret->type_node, ret->data_type);
+		return;
+	}
+	kputc(b, '(');
+	int rfirst = 1;
+
+	for (uint32_t item = ret->child; item != NO_NODE;
+			item = s->ast->nodes[item].next_bro) {
+		ASTNode *it = s->ast->nodes + item;
+
+		if (!rfirst) kput(b, ", ", 2);
+		rfirst = 0;
+		type_text_into(s, b, item, it->type_node, it->data_type);
+	}
+	kputc(b, ')');
+}
+
+static void label_params_into (Sema *s, Kbuf *b, uint32_t decl)
+{
+	ASTNode *fn = s->ast->nodes + decl;
+	ASTNode *args = s->ast->nodes + fn->child;
+	int first = 1;
+
+	kputc(b, '(');
+	for (uint32_t p = args->child; p != NO_NODE; p = s->ast->nodes[p].next_bro) {
+		ASTNode *pn = s->ast->nodes + p;
+
+		if (pn->flags & NODE_FLAG_SELF) continue;
+		if (!first) kput(b, ", ", 2);
+		first = 0;
+		type_text_into(s, b, p, pn->type_node, pn->data_type);
+	}
+	if ((args->flags & NODE_FLAG_VARARG) || (args->flags & NODE_FLAG_VARARG_TYPED)) {
+		if (!first) kput(b, ", ", 2);
+		kput(b, "...", 3);
+	}
+	kputc(b, ')');
+	label_ret_into(s, b, decl);
+}
+
+char *tmpl_decl_label (Sema *s, uint32_t decl)
+{
+	Kbuf b = { s->arena, NULL, 0, 0 };
+	ASTNode *fn = s->ast->nodes + decl;
+
+	label_name_into(s, &b, decl);
+	if (fn->tmpl != NO_TMPL) label_tmpl_params_into(s, &b, fn->tmpl);
+	label_params_into(s, &b, decl);
+	return b.data;
 }
 
 static int tmpl_param_index (Sema *s, uint32_t decl, const char *str, uint16_t len)
@@ -415,6 +630,106 @@ static char *dup_str (Sema *s, const char *str)
 	return out;
 }
 
+static char *tmpl_frame_name (Sema *s, uint32_t decl, const TypeId *args, uint16_t nargs)
+{
+	Kbuf b = { s->arena, NULL, 0, 0 };
+
+	label_name_into(s, &b, decl);
+	kputc(&b, '<');
+	for (uint16_t i = 0; i < nargs; i++) {
+		const char *name = type_display_name(args[i]);
+
+		if (i) kput(&b, ", ", 2);
+		kput(&b, name, strlen(name));
+	}
+	kputc(&b, '>');
+	if (b.len > 96) {
+		b.len = 93;
+		kput(&b, "...", 3);
+	}
+	return b.data;
+}
+
+static void tmpl_frame_grow (Sema *s)
+{
+	uint32_t old = s->tmpl_frame_cap;
+	uint32_t cap = old ? old << 1 : 8;
+
+	s->tmpl_frames = arena_realloc(s->arena, s->tmpl_frames, sizeof(TmplFrame) * old, sizeof(TmplFrame) * cap);
+	s->tmpl_frame_cap = cap;
+}
+
+static void tmpl_frame_push (Sema *s, uint32_t decl, const TypeId *args, uint16_t nargs, uint32_t use)
+{
+	ASTNode *un = s->ast->nodes + (use == NO_NODE ? decl : use);
+
+	if (s->tmpl_frame_count >= s->tmpl_frame_cap) tmpl_frame_grow(s);
+	TmplFrame *f = s->tmpl_frames + s->tmpl_frame_count++;
+
+	f->name = tmpl_frame_name(s, decl, args, nargs);
+	f->file = s->err->file;
+	f->src = s->err->src;
+	f->loc = node_loc(un);
+}
+
+static inline void tmpl_frame_pop (Sema *s)
+{
+	if (s->tmpl_frame_count) s->tmpl_frame_count--;
+}
+
+static void warn_seen_grow (Sema *s)
+{
+	uint32_t old = s->warn_seen_cap;
+	uint32_t cap = old ? old << 1 : 8;
+
+	s->warn_seen = arena_realloc(s->arena, s->warn_seen, sizeof(WarnSeen) * old, sizeof(WarnSeen) * cap);
+	s->warn_seen_cap = cap;
+}
+
+int tmpl_diag_allow (void *ctx, ErrorLevel level, const char *file, ErrorLoc loc, const char *msg)
+{
+	Sema *s = ctx;
+
+	if (level != ERR_WARNING || !s->tmpl_frame_count) return 1;
+	for (uint32_t i = 0; i < s->warn_seen_count; i++) {
+		WarnSeen *w = s->warn_seen + i;
+
+		if (w->line == loc.line && w->col == loc.col && w->len == loc.len && strcmp(w->file, file) == 0 && strcmp(w->msg, msg) == 0)
+			return 0;
+	}
+	if (s->warn_seen_count >= s->warn_seen_cap) warn_seen_grow(s);
+	WarnSeen *w = s->warn_seen + s->warn_seen_count++;
+
+	w->file = dup_str(s, file ? file : "");
+	w->line = loc.line;
+	w->col = loc.col;
+	w->len = loc.len;
+	w->msg = dup_str(s, msg);
+	return 1;
+}
+
+void tmpl_diag_after (void *ctx, ErrorLevel level)
+{
+	Sema *s = ctx;
+	uint32_t total = s->tmpl_frame_count;
+
+	if (level == ERR_NOTE || !total) return;
+	uint32_t limit = total > 16 ? 16 : total;
+
+	for (uint32_t i = 0; i < limit; i++) {
+		TmplFrame *f = s->tmpl_frames + total - 1 - i;
+		ErrorSrc src = { f->file, f->src };
+
+		error_report_src(s->err, &src, ERR_NOTE, f->loc, "in instantiation of '%s' requested here", f->name);
+	}
+	if (total > limit) {
+		TmplFrame *f = s->tmpl_frames + total - limit;
+		ErrorSrc src = { f->file, f->src };
+
+		error_report_src(s->err, &src, ERR_NOTE, f->loc, "... (%u more instantiations)", total - limit);
+	}
+}
+
 TmplInstance *tmpl_find_instance (Sema *s, const char *mod, const char *hash, const char *arg_key)
 {
 	for (uint32_t i = 0; i < s->instance_count; i++) {
@@ -528,6 +843,13 @@ typedef struct Infer {
 	uint8_t *bound;
 	TypeId *lit;
 	uint8_t *lit_set;
+	TmplWhy *why;
+	uint32_t *pn;
+	uint32_t vpc;
+	const TmplShape *sh;
+	int skip_self;
+	uint8_t *claimed;
+	uint32_t pos;
 } Infer;
 
 static TypeId infer_lit_default (ASTNode *n, TypeId at, int *lit)
@@ -663,72 +985,162 @@ static uint32_t *tmpl_param_nodes (Sema *s, uint32_t decl, uint32_t *count)
 	return out;
 }
 
-static int tmpl_infer_shape (Infer *in, uint32_t *pn, uint32_t vpc, const TmplShape *sh, int skip_self)
+static void infer_why_arity (Infer *in)
+{
+	uint32_t min = 0;
+	uint32_t max = 0;
+
+	for (uint32_t i = 0; i < in->vpc; i++) {
+		if (in->skip_self && i == 0) continue;
+		max++;
+		if (in->s->ast->nodes[in->pn[i]].child == NO_NODE) min++;
+	}
+	if (!in->why) return;
+	in->why->kind = TMPL_WHY_ARITY;
+	in->why->min_args = min;
+	in->why->max_args = max;
+	in->why->got_args = in->sh->count;
+}
+
+static void infer_why_arg (Infer *in, int arg, TypeId got, uint32_t param_node)
+{
+	ASTNode *pn = in->s->ast->nodes + param_node;
+
+	if (!in->why) return;
+	in->why->kind = TMPL_WHY_ARG_TYPE;
+	in->why->arg = arg;
+	in->why->got = got;
+	in->why->want_text = tmpl_type_text(in->s, param_node, pn->type_node, pn->data_type);
+}
+
+static void infer_why_named (Infer *in, int kind, const TmplArg *a, int arg)
+{
+	if (!in->why) return;
+	in->why->kind = kind;
+	in->why->arg = arg;
+	in->why->name = a->name;
+	in->why->name_len = a->name_len;
+}
+
+static int infer_pick_param (Infer *in, const TmplArg *a, int i)
+{
+	if (a->spread) {
+		infer_why_named(in, TMPL_WHY_SPREAD, a, i);
+		return -1;
+	}
+	if (a->named) {
+		int pi = tmpl_param_by_name(in->s, in->pn, in->vpc, in->skip_self ? 1u : 0u, a->name, a->name_len);
+
+		if (pi < 0) infer_why_named(in, TMPL_WHY_NAMED, a, i);
+		else if (in->claimed[pi]) infer_why_named(in, TMPL_WHY_DUPLICATE, a, i);
+		return pi < 0 || in->claimed[pi] ? -1 : pi;
+	}
+	while (in->pos < in->vpc && in->claimed[in->pos]) in->pos++;
+	if (in->pos >= in->vpc) {
+		infer_why_arity(in);
+		return -1;
+	}
+	return (int)in->pos++;
+}
+
+static int infer_check_arg (Infer *in, const TmplArg *a, int i, uint32_t param_node)
+{
+	if (a->deferred) return 1;
+	if (a->expr == NO_NODE || a->type == TYPE_ERROR) {
+		infer_why_arg(in, i, a->type, param_node);
+		return 0;
+	}
+	ASTNode *pn = in->s->ast->nodes + param_node;
+
+	if (infer_pattern(in, param_node, pn->type_node, pn->data_type, a->type, a->expr))
+		return 1;
+	infer_why_arg(in, i, a->type, param_node);
+	return 0;
+}
+
+static int tmpl_infer_shape (Infer *in)
 {
 	Sema *s = in->s;
-	uint8_t *claimed = arena_alloc(s->arena, vpc ? vpc : 1);
-	uint32_t pos = 0;
 
-	memset(claimed, 0, vpc);
-	if (skip_self && vpc) {
-		claimed[0] = 1;
-		pos = 1;
+	in->claimed = arena_alloc(s->arena, in->vpc ? in->vpc : 1);
+	memset(in->claimed, 0, in->vpc);
+	if (in->skip_self && in->vpc) {
+		in->claimed[0] = 1;
+		in->pos = 1;
 	}
-	for (uint32_t i = 0; i < sh->count; i++) {
-		const TmplArg *a = sh->args + i;
-		int pi;
+	for (uint32_t i = 0; i < in->sh->count; i++) {
+		const TmplArg *a = in->sh->args + i;
+		int pi = infer_pick_param(in, a, (int)i);
 
-		if (a->spread) return -1;
-		if (a->named) {
-			pi = tmpl_param_by_name(s, pn, vpc, skip_self ? 1u : 0u, a->name, a->name_len);
-			if (pi < 0 || claimed[pi]) return -1;
-		} else {
-			while (pos < vpc && claimed[pos]) pos++;
-			if (pos >= vpc) return -1;
-			pi = (int)pos++;
-		}
-		claimed[pi] = 1;
-		if (a->deferred) continue;
-		if (a->expr == NO_NODE || a->type == TYPE_ERROR) return -1;
-		if (!infer_pattern(in, pn[pi], s->ast->nodes[pn[pi]].type_node, s->ast->nodes[pn[pi]].data_type, a->type, a->expr)) return -1;
+		if (pi < 0) return -1;
+		in->claimed[pi] = 1;
+		if (!infer_check_arg(in, a, (int)i, in->pn[pi])) return -1;
 	}
-	for (uint32_t i = 0; i < vpc; i++)
-		if (!claimed[i] && s->ast->nodes[pn[i]].child == NO_NODE) return -1;
+	for (uint32_t i = 0; i < in->vpc; i++) {
+		if (in->claimed[i] || s->ast->nodes[in->pn[i]].child != NO_NODE) continue;
+		infer_why_arity(in);
+		return -1;
+	}
 	return 1;
+}
+
+static void infer_why_missing (Infer *in, uint32_t i)
+{
+	if (!in->why) return;
+	in->why->kind = TMPL_WHY_INFER;
+	in->why->missing = (int)i;
+	uint32_t p = in->s->ast->nodes[in->decl].tmpl;
+	uint32_t at = 0;
+
+	while (p != NO_TMPL && p != NO_NODE && at < i) {
+		at++;
+		p = in->s->ast->nodes[p].next_bro;
+	}
+	if (p != NO_TMPL && p != NO_NODE) {
+		in->why->name = in->s->ast->nodes[p].str;
+		in->why->name_len = in->s->ast->nodes[p].len;
+	}
 }
 
 static int tmpl_infer_finish (Infer *in, uint32_t tpc, TypeId *out, uint16_t *out_count, int *missing)
 {
 	for (uint32_t i = 0; i < tpc; i++) {
-		if (!in->bound[i]) {
-			if (in->lit_set[i] && in->lit[i] != TYPE_ERROR) {
-				in->bound[i] = 1;
-				in->binds[i].type = type_canon(in->lit[i]);
-			} else {
-				*missing = (int)i;
-				return 0;
-			}
+		if (in->bound[i]) {
+			out[i] = in->binds[i].type;
+			continue;
 		}
+		if (!in->lit_set[i] || in->lit[i] == TYPE_ERROR) {
+			*missing = (int)i;
+			infer_why_missing(in, i);
+			return 0;
+		}
+		in->bound[i] = 1;
+		in->binds[i].type = type_canon(in->lit[i]);
 		out[i] = in->binds[i].type;
 	}
 	*out_count = (uint16_t)tpc;
 	return 1;
 }
 
-int tmpl_infer_args (Sema *s, uint32_t decl, const TmplShape *sh, int skip_self, const TypeId *explicit_args, uint16_t explicit_count, TypeId *out, uint16_t *out_count, int *missing)
+int tmpl_infer_args (Sema *s, uint32_t decl, const TmplShape *sh, int skip_self, const TypeId *explicit_args, uint16_t explicit_count, TypeId *out, uint16_t *out_count, int *missing, TmplWhy *why)
 {
 	uint32_t tpc = tmpl_param_count(s, decl);
 	uint32_t vpc;
 
 	*missing = -1;
+	if (why) why->kind = TMPL_WHY_NONE;
 	if (explicit_count) {
-		if (explicit_count != tpc) return 0;
+		if (explicit_count != tpc) {
+			if (why) why->kind = TMPL_WHY_EXPLICIT;
+			return 0;
+		}
 		for (uint16_t i = 0; i < tpc; i++) out[i] = explicit_args[i];
 		*out_count = (uint16_t)tpc;
 		return 1;
 	}
 	uint32_t *pn = tmpl_param_nodes(s, decl, &vpc);
-	Infer in = { .s = s, .decl = decl };
+	Infer in = { .s = s, .decl = decl, .why = why, .pn = pn, .vpc = vpc,
+			.sh = sh, .skip_self = skip_self };
 
 	in.binds = arena_alloc(s->arena, sizeof(TmplBind) * (tpc ? tpc : 1));
 	in.bound = arena_alloc(s->arena, tpc ? tpc : 1);
@@ -736,7 +1148,7 @@ int tmpl_infer_args (Sema *s, uint32_t decl, const TmplShape *sh, int skip_self,
 	in.lit_set = arena_alloc(s->arena, tpc ? tpc : 1);
 	memset(in.bound, 0, tpc);
 	memset(in.lit_set, 0, tpc);
-	if (tmpl_infer_shape(&in, pn, vpc, sh, skip_self) < 0) return -1;
+	if (tmpl_infer_shape(&in) < 0) return -1;
 	return tmpl_infer_finish(&in, tpc, out, out_count, missing);
 }
 
@@ -984,6 +1396,17 @@ static const char *cons_name (uint8_t op)
 	return op_spelling(op);
 }
 
+static int cons_ok (Sema *s, ASTNode *cn, TypeId t)
+{
+	if (cn->op == TMPL_CONS_CLASS) return cons_class_ok(s, t);
+	if (cn->op == TMPL_CONS_INIT) {
+		TypeId cls = type_canon(type_unconst_of(t));
+
+		return type_kind(cls) == TK_CLASS && class_init_node(s, cls) != NO_NODE;
+	}
+	return cons_op_ok(s, t, cn->op);
+}
+
 int tmpl_check_constraints (Sema *s, uint32_t decl, const TypeId *args, uint16_t nargs, uint32_t use, int report)
 {
 	uint32_t p = s->ast->nodes[decl].tmpl;
@@ -996,14 +1419,8 @@ int tmpl_check_constraints (Sema *s, uint32_t decl, const TypeId *args, uint16_t
 		for (uint32_t c = pn->child; c != NO_NODE; c = s->ast->nodes[c].next_bro) {
 			ASTNode *cn = s->ast->nodes + c;
 			TypeId t = idx < nargs ? args[idx] : TYPE_ERROR;
-			int good;
-			if (cn->op == TMPL_CONS_CLASS) good = cons_class_ok(s, t);
-			else if (cn->op == TMPL_CONS_INIT) {
-				TypeId cls = type_canon(type_unconst_of(t));
-				good = type_kind(cls) == TK_CLASS
-						&& class_init_node(s, cls) != NO_NODE;
-			} else good = cons_op_ok(s, t, cn->op);
-			if (good) continue;
+
+			if (cons_ok(s, cn, t)) continue;
 			ok = 0;
 			if (report) error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use), "type '%s' does not satisfy constraint '%s' of template '%.*s'", type_display_name(t), cons_name(cn->op), (int)s->ast->nodes[decl].len, s->ast->nodes[decl].str);
 		}
@@ -1011,6 +1428,61 @@ int tmpl_check_constraints (Sema *s, uint32_t decl, const TypeId *args, uint16_t
 		p = s->ast->nodes[p].next_bro;
 	}
 	return ok;
+}
+
+static void cons_flush_clause (Kbuf *out, const char *type, Kbuf *names, uint32_t count)
+{
+	const char *middle = count > 1
+		? "' does not satisfy constraints "
+		: "' does not satisfy constraint ";
+
+	if (out->len) kput(out, "; ", 2);
+	kput(out, "type '", 6);
+	kput(out, type, strlen(type));
+	kput(out, middle, strlen(middle));
+	kput(out, names->data, names->len);
+}
+
+static void cons_add_clause (Kbuf *out, const char *type, const char *name, const char **cur, Kbuf *names, uint32_t *count)
+{
+	if (*cur && strcmp(*cur, type) != 0) {
+		cons_flush_clause(out, *cur, names, *count);
+		*count = 0;
+		names->len = 0;
+		if (names->data) names->data[0] = '\0';
+		*cur = NULL;
+	}
+	if (!*cur) *cur = type;
+	if ((*count)++) kput(names, ", ", 2);
+	kputc(names, '\'');
+	kput(names, name, strlen(name));
+	kputc(names, '\'');
+}
+
+char *tmpl_constraint_fail_reason (Sema *s, uint32_t decl, const TypeId *args, uint16_t nargs)
+{
+	Kbuf out = { s->arena, NULL, 0, 0 };
+	Kbuf names = { s->arena, NULL, 0, 0 };
+	uint32_t p = s->ast->nodes[decl].tmpl;
+	uint32_t idx = 0;
+	uint32_t count = 0;
+	const char *cur = NULL;
+
+	while (p != NO_TMPL && p != NO_NODE) {
+		ASTNode *pn = s->ast->nodes + p;
+
+		for (uint32_t c = pn->child; c != NO_NODE; c = s->ast->nodes[c].next_bro) {
+			ASTNode *cn = s->ast->nodes + c;
+			TypeId t = idx < nargs ? args[idx] : TYPE_ERROR;
+
+			if (cons_ok(s, cn, t)) continue;
+			cons_add_clause(&out, type_display_name(t), cons_name(cn->op), &cur, &names, &count);
+		}
+		idx++;
+		p = s->ast->nodes[p].next_bro;
+	}
+	if (cur) cons_flush_clause(&out, cur, &names, count);
+	return out.data;
 }
 
 typedef struct CloneCtx {
@@ -1481,10 +1953,12 @@ static uint32_t tmpl_make_stub (Sema *s, uint32_t tdecl, TmplInstance *it, TmplB
 	return decl;
 }
 
-static uint32_t tmpl_open_instance (Sema *s, TmplInfo *info, const char *arg_key, uint32_t use)
+static uint32_t tmpl_open_instance (Sema *s, uint32_t tdecl, const TypeId *args, uint16_t nargs, TmplInfo *info, const char *arg_key, uint32_t use)
 {
 	if (s->instance_count >= 256) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use), "too many template instantiations (max 256)");
+		char *name = tmpl_frame_name(s, tdecl, args, nargs);
+
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use), "too many template instantiations (max 256): cannot instantiate '%s'", name);
 		return NO_NODE;
 	}
 	if (s->instance_count >= s->instance_cap) tmpl_grow_instances(s);
@@ -1554,18 +2028,23 @@ uint32_t tmpl_instantiate (Sema *s, uint32_t declaracion, const TypeId *args, ui
 
 	if (found) {
 		if (found->decl != NO_NODE) return found->decl;
-		return tmpl_make_stub(s, tdecl, found, binds, bind_count, info);
+		tmpl_frame_push(s, tdecl, args, nargs, use);
+		uint32_t stub = tmpl_make_stub(s, tdecl, found, binds, bind_count, info);
+		tmpl_frame_pop(s);
+		return stub;
 	}
-	uint32_t inst_idx = tmpl_open_instance(s, info, arg_key, use);
+	uint32_t inst_idx = tmpl_open_instance(s, tdecl, args, nargs, info, arg_key, use);
 	if (inst_idx == NO_NODE) return NO_NODE;
 	uint32_t owner = 0;
 	int is_method = info->is_method;
 
 	if (!tmpl_method_owner(s, tdecl, is_method, &owner)) return NO_NODE;
 	TmplBuild b = { .s = s, .info = info, .binds = binds, .arg_key = arg_key, .tdecl = tdecl, .inst_idx = inst_idx, .owner = owner, .bind_count = bind_count, .is_method = is_method };
+	tmpl_frame_push(s, tdecl, args, nargs, use);
 	uint32_t decl = tmpl_build_decl(&b);
-
-	return tmpl_finish_build(&b, decl);
+	uint32_t result = tmpl_finish_build(&b, decl);
+	tmpl_frame_pop(s);
+	return result;
 }
 
 static int tmpl_node_u64_ref (ASTNode *n)

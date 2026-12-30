@@ -64,18 +64,36 @@ tests/sema/218_op_overload_err_src.r2:45:16: ERROR: ambiguous call to overloaded
 tests/sema/218_op_overload_err_src.r2:46:16: ERROR: no overload of operator '+' matches the arguments
      46 |         var c : A = a + "x";
         |                       ^
+tests/sema/218_op_overload_err_src.r2:9:5: note: candidate 'A::op +(i32) : A' rejected: argument 1 has type 'string', expected 'i32'
+      9 |         op + (self, k : i32) : A { return A(); }
+        |            ^
+tests/sema/218_op_overload_err_src.r2:10:5: note: candidate 'A::op +(u32) : A' rejected: argument 1 has type 'string', expected 'u32'
+     10 |         op + (self, k : u32) : A { return A(); }
+        |            ^
 tests/sema/218_op_overload_err_src.r2:48:16: ERROR: ambiguous call to overloaded operator '*'
      48 |         var e : D = d * 1;
         |                       ^
 tests/sema/218_op_overload_err_src.r2:51:18: ERROR: no overload of operator '==' matches the arguments
      51 |         var q : i64 = x == y;
         |                         ^~
+tests/sema/218_op_overload_err_src.r2:17:5: note: candidate 'B::op ==(i64) : i64' rejected: argument 1 has type 'B', expected 'i64'
+     17 |         op == (self, k : i64) : i64 { return k; }
+        |            ^~
+tests/sema/218_op_overload_err_src.r2:18:5: note: candidate 'B::op ==(i32) : i64' rejected: argument 1 has type 'B', expected 'i32'
+     18 |         op == (self, k : i32) : i64 { return k as i64; }
+        |            ^~
 tests/sema/218_op_overload_err_src.r2:54:4: ERROR: ambiguous call to overloaded operator '+='
      54 |         f += 1;
         |           ^~
 tests/sema/218_op_overload_err_src.r2:55:4: ERROR: no overload of operator '+=' matches the arguments
      55 |         g += "x";
         |           ^~
+tests/sema/218_op_overload_err_src.r2:38:5: note: candidate 'E::op +=(i32)' rejected: argument 1 has type 'string', expected 'i32'
+     38 |         op += (self, k : i32) : void { self.n = self.n + k as i64; }
+        |            ^~
+tests/sema/218_op_overload_err_src.r2:39:5: note: candidate 'E::op +=(u32)' rejected: argument 1 has type 'string', expected 'u32'
+     39 |         op += (self, k : u32) : void { self.n = self.n + k as i64; }
+        |            ^~
 tests/sema/218_op_overload_err_src.r2:57:18: ERROR: ambiguous call to overloaded operator '[]'
      57 |         var _z : i64 = m[1];
         |                         ^
