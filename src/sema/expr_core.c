@@ -41,6 +41,19 @@ static TypeId check_expr_node (Sema *s, uint32_t idx, TypeId want)
 	case NODE_NEW_CTOR: return check_new_ctor(s, idx);
 	case NODE_CTOR_CALL: case NODE_CLASS_EQ: return n->data_type;
 	case NODE_TMPL_CTOR: {
+		if (n->str && n->len) {
+			uint32_t sym = sema_lookup(s, n->str, n->len);
+
+			if (sym != NO_SYMBOL) {
+				uint8_t kind = s->table.symbols[sym].kind;
+
+				if (kind == SYMBOL_VAR || kind == SYMBOL_PARAM
+						|| kind == SYMBOL_FN) {
+					n->type = NODE_FN_CALL;
+					return check_fn_call(s, idx);
+				}
+			}
+		}
 		TypeId cls = type_canon(n->data_type);
 
 		if (type_kind(cls) != TK_CLASS) {

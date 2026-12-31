@@ -1,0 +1,13 @@
+tests/sema/244_defer_sibling_field_src.r2:14:11: WARNING: unused parameter 'self'
+     14 |         destroy (self) { }
+        |                  ^~~~
+tests/sema/244_defer_sibling_field_src.r2:19:18: ERROR: a 'defer (c)' body cannot assign to 'c'
+     19 |         defer (c.x) c.y = 9;
+        |                         ^
+tests/sema/244_defer_sibling_field_src.r2:19:14: ERROR: a 'defer (c)' body cannot use local 'c' (copy it to a new variable before the 'defer', or use a global)
+     19 |         defer (c.x) c.y = 9;
+        |                     ^
+tests/sema/244_defer_sibling_field_src.r2:20:6: WARNING: unused variable 'z'
+     20 |         var z : i64 = c.x;
+        |             ^
+2 errors, 2 warnings

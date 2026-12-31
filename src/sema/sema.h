@@ -45,6 +45,14 @@ typedef struct ImportFx {
 	uint8_t vararg_effect;
 	uint8_t has_ret_alias;
 	uint16_t ret_alias;
+	uint8_t has_ret_effect;
+	uint8_t ret_effect;
+	char *ret_release;
+	uint16_t ret_release_len;
+	uint16_t param_rel_count;
+	char **param_releases;
+	uint16_t *param_release_len;
+	uint8_t *param_own_fn;
 } ImportFx;
 
 typedef struct PreArg {
@@ -154,6 +162,7 @@ typedef struct Sema {
 	uint32_t global_release_cap;
 	TypeFx *type_fx;
 	uint32_t type_fx_count;
+	uint32_t type_fx_cap;
 	uint32_t alloc_sym;
 	uint32_t dealloc_sym;
 	const char *alloc_link;

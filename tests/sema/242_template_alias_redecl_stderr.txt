@@ -1,0 +1,10 @@
+tests/sema/242_template_alias_redecl_src.r2:12:4: ERROR: 'g' already declared in this scope
+     12 | fn g<T> (x : A, y : T) : T { return y; }
+        |    ^
+tests/sema/242_template_alias_redecl_src.r2:11:4: WARNING: unused function 'g'
+     11 | fn g<T> (x : i32, y : T) : T { return y; }
+        |    ^
+tests/sema/242_template_alias_redecl_src.r2:12:4: WARNING: unused function 'g'
+     12 | fn g<T> (x : A, y : T) : T { return y; }
+        |    ^
+1 error, 2 warnings

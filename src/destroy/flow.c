@@ -441,6 +441,10 @@ static uint32_t container_delay_use (FnState *st, int32_t id, uint32_t use)
 
 static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 {
+	if (st->record && unused_own_param(st, id)) {
+		destroy_mark_dead(st, id);
+		return;
+	}
 	if (st->d->idents[id].owner_id >= 0) {
 		destroy_mark_dead(st, id);
 		return;

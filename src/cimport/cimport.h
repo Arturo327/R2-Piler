@@ -31,6 +31,22 @@ typedef struct CImportName {
 	uint16_t len;
 } CImportName;
 
+typedef struct CImportKey {
+	const char *key;
+	uint16_t key_len;
+	const char *sig;
+	uint16_t sig_len;
+	uint32_t node;
+	uint16_t type;
+} CImportKey;
+
+typedef struct CImportNodeKey {
+	uint32_t node;
+	const char *sym;
+	uint16_t sym_len;
+	uint32_t key_idx;
+} CImportNodeKey;
+
 typedef struct CImportNamespace {
 	const char *name;
 	uint16_t name_len;
@@ -69,17 +85,29 @@ typedef struct CImport {
 	CImportNamespace *namespaces;
 	uint32_t ns_count;
 	uint32_t ns_cap;
+	CImportKey *ckeys;
+	uint32_t ckey_count;
+	uint32_t ckey_cap;
+	CImportNodeKey *node_keys;
+	uint32_t node_key_count;
+	uint32_t node_key_cap;
 	void *lib;
 } CImport;
 
 struct Compiler;
 struct CompilerOpts;
 struct Arena;
+struct AST;
 
 uint32_t cimp_ns_find (CImport *ci, const char *name, uint16_t len);
 uint32_t cimp_ns_new (CImport *ci, struct Arena *a, const char *name, uint16_t len);
 uint32_t cimp_ns_of_node (CImport *ci, uint32_t node);
 const char *cimp_ns_spelling (CImport *ci, uint32_t node, uint16_t *len);
+uint32_t cimp_key_register (CImport *ci, struct Arena *a, uint32_t node, const char *sym, uint16_t sym_len, const char *key, uint16_t key_len);
+int cimp_key_set_sig (CImport *ci, struct Arena *a, uint32_t key_idx, const char *sig, uint16_t sig_len);
+CImportKey *cimp_key_for_node (CImport *ci, uint32_t node);
+CImportKey *cimp_key_find (CImport *ci, const char *key, uint16_t len);
+char *cimp_decl_sig (CImport *ci, struct Arena *a, struct AST *ast, uint32_t node, uint16_t *out_len);
 
 int cimport_run (struct Compiler *c, const struct CompilerOpts *opts);
 void cimport_post_sema (struct Compiler *c);

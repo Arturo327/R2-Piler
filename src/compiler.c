@@ -176,6 +176,7 @@ static int compile_sema (Compiler *c, CompilerOpts *opts)
 	}
 	c->sema.type_fx = c->parser.type_fx;
 	c->sema.type_fx_count = c->parser.type_fx_count;
+	c->sema.type_fx_cap = c->parser.type_fx_cap;
 	sema_run(&c->sema);
 	cimport_post_sema(c);
 

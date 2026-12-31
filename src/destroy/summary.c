@@ -40,7 +40,9 @@ static void setup_param_ident (FnState *st, IRInstr *in, uint32_t k, int summary
 	if (!own && !hoist) return;
 	Ident *p = st->d->idents + id;
 	TypeId base = types[in->data_type].base;
-	uint32_t sym = type_kind(base) == TK_CLASS
+	int own_fn = st->fn->param_annot && slot < st->fn->param_count
+			&& (st->fn->param_annot[slot] & IR_PARAM_OWN_FN);
+	uint32_t sym = !own_fn && type_kind(base) == TK_CLASS
 			? class_destroy_sym(st->d, base) : NO_SYMBOL;
 
 	p->owned = 1;
@@ -49,11 +51,24 @@ static void setup_param_ident (FnState *st, IRInstr *in, uint32_t k, int summary
 	if (sym != NO_SYMBOL) {
 		p->inited = 1;
 		p->destroy_sym = sym;
-	} else if (type_kind(base) == TK_CLASS && types[base].has_vtable
+	} else if (!own_fn && type_kind(base) == TK_CLASS && types[base].has_vtable
 			&& types[base].vtable_count) {
 		p->inited = 1;
 		p->dyn_destroy = 1;
 	}
+}
+
+static void setup_class_param_ident (FnState *st, IRInstr *in, uint32_t k, int summary, TypeId cls)
+{
+	int32_t id = new_ident(st, IDENT_PARAM, k, in->dst);
+
+	if (id < 0) return;
+	st->sum.param_ids[in->target] = id;
+	Ident *p = st->d->idents + id;
+
+	p->cell_type = cls;
+	p->destroy_sym = class_destroy_sym(st->d, type_repr(cls));
+	(void)summary;
 }
 
 static void setup_params (FnState *st, int summary)
@@ -70,6 +85,12 @@ static void setup_params (FnState *st, int summary)
 		if (in->op != IR_PARAM || in->dst == st->fn->sret) continue;
 		if (in->target >= st->param_n) continue;
 		st->param_regs[in->target] = in->dst;
+		TypeId pt = TYPE_ERROR;
+		uint32_t n8 = 0;
+		if (fn_class_param_slot(st->ir, st->fn, in->target, &pt, &n8) && n8) {
+			setup_class_param_ident(st, in, k, summary, pt);
+			continue;
+		}
 		if (type_kind(in->data_type) != TK_PTR) continue;
 		setup_param_ident(st, in, k, summary);
 	}

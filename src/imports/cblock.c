@@ -10,6 +10,10 @@ typedef struct CNameMeta {
 	uint16_t sym_len;
 	const char *spell;
 	uint16_t spell_len;
+	const char *key;
+	uint16_t key_len;
+	const char *sig;
+	uint16_t sig_len;
 } CNameMeta;
 
 typedef struct CBlock {
@@ -99,24 +103,80 @@ static void block_push_define (CBlock *b, const char *v, uint32_t len)
 	b->defines[b->define_count++] = block_copy(b->l, v, len);
 }
 
-static void block_push_name (CBlock *b, const char *v, uint32_t len)
+static CNameMeta *block_meta_find (CBlock *b, const char *sym, uint32_t sym_len)
 {
-	const char *eq = strstr(v, " = ");
-	uint32_t sym_len = eq ? (uint32_t)(eq - v) : 0;
+	for (uint32_t i = 0; i < b->name_count; i++) {
+		CNameMeta *m = b->names + i;
 
-	if (!eq || !sym_len || eq + 3 >= v + len) return;
+		if (m->sym_len == sym_len && memcmp(m->sym, sym, sym_len) == 0)
+			return m;
+	}
 	if (b->name_count >= b->name_cap) {
 		uint32_t old = b->name_cap;
 		b->name_cap = old ? old << 1 : 16;
 		b->names = arena_realloc(&b->l->c->arena, b->names,
 				sizeof(CNameMeta) * old, sizeof(CNameMeta) * b->name_cap);
 	}
-	const char *spell = eq + 3;
+	CNameMeta *m = b->names + b->name_count++;
+
+	memset(m, 0, sizeof(*m));
+	m->sym = block_copy(b->l, sym, sym_len);
+	m->sym_len = (uint16_t)sym_len;
+	return m;
+}
+
+static void block_push_name (CBlock *b, const char *v, uint32_t len)
+{
+	const char *eq = strstr(v, " = ");
+	uint32_t sym_len = eq ? (uint32_t)(eq - v) : 0;
+
+	if (!eq || !sym_len || eq + 3 >= v + len) return;
+	CNameMeta *m = block_meta_find(b, v, sym_len);
 	uint32_t spell_len = len - sym_len - 3;
 
-	b->names[b->name_count++] = (CNameMeta){
-		block_copy(b->l, v, sym_len), (uint16_t)sym_len,
-		block_copy(b->l, spell, spell_len), (uint16_t)spell_len };
+	m->spell = block_copy(b->l, eq + 3, spell_len);
+	m->spell_len = (uint16_t)spell_len;
+}
+
+static int hex_digit (char c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static char *block_hex (CBlock *b, const char *s, uint32_t len, uint16_t *out_len)
+{
+	if (len % 2) return NULL;
+	char *out = arena_alloc(&b->l->c->arena, len / 2 + 1);
+
+	for (uint32_t i = 0; i < len / 2; i++) {
+		int hi = hex_digit(s[i * 2]);
+		int lo = hex_digit(s[i * 2 + 1]);
+
+		if (hi < 0 || lo < 0) return NULL;
+		out[i] = (char)((hi << 4) | lo);
+	}
+	out[len / 2] = '\0';
+	*out_len = (uint16_t)(len / 2);
+	return out;
+}
+
+static void block_push_hex (CBlock *b, const char *v, uint32_t len, int sig)
+{
+	const char *sp = memchr(v, ' ', len);
+	if (!sp || sp == v) return;
+	const char *h = sp + 1;
+	while (h < v + len && *h == ' ') h++;
+	uint16_t out_len = 0;
+	char *dec = block_hex(b, h, (uint32_t)(v + len - h), &out_len);
+
+	if (!dec) return;
+	CNameMeta *m = block_meta_find(b, v, (uint32_t)(sp - v));
+
+	if (sig) { m->sig = dec; m->sig_len = out_len; }
+	else { m->key = dec; m->key_len = out_len; }
 }
 
 static void block_include (CBlock *b, const char *v, uint32_t len)
@@ -149,6 +209,14 @@ static int block_meta (CBlock *b, const Line *line)
 		block_push_name(b, v, len);
 		return 1;
 	}
+	if (line_key(line, "// c-key:", &v, &len)) {
+		block_push_hex(b, v, len, 0);
+		return 1;
+	}
+	if (line_key(line, "// c-sig:", &v, &len)) {
+		block_push_hex(b, v, len, 1);
+		return 1;
+	}
 	return 0;
 }
 
@@ -164,7 +232,28 @@ static void ns_push_node (CImportNamespace *ns, Arena *a, uint32_t node)
 	ns->nodes[ns->node_count++] = node;
 }
 
-static void block_collect_names (CBlock *b, ImportModule *m)
+static int block_collect_meta (CBlock *b, uint32_t node, ASTNode *n, CNameMeta *meta)
+{
+	if (b->ns->name_count >= b->ns->name_cap) {
+		uint32_t old = b->ns->name_cap;
+		b->ns->name_cap = old ? old << 1 : 16;
+		b->ns->names = arena_realloc(&b->l->c->arena, b->ns->names, sizeof(CImportName) * old, sizeof(CImportName) * b->ns->name_cap);
+	}
+	b->ns->names[b->ns->name_count++] = (CImportName){ node, meta->spell, meta->spell_len };
+	if (!meta->key) return 0;
+	CImport *ci = &b->l->c->cimport;
+	uint32_t idx = cimp_key_register(ci, &b->l->c->arena, node, n->str, n->len, meta->key, meta->key_len);
+
+	if (!meta->sig || cimp_key_set_sig(ci, &b->l->c->arena, idx, meta->sig, meta->sig_len))
+		return 0;
+	ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
+
+	error_report(&b->l->c->err, ERR_ERROR, loc, "C type '%.*s' has a different layout/ABI definition in another import", (int)meta->spell_len, meta->spell);
+	b->l->failed = 1;
+	return 1;
+}
+
+static int block_collect_names (CBlock *b, ImportModule *m)
 {
 	AST *ast = &b->l->c->parser.ast;
 
@@ -177,17 +266,11 @@ static void block_collect_names (CBlock *b, ImportModule *m)
 
 			if (meta->sym_len != n->len || memcmp(meta->sym, n->str, n->len) != 0)
 				continue;
-			if (b->ns->name_count >= b->ns->name_cap) {
-				uint32_t old = b->ns->name_cap;
-				b->ns->name_cap = old ? old << 1 : 16;
-				b->ns->names = arena_realloc(&b->l->c->arena, b->ns->names,
-						sizeof(CImportName) * old, sizeof(CImportName) * b->ns->name_cap);
-			}
-			b->ns->names[b->ns->name_count++] = (CImportName){
-				m->items[i].node, meta->spell, meta->spell_len };
+			if (block_collect_meta(b, m->items[i].node, n, meta)) return 1;
 			break;
 		}
 	}
+	return 0;
 }
 
 static void block_store_meta (CBlock *b)
@@ -203,36 +286,34 @@ static void block_store_meta (CBlock *b)
 	b->ns->loaded = 1;
 }
 
+static int block_existing_ns (CBlock *b, CImportNamespace *ns)
+{
+	uint32_t len = (uint32_t)(b->end - b->start);
+
+	if (ns->block && ns->block_len == len && memcmp(ns->block, b->start, len) == 0)
+		return 0;
+	ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
+
+	error_report(&b->l->c->err, ERR_ERROR, loc, "C namespace '%.*s' is declared differently by another imported module", (int)b->ns_len, b->ns_name);
+	b->l->failed = 1;
+	return 1;
+}
+
 static int block_finish (CBlock *b)
 {
 	CImport *ci = &b->l->c->cimport;
 	uint32_t existing = cimp_ns_find(ci, b->ns_name, b->ns_len);
 
-	if (existing != CIMP_NO_NS) {
-		CImportNamespace *ns = ci->namespaces + existing;
-		uint32_t len = (uint32_t)(b->end - b->start);
-
-		if (ns->block && ns->block_len == len
-				&& memcmp(ns->block, b->start, len) == 0) return 0;
-		ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
-
-		error_report(&b->l->c->err, ERR_ERROR, loc,
-				"C namespace '%.*s' is declared differently by another imported module",
-				(int)b->ns_len, b->ns_name);
-		b->l->failed = 1;
-		return 1;
-	}
+	if (existing != CIMP_NO_NS)
+		return block_existing_ns(b, ci->namespaces + existing);
 	uint32_t idx = cimp_ns_new(ci, &b->l->c->arena, b->ns_name, b->ns_len);
 
 	b->ns = ci->namespaces + idx;
-	uint32_t module = imports_new_c_module(&b->l->c->sema, &b->l->c->arena,
-			b->ns_name, b->ns_len);
+	uint32_t module = imports_new_c_module(&b->l->c->sema, &b->l->c->arena, b->ns_name, b->ns_len);
 	if (module == NO_MODULE || imports_add_c_alias(&b->l->c->sema, module, b->ns_name, b->ns_len)) {
 		ErrorLoc loc = error_string_loc(&b->l->c->err, node_loc(b->l->c->parser.ast.nodes + b->use));
 
-		error_report(&b->l->c->err, ERR_ERROR, loc,
-				"C namespace '%.*s' conflicts with a module qualifier",
-				(int)b->ns_len, b->ns_name);
+		error_report(&b->l->c->err, ERR_ERROR, loc, "C namespace '%.*s' conflicts with a module qualifier", (int)b->ns_len, b->ns_name);
 		b->l->failed = 1;
 		return 1;
 	}
@@ -241,7 +322,7 @@ static int block_finish (CBlock *b)
 
 	if (import_parse_c_block(b->l, module, code, b->path, b->use)) return 1;
 	block_store_meta(b);
-	block_collect_names(b, b->l->c->sema.modules + module);
+	if (block_collect_names(b, b->l->c->sema.modules + module)) return 1;
 	return 0;
 }
 

@@ -420,6 +420,36 @@ static void emit_tpl_node (R2i *r, uint32_t i, uint32_t old, uint32_t decl, uint
 	r2i_printf(r, "\n");
 }
 
+static const char *fx_link_sym (R2i *r, TypeFx *fx, uint16_t *out_len)
+{
+	if (!fx->fn || !fx->fn_len) return NULL;
+	AST *ast = r->sema->ast;
+	uint32_t found = NO_NODE;
+	int count = 0;
+
+	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE;
+			idx = ast->nodes[idx].next_bro) {
+		ASTNode *n = ast->nodes + idx;
+
+		if (n->type != NODE_FN_DEC && n->type != NODE_EXTERN_FN_DEC) continue;
+		if (!n->str || n->len != fx->fn_len
+				|| memcmp(n->str, fx->fn, fx->fn_len) != 0) continue;
+		if (n->flags & NODE_FLAG_IMPORTED) continue;
+		found = idx;
+		count++;
+	}
+	if (count != 1 || found == NO_NODE) return NULL;
+	uint32_t sym = ast->nodes[found].sym;
+
+	if (sym == NO_SYMBOL) return NULL;
+	uint32_t id = r->sema->table.symbols[sym].ir_id;
+
+	if (id == NO_REG || id >= r->ir->fn_count || !r->ir->fns[id].sym)
+		return NULL;
+	*out_len = (uint16_t)strlen(r->ir->fns[id].sym);
+	return r->ir->fns[id].sym;
+}
+
 static void emit_template_record (R2i *r, uint32_t decl, int hidden, RefSet *rs, int collect_refs)
 {
 	Sema *s = r->sema;
@@ -432,6 +462,19 @@ static void emit_template_record (R2i *r, uint32_t decl, int hidden, RefSet *rs,
 	emit_tpl_header(r, decl, count, hidden, map);
 	emit_lines(r, list, count);
 	for (uint32_t i = 0; i < count; i++) emit_tpl_node(r, i, list[i], decl, map, total);
+	for (uint32_t i = 0; i < s->type_fx_count; i++) {
+		TypeFx *fx = s->type_fx + i;
+
+		if (fx->node >= total || map[fx->node] == NO_NODE) continue;
+		r2i_printf(r, "// r2i-tpl: fx %u %u %u ", map[fx->node], (unsigned)fx->level, (unsigned)fx->mark);
+		uint16_t flen = 0;
+		const char *link = fx_link_sym(r, fx, &flen);
+
+		if (link) print_hex(r, link, flen);
+		else if (fx->fn && fx->fn_len) print_hex(r, fx->fn, fx->fn_len);
+		else r2i_printf(r, "-");
+		r2i_printf(r, "\n");
+	}
 	r2i_printf(r, "// r2i-tpl: end\n");
 	if (collect_refs) collect_ast_names(r, decl, rs);
 }
@@ -613,6 +656,95 @@ static void collect_pub_templates (R2iTmpl *rt, TemplateList *tl)
 	}
 }
 
+static IRFn *instance_irfn (R2i *r, TmplInstance *it)
+{
+	if (it->sym != NO_SYMBOL && it->sym < r->sema->table.count) {
+		uint32_t id = r->sema->table.symbols[it->sym].ir_id;
+
+		if (id != NO_REG && id < r->ir->fn_count) return r->ir->fns + id;
+	}
+	for (uint32_t i = 0; i < r->ir->fn_count; i++)
+		if (r->ir->fns[i].sym && strcmp(r->ir->fns[i].sym, it->link) == 0)
+			return r->ir->fns + i;
+	return NULL;
+}
+
+static void emit_param_rel_line (R2i *r, IRFn *fn)
+{
+	int any = 0;
+
+	for (uint32_t i = 0; i < fn->param_count; i++) {
+		int rel = fn->param_releases && fn->param_releases[i];
+		int own = fn->param_annot && (fn->param_annot[i] & IR_PARAM_OWN_FN);
+
+		if (rel || own) any = 1;
+	}
+	if (!any) return;
+	r2i_printf(r, "// param-rel: %s", fn->sym);
+	for (uint32_t i = 0; i < fn->param_count; i++) {
+		int rel = fn->param_releases && fn->param_releases[i];
+		int own = fn->param_annot && (fn->param_annot[i] & IR_PARAM_OWN_FN);
+
+		if (!rel && !own) continue;
+		r2i_printf(r, " %u=%d:%s", i, own ? 1 : 0, rel ? fn->param_releases[i] : "-");
+	}
+	r2i_printf(r, "\n");
+}
+
+static void emit_instance_meta (R2i *r, IRFn *fn)
+{
+	if (!fn || !fn->sym) return;
+	ASTNode *n = fn->decl < r->ir->ast->count
+			? r->ir->ast->nodes + fn->decl : NULL;
+	int vararg = 0;
+
+	if (n && n->type == NODE_FN_DEC) {
+		uint32_t args = r->ir->ast->nodes[n->child].flags;
+
+		vararg = (args & (NODE_FLAG_VARARG | NODE_FLAG_VARARG_TYPED)) != 0;
+	}
+	if (fn->has_effects || fn->has_vararg_effect || vararg)
+		emit_fx(r, fn, vararg);
+	emit_param_rel_line(r, fn);
+	if (fn->has_effects && fn->ret_effect != IR_RET_NONE && fn->ret_count <= 1) {
+		const char *name = "none";
+		const char *rel = fn->ret_release ? fn->ret_release : "-";
+
+		if (fn->ret_effect == IR_RET_RELEASE) name = "release";
+		else if (fn->ret_effect == IR_RET_DELETE) name = "delete";
+		else if (fn->ret_effect == IR_RET_DROP) name = "drop";
+		r2i_printf(r, "// ret-effect: %s %s %s\n", fn->sym, name, rel);
+	}
+	r2i_make_ret_alias(r, fn);
+	r2i_make_ret_destroy(r, fn);
+}
+
+static void emit_class_priv_templates (R2iTmpl *rt, ASTNode *n, RefSet *rs)
+{
+	for (uint32_t m = n->child; m != NO_NODE; m = rt->ast->nodes[m].next_bro) {
+		ASTNode *fn = rt->ast->nodes + m;
+
+		if (fn->type != NODE_FN_DEC || fn->tmpl == NO_TMPL
+				|| !(fn->flags & NODE_FLAG_PRIV) || rt->emitted[m]) continue;
+		rt->emitted[m] = 1;
+		emit_template_record(rt->r, m, 1, rs, 1);
+		collect_decl_sig_names(rt->r, m, rs);
+	}
+}
+
+static void emit_pub_class_priv_templates (R2iTmpl *rt, RefSet *rs)
+{
+	AST *ast = rt->ast;
+
+	for (uint32_t idx = ast->nodes[0].child; idx != NO_NODE; idx = ast->nodes[idx].next_bro) {
+		ASTNode *n = ast->nodes + idx;
+
+		if (n->type != NODE_CLASS_DEC || !(n->flags & NODE_FLAG_PUB)
+				|| (n->flags & NODE_FLAG_IMPORTED)) continue;
+		emit_class_priv_templates(rt, n, rs);
+	}
+}
+
 static void emit_instances (R2i *r)
 {
 	Sema *s = r->sema;
@@ -624,6 +756,7 @@ static void emit_instances (R2i *r)
 		r2i_printf(r, "// r2i-inst: %s %s %s ", it->origin_mod, it->hash, it->link);
 		print_hex(r, it->arg_key, (uint16_t)strlen(it->arg_key));
 		r2i_printf(r, "\n");
+		emit_instance_meta(r, instance_irfn(r, it));
 	}
 }
 
@@ -643,6 +776,7 @@ void r2i_make_templates (R2i *r)
 		emit_template_record(r, d, 0, &refs, 1);
 		collect_decl_sig_names(r, d, &refs);
 	}
+	emit_pub_class_priv_templates(&rt, &refs);
 	process_refs(&rt, &refs);
 	emit_instances(r);
 }

@@ -243,7 +243,7 @@ int check_cond (Sema *s, uint32_t cond, int alw_err)
 			|| (type != TYPE_ERROR && type_is_aggregate(type)))
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + cond),
 				"expression with resulting type %s is not valid as a condition",
-				types[type].name);
+				type_display_name(type));
 	finalize_type(s, cond, type);
 
 	int v = const_cond_value(s, cond);
@@ -487,7 +487,7 @@ static uint32_t check_case_value (Sema *s, uint32_t pos, TypeId type, uint64_t *
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + pos),
 				"case value of type %s does not match the switch type %s;"
 				" use an explicit cast with 'as'",
-				type_display_name(vt), types[type].name);
+				type_display_name(vt), type_display_name(type));
 		return pos;
 	}
 	n = s->ast->nodes + cast;
@@ -608,7 +608,7 @@ static uint32_t ret_value_type (Sema *s, uint32_t idx, uint32_t val, TypeId ret)
 
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"cannot return %s from a function returning %s; %s",
-			type_display_name(val_type), types[ret].name, hint);
+			type_display_name(val_type), type_display_name(ret), hint);
 	return cast;
 }
 
@@ -621,7 +621,7 @@ static void check_bare_return (Sema *s, uint32_t idx, uint32_t count)
 				"missing return values: this function returns %u values", count);
 	else if (s->curr_ret != TYPE_VOID && s->curr_ret != TYPE_ERROR)
 		error_report(s->err, ERR_ERROR, node_loc(n),
-				"missing return value of type %s", types[s->curr_ret].name);
+				"missing return value of type %s", type_display_name(s->curr_ret));
 }
 
 static void check_single_return (Sema *s, uint32_t idx, TypeId ret)
@@ -1184,18 +1184,31 @@ static int defer_writes_target (Sema *s, DeferWalk *w, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
 
-	if (n->type == NODE_ID && n->sym == w->xsym) return 1;
-	if (w->target == NO_NODE) return 0;
+	if (w->target == NO_NODE) return n->type == NODE_ID && n->sym == w->xsym;
 	for (;;) {
 		while (n->type == NODE_CAST && n->child != NO_NODE) {
 			idx = n->child;
 			n = s->ast->nodes + idx;
 		}
+		if (n->type == NODE_ID && n->sym == w->xsym) return 1;
 		if (defer_same_path(s, idx, w->target)) return 1;
 		if (n->type != NODE_DOT && n->type != NODE_INDEX) return 0;
 		idx = n->child;
 		n = s->ast->nodes + idx;
 	}
+}
+
+static int defer_whole_target (Sema *s, DeferWalk *w)
+{
+	if (w->target == NO_NODE) return 0;
+	uint32_t idx = w->target;
+	ASTNode *n = s->ast->nodes + idx;
+
+	while (n->type == NODE_CAST && n->child != NO_NODE) {
+		idx = n->child;
+		n = s->ast->nodes + idx;
+	}
+	return n->type == NODE_ID && n->sym == w->xsym;
 }
 
 static int defer_declared_in (Sema *s, uint32_t idx, uint32_t sym)
@@ -1228,11 +1241,12 @@ static void defer_walk_node (Sema *s, DeferWalk *w, uint32_t idx)
 	Symbol *xs = s->table.symbols + w->xsym;
 
 	if (w->target != NO_NODE && defer_same_path(s, idx, w->target)) return;
-	if (n->type == NODE_ID && n->sym != NO_SYMBOL && n->sym != w->xsym && !w->reported
+	if (n->type == NODE_ID && n->sym != NO_SYMBOL && !w->reported
 			&& !defer_declared_in(s, w->body, n->sym)) {
 		Symbol *sp = s->table.symbols + n->sym;
 
-		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0) {
+		if ((sp->kind == SYMBOL_VAR || sp->kind == SYMBOL_PARAM) && sp->depth > 0
+				&& (n->sym != w->xsym || !defer_whole_target(s, w))) {
 			w->reported = 1;
 			error_report(s->err, ERR_ERROR, node_loc(n), "a 'defer (%.*s)' body cannot use local '%.*s' (copy it to a new variable before the 'defer', or use a global)", (int)xs->len, xs->name, (int)n->len, n->str);
 		}

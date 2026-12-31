@@ -576,13 +576,29 @@ static void store_sret (FnState *st, IRInstr *in, int32_t root, int64_t off)
 	}
 }
 
-static int32_t store_value_id (FnState *st, IRInstr *in)
+static int32_t store_value_id (FnState *st, IRInstr *in, uint32_t k)
 {
 	int32_t id = value_ident(st, in->src2);
 
 	if (id < 0 && in->src2 < st->nn && st->regs[in->src2].load_root >= 0) {
-		int32_t at = find_cell(st, (uint32_t)st->regs[in->src2].load_root,
-				st->regs[in->src2].load_off, 0);
+		int dst_glob = 0;
+
+		if (in->src1 < st->nn) {
+			dst_glob = st->regs[in->src1].gref >= 0 || st->regs[in->src1].addr_global;
+			int32_t di = dst_glob ? -1 : last_def_before(st, in->src1, k);
+
+			if (di >= 0 && st->ir->instrs[st->start + di].op == IR_ADDR_GLOBAL)
+				dst_glob = 1;
+		}
+		int32_t lr = st->regs[in->src2].load_root;
+		TypeId rt = type_repr(st->fn->reg_types[in->src2]);
+		TypeKind rk = type_kind(rt);
+
+		if (!(type_is_aggregate(rt) || rk == TK_PTR || rk == TK_FN)
+				&& !dst_glob && (uint32_t)lr < st->nn
+				&& type_kind(type_repr(st->fn->reg_types[lr])) == TK_CLASS)
+			return id;
+		int32_t at = find_cell(st, (uint32_t)lr, st->regs[in->src2].load_off, 0);
 
 		if (at >= 0) id = (int32_t)st->cells[at].ident;
 	}
@@ -1524,13 +1540,22 @@ static int store_global_src_ident (FnState *st, IRInstr *in, int32_t *pid)
 {
 	if (!(in->src2 < st->nn)) return 0;
 	int32_t sr = st->regs[in->src2].load_root;
+	int64_t off = st->regs[in->src2].load_off;
 
 	if (sr < 0 || (uint32_t)sr >= st->nn) return 0;
 	*pid = st->root_init[sr];
+	if (*pid < 0) {
+		int32_t at = find_cell(st, (uint32_t)sr, off, 0);
+
+		if (at >= 0) *pid = (int32_t)st->cells[at].ident;
+	}
 	if (*pid < 0 || (uint32_t)*pid >= st->d->ident_count) return 0;
 	Ident *p = st->d->idents + *pid;
 
-	return p->kind == IDENT_STACK && p->inited && p->destroy_sym != NO_SYMBOL;
+	if (p->kind == IDENT_STACK && p->inited && p->destroy_sym != NO_SYMBOL)
+		return 1;
+	return p->kind == IDENT_PARAM && p->destroy_sym != NO_SYMBOL
+			&& type_kind(type_repr(p->cell_type)) == TK_CLASS;
 }
 
 static void store_global_take_class (FnState *st, int32_t gid, uint32_t gi, int32_t pid, uint32_t k)
@@ -1540,6 +1565,9 @@ static void store_global_take_class (FnState *st, int32_t gid, uint32_t gi, int3
 
 	gp->owned |= p->owned;
 	gp->inited |= p->inited;
+	if (p->kind == IDENT_PARAM && p->destroy_sym != NO_SYMBOL
+			&& type_kind(type_repr(p->cell_type)) == TK_CLASS)
+		gp->inited = 1;
 	gp->concrete = p->concrete;
 	gp->destroy_sym = p->destroy_sym;
 	gp->release_sym = p->release_sym;
@@ -1607,7 +1635,7 @@ static void handle_store_ident_value (FnState *st, IRInstr *in, CellRef *cref, i
 static void handle_store_value (FnState *st, IRInstr *in, CellRef *cref, int32_t root, int64_t off)
 {
 	uint32_t k = cref->k;
-	int32_t id = store_value_id(st, in);
+	int32_t id = store_value_id(st, in, k);
 
 	if (store_global_class_copy(st, in, root, off, k)) return;
 	dyn_store_invalidate(st, in, root, id, k);

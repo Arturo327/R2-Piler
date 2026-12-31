@@ -86,6 +86,7 @@ int tmpl_decl_public (Sema *s, uint32_t decl);
 uint32_t tmpl_declare_named (Sema *s, uint32_t decl, const char *name, uint16_t len, TypeId owner, int is_method);
 void tmpl_declare_top (Sema *s, uint32_t decl);
 void tmpl_register_import_instance (Sema *s, const char *mod, const char *hash, const char *arg_key, const char *link);
+void sema_type_fx_add (Sema *s, const TypeFx *fx);
 
 static inline void tmpl_declare_method (Sema *s, uint32_t decl, TypeId owner, const char *qname, uint16_t qlen)
 {

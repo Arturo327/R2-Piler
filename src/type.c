@@ -772,6 +772,25 @@ int bind_struct_type (TypeId id, const StructField *fields, uint16_t count, uint
 	return 1;
 }
 
+static void mark_inherited_field_used (TypeId id, StructField *f)
+{
+	TypeId cur = id;
+
+	for (int depth = 0; depth < type_count; depth++) {
+		if (cur >= type_count || type_kind(cur) != TK_CLASS) return;
+		TypeId parent = type_canon(type_unconst_of(types[cur].parent));
+
+		if (parent == 0 || parent >= type_count || type_kind(parent) != TK_CLASS)
+			return;
+		Type *pt = types + parent;
+
+		for (uint16_t i = 0; i < pt->field_count; i++)
+			if (pt->fields[i].decl == f->decl) pt->fields[i].used = 1;
+		pt->used = 1;
+		cur = parent;
+	}
+}
+
 StructField *find_field (TypeId id, const char *name, uint16_t len)
 {
 	if (id >= type_count || !type_is_struct_like(id)) return NULL;
@@ -792,6 +811,7 @@ StructField *find_field (TypeId id, const char *name, uint16_t len)
 
 	f->used = 1;
 	types[id].used = 1;
+	if (f->inherited) mark_inherited_field_used(id, f);
 	return f;
 }
 

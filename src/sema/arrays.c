@@ -14,7 +14,7 @@ static uint32_t check_array_scalar (Sema *s, TypeId elem, uint32_t item)
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + item),
 			"cannot initialize an array element of type %s"
 			" with a value of type %s; use an explicit cast with 'as'",
-			types[elem].name, type_display_name(type));
+			type_display_name(elem), type_display_name(type));
 	return item;
 }
 
@@ -27,7 +27,7 @@ static uint32_t check_array_elem (Sema *s, TypeId elem, uint32_t item)
 	if (kind == TK_ARRAY && !is_list && node->type != NODE_LIT_STR)
 		error_report(s->err, ERR_ERROR, node_loc(node),
 				"array element of type %s requires a '{...}' initializer",
-				types[elem].name);
+				type_display_name(elem));
 	else if (kind == TK_ARRAY)
 		check_array_init_at(s, elem, item);
 	else if ((kind == TK_STRUCT || kind == TK_CLASS) && (node->type == NODE_STRUCT_INIT || is_list))
@@ -35,7 +35,7 @@ static uint32_t check_array_elem (Sema *s, TypeId elem, uint32_t item)
 	else if (is_list)
 		error_report(s->err, ERR_ERROR, node_loc(node),
 				"array element of type %s cannot be initialized"
-				" with a '{...}' list", types[elem].name);
+				" with a '{...}' list", type_display_name(elem));
 	else return check_array_scalar(s, elem, item);
 	return item;
 }
@@ -488,7 +488,7 @@ void check_var_init_type (Sema *s, ASTNode *n, TypeId init_type)
 
 	error_report(s->err, ERR_ERROR, node_loc(n),
 			"can't initialize '%.*s' (%s) with a value of type %s; %s",
-			(int)n->len, n->str, types[n->data_type].name,
+			(int)n->len, n->str, type_display_name(n->data_type),
 			type_display_name(init_type), hint);
 }
 

@@ -1,0 +1,7 @@
+tests/asm/144_template_indirect_call_src.r2:14:20: WARNING: unused parameter 'v'
+     14 |         fn call<T> (self, v : T) : i64 { return self.h() + 1; }
+        |                           ^
+tests/asm/144_template_indirect_call_src.r2:19:10: note: in instantiation of 'C::call<i64>' requested here
+     19 |         return c.call<i64>(0);
+        |                 ^~~~
+0 errors, 1 warning

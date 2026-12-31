@@ -260,6 +260,9 @@ static uint16_t resolve_scan_name (Destroyer *d, const char *name, uint16_t len,
 const char *resolve_source_name (Destroyer *d, const char *name, uint16_t len,
 		uint16_t line, uint16_t col)
 {
+	uint32_t direct = destroy_fn_by_sym(d, name, len);
+
+	if (direct != NO_REG) return d->ir->fns[direct].sym;
 	uint32_t found = NO_NODE;
 	uint32_t count = 0;
 	uint16_t sep = resolve_scan_name(d, name, len, &found, &count);

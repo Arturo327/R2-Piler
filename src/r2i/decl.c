@@ -336,7 +336,7 @@ static int fx_syn_same (IRFn *fn, TypeId var_type)
 	return 1;
 }
 
-static void emit_fx (R2i *r, IRFn *fn, int vararg)
+void emit_fx (R2i *r, IRFn *fn, int vararg)
 {
 	r2i_printf(r, "// fx: %s", fn->sym);
 	if (fn->has_effects && fn->param_effects) {
@@ -387,7 +387,7 @@ static int ret_destroy_kept (R2i *r, IRFn *fn, uint32_t i)
 	return dsym == sym ? 0 : sym;
 }
 
-static void r2i_make_ret_destroy (R2i *r, IRFn *fn)
+void r2i_make_ret_destroy (R2i *r, IRFn *fn)
 {
 	if (!fn || !fn->ret_destroy_syms) return;
 	uint32_t n = fn->ret_count > 1 ? fn->ret_count : 1;
@@ -408,7 +408,7 @@ static void r2i_make_ret_destroy (R2i *r, IRFn *fn)
 	r2i_printf(r, "\n");
 }
 
-static void r2i_make_ret_alias (R2i *r, IRFn *fn)
+void r2i_make_ret_alias (R2i *r, IRFn *fn)
 {
 	if (!fn || !fn->ret_alias_valid) return;
 	TypeKind k = type_kind(type_repr(fn->ret_type));
@@ -451,8 +451,12 @@ void r2i_make_fn (R2i *r, ASTNode *n, int is_extern)
 	ASTNode *args = r->ir->ast->nodes + n->child;
 	ASTNode *ret = r->ir->ast->nodes + args->next_bro;
 
+	int cimp = (n->flags & NODE_FLAG_C_IMPORT) != 0;
+
 	if (n->flags & NODE_FLAG_EXPORT)
 		r2i_printf(r, "export fn %s (", fn->sym);
+	else if (is_extern && cimp)
+		r2i_printf(r, "pub extern fn %.*s (", (int)n->len, n->str);
 	else if (is_extern)
 		r2i_printf(r, "pub extern fn %s (", fn->sym);
 	else r2i_printf(r, "pub fn %s (", fn->sym);
@@ -475,6 +479,8 @@ void r2i_make_global (R2i *r, ASTNode *n, int is_extern)
 	if (g->owns_heap) r2i_printf(r, "// owns-heap: %s\n", g->sym);
 	if (n->flags & NODE_FLAG_EXPORT)
 		r2i_printf(r, "export %s %s : ", kind, g->sym);
+	else if (is_extern && (n->flags & NODE_FLAG_C_IMPORT))
+		r2i_printf(r, "pub extern %s %.*s : ", kind, (int)n->len, n->str);
 	else if (is_extern)
 		r2i_printf(r, "pub extern %s %s : ", kind, g->sym);
 	else r2i_printf(r, "pub %s %s : ", kind, g->sym);

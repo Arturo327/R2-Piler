@@ -472,6 +472,8 @@ static void make_kind (CImpRun *r, uint8_t kind)
 
 		if (d->skip || !d->named || d->kind != kind) continue;
 		r->loc = d->loc;
+		uint32_t before = r->ast->count;
+
 		switch (kind)
 		{
 		case CDECL_TYPEDEF: make_typedef(r, d); break;
@@ -485,6 +487,9 @@ static void make_kind (CImpRun *r, uint8_t kind)
 		case CDECL_VAR: make_var(r, d); break;
 		default: break;
 		}
+		if (!d->skip && r->ast->count > before
+				&& (kind == CDECL_TYPEDEF || kind == CDECL_RECORD || kind == CDECL_ENUM))
+			d->node = before;
 	}
 }
 

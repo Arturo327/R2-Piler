@@ -104,7 +104,7 @@ static TypeId bitfield_holder (Sema *s, uint32_t idx)
 	else if (f->sym > 8u * types[t].size)
 		error_report(s->err, ERR_ERROR, node_loc(f),
 				"bitfield width %u does not fit in type %s (%u bits)",
-				f->sym, types[t].name, 8u * types[t].size);
+				f->sym, type_display_name(t), 8u * types[t].size);
 	else {
 		f->data_type = t;
 		return t;
@@ -133,11 +133,18 @@ void sema_decl_struct (Sema *s, uint32_t idx)
 		return;
 	}
 
+	CImportKey *key = sema_cimp_key(s, idx);
+
+	if (key && key->type) {
+		sema_declare(s, idx, SYMBOL_TYPE, (TypeId)key->type);
+		return;
+	}
 	TypeId id = add_type(n->str, n->len, is_class ? TK_CLASS : TK_STRUCT, TYPE_VOID);
 	if (id == TYPE_ERROR) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "too many types");
 		return;
 	}
+	if (key) key->type = id;
 	types[id].base = id;
 	types[id].decl = idx;
 	types[id].is_union = !is_class && (n->flags & NODE_FLAG_UNION) != 0;
@@ -177,7 +184,7 @@ static TypeId field_type (Sema *s, uint32_t idx)
 		error_report(s->err, ERR_ERROR, node_loc(f),
 				"field '%.*s' has incomplete type '%s';"
 				" a struct cannot contain itself, use a pointer",
-				(int)f->len, f->str, types[dep].name);
+				(int)f->len, f->str, type_display_name(dep));
 		f->type_node = NO_TYPE_NODE;
 		f->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
@@ -497,7 +504,7 @@ static void prepare_class_one (Sema *s, uint32_t idx, uint8_t *state)
 	if (state[id] == 2) return;
 	if (state[id] == 1) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
-				"circular inheritance involving class '%s'", types[id].name);
+				"circular inheritance involving class '%s'", type_display_name(id));
 		types[id].parent = 0;
 		state[id] = 2;
 		return;
@@ -512,11 +519,11 @@ static void prepare_class_one (Sema *s, uint32_t idx, uint8_t *state)
 				: type_canon(type_unconst_of(got));
 		if (got != TYPE_ERROR && got == id)
 			error_report(s->err, ERR_ERROR, node_loc(n),
-					"class '%s' cannot inherit from itself", types[id].name);
+					"class '%s' cannot inherit from itself", type_display_name(id));
 		else if (got != TYPE_ERROR && type_kind(got) != TK_CLASS)
 			error_report(s->err, ERR_ERROR, node_loc(n),
 					"class '%s' can only inherit from a class, not %s",
-					types[id].name, type_display_name(got));
+					type_display_name(id), type_display_name(got));
 		else if (got != TYPE_ERROR) parent = got;
 	}
 	n = s->ast->nodes + idx;
@@ -578,7 +585,7 @@ static void check_field_value (Sema *s, uint32_t item, const StructField *f)
 			|| (kind == TK_ARRAY && !has_slice)) {
 		error_report(s->err, ERR_ERROR, node_loc(fi),
 				"field '%.*s' of type %s cannot be initialized this way",
-				(int)fi->len, fi->str, types[f->type].name);
+				(int)fi->len, fi->str, type_display_name(f->type));
 	} else {
 		TypeId type = check_expr_expect(s, val, f->type);
 
@@ -592,7 +599,7 @@ static void check_field_value (Sema *s, uint32_t item, const StructField *f)
 				error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + item),
 						"cannot initialize field '%.*s' of type %s with a value of type %s;"
 						" use an explicit cast with 'as'",
-						(int)fi->len, f->name, types[f->type].name, type_display_name(type));
+						(int)fi->len, f->name, type_display_name(f->type), type_display_name(type));
 				return;
 			}
 		}
@@ -618,7 +625,7 @@ static void check_field_init (Sema *s, uint32_t item, TypeId st, uint8_t *seen)
 		error_report(s->err, ERR_ERROR, node_loc(fi),
 				"%s '%s' has no field '%.*s'",
 				type_kind(st) == TK_CLASS ? "class" : "struct",
-				types[st].name, (int)fi->len, fi->str);
+				type_display_name(st), (int)fi->len, fi->str);
 		return;
 	}
 	if (seen[f - types[st].fields])
@@ -640,7 +647,7 @@ int as_struct_init (Sema *s, uint32_t idx, TypeId st)
 	if (cls != TYPE_ERROR && type_kind(cls) == TK_CLASS) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"class '%s' cannot be initialized with '{...}'; use '%s(...)'",
-				types[cls].name, types[cls].name);
+				type_display_name(cls), type_display_name(cls));
 		return 0;
 	}
 	if (n->type == NODE_STRUCT_INIT) {
@@ -652,7 +659,7 @@ int as_struct_init (Sema *s, uint32_t idx, TypeId st)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"positional '{...}' initializers are not valid for %s '%s';"
 				" use '.field = value'",
-				type_kind(st) == TK_CLASS ? "class" : "struct", types[st].name);
+				type_kind(st) == TK_CLASS ? "class" : "struct", type_display_name(st));
 		return 0;
 	}
 	n->type = NODE_STRUCT_INIT;

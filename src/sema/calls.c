@@ -48,7 +48,7 @@ static uint32_t adapt_call_arg (Sema *s, uint32_t arg, TypeId arg_type, TypeId p
 
 	error_report(s->err, ERR_ERROR, node_loc(&s->ast->nodes[new_arg]),
 			"argument type %s does not match parameter type %s; %s",
-			type_display_name(arg_type), types[param_type].name, hint);
+			type_display_name(arg_type), type_display_name(param_type), hint);
 	return new_arg;
 }
 
@@ -227,7 +227,7 @@ static uint32_t check_vararg_value (Sema *s, uint32_t arg, TypeId elem)
 		if (!ok)
 			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + out),
 					"variadic argument type %s does not match the element type %s; use an explicit cast with 'as'",
-					type_display_name(arg_type), types[elem].name);
+					type_display_name(arg_type), type_display_name(elem));
 	}
 	if (type_kind(arg_type) == TK_ARRAY || type_kind(arg_type) == TK_SLICE)
 		agg_untrack_root(s, out);
@@ -490,7 +490,7 @@ static int check_spread_arg(Sema *s, uint32_t arg, uint32_t next, uint32_t pos, 
 	if (got != TYPE_ERROR && got != slice && !sema_array_slice_compat(got, slice)) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"spread argument type %s does not match the variadic type %s",
-				type_display_name(got), types[slice].name);
+				type_display_name(got), type_display_name(slice));
 		bad = 1;
 	}
 	return bad;

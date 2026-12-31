@@ -155,11 +155,11 @@ int reject_special_call (Sema *s, uint32_t use, uint32_t sym)
 	if (flags & NODE_FLAG_INIT) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
 				"the initializer of class '%s' cannot be called directly;"
-				" use '%s(...)'", types[fn->owner].name, types[fn->owner].name);
+				" use '%s(...)'", type_display_name(fn->owner), type_display_name(fn->owner));
 	} else if (flags & NODE_FLAG_DESTROY) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
 				"the destructor of class '%s' cannot be called directly;"
-				" use 'drop', 'delete' or 'reset'", types[fn->owner].name);
+				" use 'drop', 'delete' or 'reset'", type_display_name(fn->owner));
 	} else return 0;
 	s->ast->nodes[use].data_type = TYPE_ERROR;
 	return 1;
@@ -174,8 +174,8 @@ void check_method_visibility (Sema *s, uint32_t sym, uint32_t use)
 	if (!(decl->flags & NODE_FLAG_PRIV)) return;
 	if (s->curr_class == fn->owner) return;
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
-			"method '%.*s::%.*s' is private", (int)types[fn->owner].len,
-			types[fn->owner].name, (int)decl->len, decl->str);
+			"method '%s::%.*s' is private",
+			type_display_name(fn->owner), (int)decl->len, decl->str);
 }
 
 static void mark_class_self (Sema *s, uint32_t fn_idx, TypeId owner)
@@ -379,7 +379,7 @@ static uint32_t make_super_self_ptr (Sema *s, uint32_t use, TypeId target)
 
 	if (!ok) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
-				"cannot convert 'self' to '%s'", types[ptr].name);
+				"cannot convert 'self' to '%s'", type_display_name(ptr));
 		return NO_NODE;
 	}
 	return cast;
@@ -471,7 +471,7 @@ static void report_super_required (Sema *s, uint32_t idx, TypeId parent)
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"the initializer of class '%s' must call 'super(...)' because"
 			" the initializer of '%s' requires arguments",
-			types[s->curr_class].name, types[parent].name);
+			type_display_name(s->curr_class), type_display_name(parent));
 }
 
 static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent,
@@ -481,7 +481,11 @@ static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent,
 	uint32_t init = class_init_node(s, parent);
 
 	if (init == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(n), "base class '%s' has no initializer", types[parent].name);
+		error_report(s->err, ERR_ERROR, node_loc(n), "base class '%s' has no initializer", type_display_name(parent));
+		return 0;
+	}
+	if (n->virt && base_init_requires_args(s, init)) {
+		report_super_required(s, idx, parent);
 		return 0;
 	}
 	uint32_t chosen = init;
@@ -611,12 +615,12 @@ void maybe_inject_base_init (Sema *s, uint32_t fn_idx)
 
 	if (body == NO_NODE || s->ast->nodes[body].type != NODE_BLOCK) return;
 	if (stmt_may_repeat_super(s, body)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn), "the initializer of class '%s' calls 'super(...)' more than once on some path", types[s->curr_class].name);
+		error_report(s->err, ERR_ERROR, node_loc(fn), "the initializer of class '%s' calls 'super(...)' more than once on some path", type_display_name(s->curr_class));
 		return;
 	}
 	if (stmt_guarantees(s, body, 1)) return;
 	if (body_has_super_call(s, body)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn), "the initializer of class '%s' must call 'super(...)' on every path", types[s->curr_class].name);
+		error_report(s->err, ERR_ERROR, node_loc(fn), "the initializer of class '%s' must call 'super(...)' on every path", type_display_name(s->curr_class));
 		return;
 	}
 	if (body_has_defer_super(s, body, 0)) return;
@@ -639,7 +643,7 @@ void check_destroy_self (Sema *s, uint32_t fn_idx, TypeId owner)
 	if (!class_fn_has_self(s, fn_idx))
 		error_report(s->err, ERR_ERROR, node_loc(fn),
 				"destructor of class '%s' needs 'self' to destroy base class '%s'",
-				types[owner].name, types[parent].name);
+				type_display_name(owner), type_display_name(parent));
 }
 
 static uint32_t find_base_virtual (Sema *s, TypeId cls, uint32_t fn_idx, uint16_t *slot, TypeId *owner_out)
@@ -978,7 +982,7 @@ static int op_assign_types_ok (Sema *s, uint32_t fn_idx, TypeId owner)
 		return 1;
 	error_report(s->err, ERR_ERROR, node_loc(fn),
 			"operator '=' of class '%s' must take a value of the class by value",
-			types[owner].name);
+			type_display_name(owner));
 	return 0;
 }
 
@@ -1044,7 +1048,7 @@ static void declare_class_op (Sema *s, uint32_t fn_idx, TypeId owner)
 	if (class_op_same_signature(s, owner, fn_idx, op)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx),
 				"class '%s' already has operator '%s' with the same parameters",
-				types[owner].name, op_spelling(op));
+				type_display_name(owner), op_spelling(op));
 		return;
 	}
 	if (!op_types_ok(s, fn_idx, owner)) return;
@@ -1138,7 +1142,7 @@ static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 	if ((is_init || is_destroy) && (fn->flags & NODE_FLAG_PRIV))
 		error_report(s->err, ERR_ERROR, node_loc(fn), is_init ? "an initializer cannot be private" : "a destructor cannot be private");
 	if (is_destroy && class_has_destroy_before(s, owner, fn_idx)) {
-		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has a destructor", types[owner].name);
+		error_report(s->err, ERR_ERROR, node_loc(fn), "class '%s' already has a destructor", type_display_name(owner));
 		return;
 	}
 
@@ -1147,7 +1151,7 @@ static void declare_class_method (Sema *s, uint32_t fn_idx, TypeId owner)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx), "an initializer must take 'self' as its first parameter");
 	if (is_destroy && !destroy_params_ok(s, fn_idx)) return;
 	if (is_init && class_init_same_signature(s, owner, fn_idx)) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx), "class '%s' already has an initializer with the same parameters", types[owner].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + fn_idx), "class '%s' already has an initializer with the same parameters", type_display_name(owner));
 		return;
 	}
 	register_class_method(s, fn_idx, owner);

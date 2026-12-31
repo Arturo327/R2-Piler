@@ -1,0 +1,4 @@
+app.r2:13:6: WARNING: unused variable 'x'
+     13 |         var x : i64 = p.x;
+        |             ^
+0 errors, 1 warning

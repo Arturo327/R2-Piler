@@ -1,0 +1,7 @@
+tests/asm/151_class_value_return_src.r2:15:11: WARNING: unused parameter 'self'
+     15 |         destroy (self) { destroyed += 1; }
+        |                  ^~~~
+tests/asm/151_class_value_return_src.r2:24:6: WARNING: unused variable 'x'
+     24 |         var x : i64 = d.x;
+        |             ^
+0 errors, 2 warnings

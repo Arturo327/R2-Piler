@@ -138,7 +138,7 @@ void check_drop (Sema *s, uint32_t idx)
 	uint32_t destroy = class_destroy_node(s, cls);
 
 	if (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable)) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'drop' is not available", types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'drop' is not available", type_display_name(cls));
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return;
 	}
@@ -198,9 +198,9 @@ void check_reset (Sema *s, uint32_t idx)
 	uint32_t init = class_init_node(s, cls);
 
 	if (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable))
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'reset' is not available", types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no destructor; 'reset' is not available", type_display_name(cls));
 	if (init == NO_NODE)
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'reset' is not available", types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'reset' is not available", type_display_name(cls));
 
 	if (!check_reset_args(s, idx, cls, &init, &args)
 			|| (destroy == NO_NODE && !(is_ptr && types[cls].has_vtable))

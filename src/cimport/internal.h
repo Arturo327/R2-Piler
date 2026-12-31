@@ -35,6 +35,7 @@ typedef struct CDecl {
 	uint8_t skip;
 	uint8_t quiet;
 	uint8_t named;
+	uint32_t node;
 } CDecl;
 
 typedef struct CStrSlot {

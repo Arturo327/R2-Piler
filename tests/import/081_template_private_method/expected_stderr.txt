@@ -1,0 +1,10 @@
+lib.r2:4:61: WARNING: redundant cast to 'i64'; the value already has that type
+      4 |         priv fn helper<T> (self, v : T) : i64 { return self.x + (v as i64); }
+        |                                                                    ^~
+lib.r2:5:46: note: in instantiation of '_r2_s_3lib_1C::helper<i64>' requested here
+      5 |         fn pubm<T> (self, v : T) : i64 { return self.helper<T>(v); }
+        |                                                     ^~~~~~
+app.r2:14:10: note: in instantiation of '_r2_s_3lib_1C::pubm<i64>' requested here
+     14 |         return c.pubm<i64>(5);
+        |                 ^~~~
+0 errors, 1 warning

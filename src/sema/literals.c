@@ -1,5 +1,6 @@
 #include "sema/common.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static double float_bits (uint64_t bits)
@@ -493,15 +494,230 @@ static int flex_literal (Sema *s, uint32_t idx, LitVal *v)
 	return 1;
 }
 
+typedef struct DispBuf {
+	char *data;
+	size_t len;
+	size_t cap;
+} DispBuf;
+
+typedef struct DispRing {
+	char data[4096];
+} DispRing;
+
+static DispRing disp_ring[8];
+static int disp_next;
+
+static void disp_put (DispBuf *b, const char *s, size_t n)
+{
+	if (b->len >= b->cap) return;
+	if (n > b->cap - b->len - 1) n = b->cap - b->len - 1;
+	memcpy(b->data + b->len, s, n);
+	b->len += n;
+	b->data[b->len] = '\0';
+}
+
+static int disp_hex (char c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static void disp_seg (DispBuf *b, const char *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (s[i] == '$' && i + 2 < n) {
+			int hi = disp_hex(s[i + 1]);
+			int lo = disp_hex(s[i + 2]);
+
+			if (hi >= 0 && lo >= 0) {
+				char c = (char)((hi << 4) | lo);
+				disp_put(b, &c, 1);
+				i += 2;
+				continue;
+			}
+		}
+		disp_put(b, s + i, 1);
+	}
+}
+
+static int disp_r2_mod (DispBuf *b, const char *s, size_t len, size_t *used)
+{
+	size_t pos = 0;
+	int first = 1;
+
+	while (pos < len && s[pos] != '_') {
+		if (s[pos] < '0' || s[pos] > '9') return 0;
+		size_t n = 0;
+
+		while (pos < len && s[pos] >= '0' && s[pos] <= '9') {
+			n = n * 10 + (size_t)(s[pos] - '0');
+			pos++;
+			if (n > len) return 0;
+		}
+		if (!n || pos + n > len) return 0;
+		if (!first) disp_put(b, "/", 1);
+		disp_seg(b, s + pos, n);
+		pos += n;
+		first = 0;
+	}
+	if (pos == 0) return 0;
+	*used = pos;
+	return 1;
+}
+
+static int disp_c_mod (DispBuf *b, const char *s, size_t len, size_t *used)
+{
+	for (size_t i = 1; i < len; i++) {
+		if (s[i] != '_' || i + 1 >= len || s[i + 1] < '0' || s[i + 1] > '9')
+			continue;
+		size_t p = i + 1;
+		size_t n = 0;
+
+		while (p < len && s[p] >= '0' && s[p] <= '9') {
+			n = n * 10 + (size_t)(s[p] - '0');
+			p++;
+		}
+		if (n && p + n == len) {
+			disp_put(b, s, i);
+			*used = i;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int disp_mangled (DispBuf *b, const char *name, uint16_t len)
+{
+	if (len < 8 || memcmp(name, "_r2_", 4) != 0 || name[5] != '_') return 0;
+	char kind = name[4];
+
+	if (!(kind == 's' || kind == 'u' || kind == 'e' || kind == 'a'
+			|| kind == 'n' || kind == 'c')) return 0;
+	char mod[384];
+	DispBuf mb = { mod, 0, sizeof(mod) };
+
+	mod[0] = '\0';
+	const char *rest = name + 6;
+	size_t rlen = (size_t)len - 6;
+	size_t mlen = 0;
+
+	if (!(kind == 'c' ? disp_c_mod(&mb, rest, rlen, &mlen)
+			: disp_r2_mod(&mb, rest, rlen, &mlen))) return 0;
+	if (mlen >= rlen || rest[mlen] != '_') return 0;
+	size_t p = mlen + 1;
+	size_t n = 0;
+
+	if (p >= rlen || rest[p] < '0' || rest[p] > '9') return 0;
+	while (p < rlen && rest[p] >= '0' && rest[p] <= '9') {
+		n = n * 10 + (size_t)(rest[p] - '0');
+		p++;
+	}
+	if (!n || p + n != rlen) return 0;
+	disp_put(b, mod, mb.len);
+	disp_put(b, "::", 2);
+	disp_put(b, rest + p, n);
+	return 1;
+}
+
+static void disp_type_rec (DispBuf *b, TypeId t, int depth);
+
+static void disp_array (DispBuf *b, TypeId t, int depth)
+{
+	uint32_t counts[16];
+	uint8_t slices[16];
+	int rank = 0;
+
+	while (rank < 16 && (type_kind(t) == TK_ARRAY || type_kind(t) == TK_SLICE)) {
+		counts[rank] = types[t].count;
+		slices[rank] = (uint8_t)(type_kind(t) == TK_SLICE);
+		t = types[t].base;
+		rank++;
+	}
+	disp_type_rec(b, t, depth + 1);
+	for (int i = 0; i < rank; i++) {
+		if (slices[i]) {
+			disp_put(b, "[]", 2);
+			continue;
+		}
+		char num[24];
+		int n = snprintf(num, sizeof(num), "[%u]", (unsigned)counts[i]);
+
+		if (n > 0) disp_put(b, num, (size_t)n);
+	}
+}
+
+static void disp_fn (DispBuf *b, Type *fn, int depth)
+{
+	disp_put(b, "fn(", 3);
+	for (uint16_t i = 0; i < fn->param_count; i++) {
+		if (i) disp_put(b, ", ", 2);
+		disp_type_rec(b, fn->params[i], depth + 1);
+	}
+	if (fn->fn_variadic) disp_put(b, fn->param_count ? ", ..." : "...", fn->param_count ? 5 : 3);
+	disp_put(b, ")", 1);
+	if (fn->ret_count == 1) {
+		disp_put(b, " : ", 3);
+		disp_type_rec(b, fn->rets[0], depth + 1);
+	} else if (fn->ret_count > 1) {
+		disp_put(b, " : (", 4);
+		for (uint16_t i = 0; i < fn->ret_count; i++) {
+			if (i) disp_put(b, ", ", 2);
+			disp_type_rec(b, fn->rets[i], depth + 1);
+		}
+		disp_put(b, ")", 1);
+	}
+}
+
+static void disp_type_rec (DispBuf *b, TypeId t, int depth)
+{
+	if (depth > 64) {
+		disp_put(b, "?", 1);
+		return;
+	}
+	int ptrs = 0;
+
+	while (t >= TYPE_COUNT && t < type_count && !types[t].is_const
+			&& type_kind(t) == TK_PTR) {
+		ptrs++;
+		t = types[t].base;
+	}
+	for (int i = 0; i < ptrs; i++) disp_put(b, "ptr ", 4);
+	if (t >= type_count) {
+		disp_put(b, "?", 1);
+		return;
+	}
+	if (t < TYPE_COUNT) {
+		if (t == TYPE_UNTYPED_INT) t = TYPE_i64;
+		else if (t == TYPE_UNTYPED_UINT) t = TYPE_u64;
+		else if (t == TYPE_UNTYPED_CHAR) t = TYPE_i8;
+		disp_put(b, types[t].name, types[t].len);
+		return;
+	}
+	Type *ty = types + t;
+
+	if (ty->is_const) {
+		disp_put(b, "const ", 6);
+		disp_type_rec(b, ty->plain, depth + 1);
+	} else if (ty->kind == TK_ARRAY || ty->kind == TK_SLICE) {
+		disp_array(b, t, depth);
+	} else if (ty->kind == TK_FN) {
+		disp_fn(b, ty, depth);
+	} else if (!disp_mangled(b, ty->name, ty->len)) {
+		disp_put(b, ty->name, ty->len);
+	}
+}
+
 const char *type_display_name (TypeId type)
 {
-	switch (type)
-	{
-	case TYPE_UNTYPED_INT: return types[TYPE_i64].name;
-	case TYPE_UNTYPED_UINT: return types[TYPE_u64].name;
-	case TYPE_UNTYPED_CHAR: return types[TYPE_i8].name;
-	default: return types[type].name;
-	}
+	int idx = disp_next;
+	DispBuf b = { disp_ring[idx].data, 0, sizeof(disp_ring[idx].data) };
+
+	disp_ring[idx].data[0] = '\0';
+	disp_next = (disp_next + 1) & 7;
+	disp_type_rec(&b, type, 0);
+	return b.data;
 }
 
 static void err_lit_out_of_range (Sema *s, ASTNode *n, LitVal v, TypeId to)
@@ -803,7 +1019,7 @@ int unify_operands (UnifyCtx *c)
 	if (to == TYPE_ERROR) {
 		error_report(c->s->err, ERR_ERROR, node_loc(c->s->ast->nodes + c->idx),
 				"type mismatch: %s vs %s (use 'as' to convert explicitly)",
-				types[*c->l].name, types[*c->r].name);
+				type_display_name(*c->l), type_display_name(*c->r));
 		return 0;
 	}
 	if (*c->l != to) convert_operand(c->s, c->left, c->l, to);

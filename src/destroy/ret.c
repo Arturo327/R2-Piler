@@ -293,6 +293,22 @@ static void add_arm_row (FnState *st, uint32_t k, uint32_t idx)
 	d->inserts[d->insert_count++] = row;
 }
 
+static void add_unused_param_rows (FnState *st, uint32_t k)
+{
+	if (!st->record || !st->sum.param_ids) return;
+	for (uint32_t slot = 0; slot < st->param_n; slot++) {
+		int32_t id = st->sum.param_ids[slot];
+
+		if (id < 0 || !unused_own_param(st, id)) continue;
+		Ident *p = st->d->idents + id;
+
+		if (p->dropped || p->released || p->escaped) continue;
+		RowSpec rs = { .id = id, .reg = p->root, .owns = 1, .point = k };
+
+		exit_death(st, &rs);
+	}
+}
+
 static void add_arm_ret_rows (FnState *st, uint32_t k)
 {
 	IR *ir = st->ir;
@@ -308,32 +324,43 @@ static void add_arm_ret_rows (FnState *st, uint32_t k)
 	}
 }
 
+static void handle_ret_summary (FnState *st, IRInstr *in, uint32_t k, int32_t did)
+{
+	int32_t id = in->src1 < st->nn ? value_ident(st, in->src1) : RET_NONE;
+	TypeId rt0 = fn_ret_type_at(st->ir, st->fn, 0);
+
+	if (id < 0 && type_kind(type_repr(rt0)) == TK_CLASS
+			&& struct_eightbytes(type_repr(rt0)) && in->src1 < st->nn) {
+		int32_t cid = class_value_ident(st, in->src1);
+
+		if (cid >= 0) id = cid;
+	}
+	if (id < 0) id = RET_NONE;
+	if (did >= 0 && id == RET_NONE) id = did;
+	if (in->src1 != NO_REG) {
+		int32_t pid = cell_at_value(st, in->src1);
+
+		ret_track(st, 0, id, did >= 0 && id == did);
+		mark_return_defers(st, k, id);
+		if (pid >= 0) ret_track_pointee(st, 0, pid);
+		ret_mark_may_null(st, in);
+		if (st->sum.ret_borrowed && st->sum.ret_n > 0 && reg_borrowed(st, in->src1, k))
+			st->sum.ret_borrowed[0] = 1;
+	}
+	if (st->fn->sret != NO_REG && st->fn->sret < st->nn) {
+		sret_track_slots(st);
+		mark_sret_return_defers(st, k);
+	}
+}
+
 void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 {
 	touch_reg(st, in->src1, k);
 	touch_reg(st, in->src2, k);
 	int32_t did = ret_whole_snap(st, in);
+
 	if (st->summary) {
-		int32_t id = in->src1 < st->nn ? value_ident(st, in->src1) : RET_NONE;
-
-		if (id < 0) id = RET_NONE;
-
-		if (did >= 0 && id == RET_NONE) id = did;
-		if (in->src1 != NO_REG) {
-			int32_t pid = cell_at_value(st, in->src1);
-
-			ret_track(st, 0, id, did >= 0 && id == did);
-			mark_return_defers(st, k, id);
-			if (pid >= 0) ret_track_pointee(st, 0, pid);
-			ret_mark_may_null(st, in);
-			if (st->sum.ret_borrowed && st->sum.ret_n > 0
-					&& reg_borrowed(st, in->src1, k))
-				st->sum.ret_borrowed[0] = 1;
-		}
-		if (st->fn->sret != NO_REG && st->fn->sret < st->nn) {
-			sret_track_slots(st);
-			mark_sret_return_defers(st, k);
-		}
+		handle_ret_summary(st, in, k, did);
 		return;
 	}
 	if (did >= 0) {
@@ -341,7 +368,9 @@ void handle_ret (FnState *st, IRInstr *in, uint32_t k)
 		st->d->idents[did].returned = 1;
 	}
 	int32_t rid = in->src1 < st->nn ? value_ident(st, in->src1) : -1;
+
 	if (rid < 0) rid = did;
+	add_unused_param_rows(st, k);
 	add_early_ret_rows(st, k, rid);
 	add_arm_ret_rows(st, k);
 	ret_escape_source(st, in->src1);

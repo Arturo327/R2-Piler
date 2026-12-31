@@ -6,7 +6,6 @@ void sema_decl_type (Sema *s, uint32_t idx)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	TypeKind kind = n->type == NODE_NEWTYPE_DEC ? TK_NEWTYPE : TK_ALIAS;
-	TypeId id;
 
 	if (n->len == 4 && memcmp(n->str, "main", 4) == 0) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "'main' must be a function");
@@ -16,13 +15,19 @@ void sema_decl_type (Sema *s, uint32_t idx)
 		sema_declare(s, idx, SYMBOL_TYPE, TYPE_ERROR);
 		return;
 	}
+	CImportKey *key = sema_cimp_key(s, idx);
 
-	id = add_type(n->str, n->len, kind, TYPE_ERROR);
+	if (key && key->type) {
+		sema_declare(s, idx, SYMBOL_TYPE, (TypeId)key->type);
+		return;
+	}
+	TypeId id = add_type(n->str, n->len, kind, TYPE_ERROR);
 	if (id == TYPE_ERROR) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "too many types");
 		return;
 	}
 	types[id].decl = idx;
+	if (key) key->type = id;
 	sema_declare(s, idx, SYMBOL_TYPE, id);
 }
 

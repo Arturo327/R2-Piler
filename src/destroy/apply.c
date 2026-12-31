@@ -546,6 +546,11 @@ void touch_cell_addr (FnState *st, uint32_t reg, uint32_t k)
 	int64_t off = 0;
 
 	if (r->load_root >= 0 && (uint32_t)r->load_root < st->nn) {
+		TypeKind k = type_kind(type_repr(st->fn->reg_types[reg]));
+
+		if (r->alias < 0 && k != TK_STRUCT && k != TK_CLASS
+				&& k != TK_ARRAY && k != TK_SLICE)
+			return;
 		root = r->load_root;
 		off = r->alias >= 0 ? r->alias_off : r->load_off;
 	} else if (r->alias >= 0 && (uint32_t)r->alias < st->nn) {

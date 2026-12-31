@@ -4,6 +4,7 @@
 #include "sema/sema.h"
 #include "sema/overload.h"
 #include "parser/operators.h"
+#include "cimport/cimport.h"
 
 ErrorLoc node_loc (ASTNode *n);
 uint32_t sema_find_symbol (Sema *s, char *name, uint16_t len);
@@ -24,6 +25,10 @@ uint32_t sema_ref_value (Sema *s, uint32_t idx);
 uint32_t sema_make_id (Sema *s, ASTNode *src);
 
 uint32_t sema_declare (Sema *s, uint32_t decl_node, SymKind kind, TypeId type);
+static inline CImportKey *sema_cimp_key (Sema *s, uint32_t node)
+{
+	return s->cimport ? cimp_key_for_node(s->cimport, node) : NULL;
+}
 uint32_t sema_declare_named (Sema *s, uint32_t decl_node, const char *name,
 		uint16_t len, SymKind kind, TypeId type);
 uint32_t sema_rename_symbol (Sema *s, uint32_t sym, const char *name, uint16_t len);

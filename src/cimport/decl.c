@@ -105,6 +105,7 @@ static void add_decl (CImpRun *r, CXCursor cur, uint8_t kind)
 	CDecl d = {0};
 	uint16_t usr_len;
 
+	d.node = NO_NODE;
 	d.cursor = cur;
 	d.kind = kind;
 	d.usr = cimp_cxstr(r->a, clang_getCursorUSR(cur), &usr_len);

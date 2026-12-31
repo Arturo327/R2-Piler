@@ -207,6 +207,10 @@ static void apply_one_param (Destroyer *d, IRFn *fn, ASTNode *pn, uint32_t slot)
 			if (fx) fn->param_annot[slot] |= IR_PARAM_ANNOTATED;
 			if (cell) fn->param_annot[slot] |= IR_PARAM_CELL;
 		}
+		if (fx && fx->mark == FX_MARK_OWNS && fx->fn && fx->fn_len
+				&& !(fx->fn_len == 6 && memcmp(fx->fn, "delete", 6) == 0)
+				&& !(fx->fn_len == 4 && memcmp(fx->fn, "drop", 4) == 0))
+			fn->param_annot[slot] |= IR_PARAM_OWN_FN;
 	}
 	if (cell) apply_param_cell(d, fn, pn, cell, slot);
 }
@@ -267,7 +271,7 @@ static void ret_marker (RetCellSpec *sp)
 		decl_bad(d, rn, "'own' on a struct return requires a release function");
 	} else {
 		*sp->rel = marker_release(d, fn, fx, rn->line, rn->col);
-		*sp->eff = cls_ptr ? IR_RET_DELETE : IR_RET_RELEASE;
+		*sp->eff = cls_ptr && !fx->fn ? IR_RET_DELETE : IR_RET_RELEASE;
 	}
 }
 
@@ -453,14 +457,36 @@ static uint32_t import_ret_sym (Destroyer *d, const char *name, uint16_t len)
 	return d->ir->ast->nodes[decl].sym;
 }
 
+static void apply_import_param_rel (IR *ir, IRFn *fn, ImportFx *m)
+{
+	if (!m->param_rel_count) return;
+	ensure_param_releases(ir, fn);
+	ensure_param_annot(ir, fn);
+	for (uint32_t i = 0; i < m->param_rel_count && i < fn->param_count; i++) {
+		if (m->param_releases[i]) fn->param_releases[i] = m->param_releases[i];
+		if (m->param_own_fn[i]) fn->param_annot[i] |= IR_PARAM_OWN_FN;
+	}
+}
+
+static void apply_import_ret_destroy (Destroyer *d, IRFn *fn, ImportFx *m)
+{
+	if (!m->ret_count) return;
+	fn->ret_destroy_syms = arena_alloc(d->ir->arena, sizeof(uint32_t) * m->ret_count);
+	for (uint32_t i = 0; i < m->ret_count; i++) {
+		fn->ret_destroy_syms[i] = NO_SYMBOL;
+		if (!m->ret_present[i]) continue;
+		fn->ret_destroy_syms[i] = import_ret_sym(d, m->ret_destroy[i], m->ret_destroy_len[i]);
+	}
+}
+
 void apply_import_fx (Destroyer *d, IRFn *fn)
 {
-	IR *ir = d->ir;
-
 	if (!fn->sym || !d->sema->import_fx_count) return;
 	ImportFx *m = sema_find_import_fx(d->sema, fn->sym, (uint16_t)strlen(fn->sym));
 
 	if (!m) return;
+	IR *ir = d->ir;
+
 	if (m->has_fx) {
 		uint32_t n = m->effect_count ? m->effect_count : 1;
 
@@ -479,13 +505,12 @@ void apply_import_fx (Destroyer *d, IRFn *fn)
 		fn->ret_alias_valid = 1;
 		fn->ret_alias_arg = m->ret_alias;
 	}
-	if (!m->ret_count) return;
-	fn->ret_destroy_syms = arena_alloc(ir->arena, sizeof(uint32_t) * m->ret_count);
-	for (uint32_t i = 0; i < m->ret_count; i++) {
-		fn->ret_destroy_syms[i] = NO_SYMBOL;
-		if (!m->ret_present[i]) continue;
-		fn->ret_destroy_syms[i] = import_ret_sym(d, m->ret_destroy[i], m->ret_destroy_len[i]);
+	if (m->has_ret_effect) {
+		fn->ret_effect = m->ret_effect;
+		fn->ret_release = m->ret_release;
 	}
+	apply_import_param_rel(ir, fn, m);
+	apply_import_ret_destroy(d, fn, m);
 }
 
 void apply_decl_effects (Destroyer *d, IRFn *fn)

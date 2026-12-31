@@ -1,0 +1,4 @@
+tests/asm/148_template_overload_order_src.r2:11:4: WARNING: unused function 'f'
+     11 | fn f<T> (x : T) : T { return x; }
+        |    ^
+0 errors, 1 warning

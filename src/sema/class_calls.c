@@ -138,7 +138,7 @@ void check_op_visibility (Sema *s, uint32_t method, uint32_t use)
 	if (s->curr_class == fn->owner) return;
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
 			"operator '%s' of class '%s' is private", op_spelling(decl->op),
-			types[fn->owner].name);
+			type_display_name(fn->owner));
 }
 
 static uint32_t op_operand_param (Sema *s, uint32_t method)
@@ -169,7 +169,7 @@ static uint32_t adapt_checked_arg (Sema *s, uint32_t arg, TypeId arg_type, uint3
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + cast),
 				"argument type %s does not match parameter type %s;"
 				" use an explicit cast with 'as'",
-				type_display_name(arg_type), types[want].name);
+				type_display_name(arg_type), type_display_name(want));
 	if (type_kind(arg_type) == TK_ARRAY || type_kind(arg_type) == TK_SLICE)
 		agg_untrack_root(s, cast);
 	return cast;
@@ -343,7 +343,7 @@ TypeId sema_class_operator (Sema *s, uint32_t idx, uint32_t args, uint8_t op, in
 	if (method == NO_NODE) {
 		const char *qual = unary_canon(op) ? "unary " : "";
 
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no %soperator '%s'", types[cls].name, qual, op_spelling(op));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no %soperator '%s'", type_display_name(cls), qual, op_spelling(op));
 		if (args != NO_NODE && !checked) check_expr(s, args);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
@@ -455,7 +455,7 @@ TypeId sema_truth_value (Sema *s, uint32_t idx, TypeId type)
 		if (method == NO_NODE) {
 			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 					"class '%s' cannot be used as a truth value; define an"
-					" operator '!=', '==' or '!'", types[cls].name);
+					" operator '!=', '==' or '!'", type_display_name(cls));
 			s->ast->nodes[idx].data_type = TYPE_ERROR;
 			return TYPE_ERROR;
 		}
@@ -539,7 +539,7 @@ static int find_method_call (Sema *s, uint32_t idx, MethodCall *mc)
 	if (mc->method != NO_NODE) return 1;
 	if (find_field(mc->cls, mc->name, mc->len)) return 0;
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + mc->dot),
-			"class '%s' has no method '%.*s'", types[mc->cls].name,
+			"class '%s' has no method '%.*s'", type_display_name(mc->cls),
 			(int)mc->len, mc->name);
 	return -1;
 }
@@ -630,7 +630,7 @@ void check_ctor_args (Sema *s, uint32_t call, uint32_t init)
 
 static void check_ctor_no_init (Sema *s, uint32_t idx, TypeId cls)
 {
-	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; '%.*s(...)' cannot take arguments", types[cls].name, (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
+	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; '%.*s(...)' cannot take arguments", type_display_name(cls), (int)s->ast->nodes[idx].len, s->ast->nodes[idx].str);
 	for (uint32_t a = s->ast->nodes[idx].child; a != NO_NODE; ) {
 		uint32_t next = s->ast->nodes[a].next_bro;
 

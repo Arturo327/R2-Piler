@@ -62,7 +62,7 @@ static int reject_special_value (Sema *s, uint32_t idx, Symbol *fn)
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"the %s of class '%s' cannot be used as a value",
 			flags & NODE_FLAG_INIT ? "initializer" : "destructor",
-			types[fn->owner].name);
+			type_display_name(fn->owner));
 	s->ast->nodes[idx].data_type = TYPE_ERROR;
 	return 1;
 }
@@ -95,13 +95,13 @@ static int check_var_fn_value (Sema *s, uint32_t idx, uint32_t sym_idx, TypeId w
 		*out = sema_resolve_tmpl_value(s, idx, want) ? s->ast->nodes[idx].data_type : TYPE_ERROR;
 		return 1;
 	}
+	if (sy->kind == SYMBOL_FN && sema_fn_name_overloaded(s, idx)) {
+		*out = sema_fn_value_expected(s, idx, want) ? s->ast->nodes[idx].data_type : TYPE_ERROR;
+		return 1;
+	}
 	if (sy->kind == SYMBOL_FN && sy->is_template) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "template '%.*s' requires explicit type arguments", (int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
-		return 1;
-	}
-	if (sy->kind == SYMBOL_FN && sema_fn_name_overloaded(s, idx)) {
-		*out = sema_fn_value_expected(s, idx, want) ? s->ast->nodes[idx].data_type : TYPE_ERROR;
 		return 1;
 	}
 	if (sy->kind == SYMBOL_FN) {
@@ -267,7 +267,7 @@ static void check_const_write (Sema *s, uint32_t idx, TypeId type)
 		}
 	}
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-			"cannot modify a const value of type %s", types[type].name);
+			"cannot modify a const value of type %s", type_display_name(type));
 }
 
 static TypeId check_lvalue (Sema *s, uint32_t idx)
@@ -396,7 +396,7 @@ static TypeId assign_type_error (Sema *s, uint32_t idx, TypeId l, TypeId r)
 
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"cannot assign %s to a variable of type %s; %s",
-			type_display_name(r), types[l].name, hint);
+			type_display_name(r), type_display_name(l), hint);
 	return TYPE_ERROR;
 }
 
@@ -413,7 +413,7 @@ static void view_assign_error (Sema *s, uint32_t idx, TypeId view, TypeId rhs)
 			"cannot assign %s to a view of type %s; a view requires an array"
 			" or slice of the same rank and element type, with the same size"
 			" in every sized dimension",
-			type_display_name(rhs), types[view].name);
+			type_display_name(rhs), type_display_name(view));
 }
 
 static int assign_lhs_bad (Sema *s, uint32_t idx, uint32_t left, uint32_t right, uint8_t left_kind)
@@ -452,8 +452,37 @@ static int assign_agg_bad (Sema *s, uint32_t idx, int view, int slice_field, Typ
 			|| (type_kind(l) != TK_ARRAY && type_kind(l) != TK_SLICE)) return 0;
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"cannot assign a value of type %s; arrays and slices"
-			" must be modified element by element", types[l].name);
+			" must be modified element by element", type_display_name(l));
 	s->ast->nodes[idx].data_type = TYPE_ERROR;
+	return 1;
+}
+
+static int assign_inherited_op(Sema *s, uint32_t idx, uint32_t left, uint32_t right, TypeId cls, uint32_t method, uint8_t left_kind)
+{
+	TypeId r = check_expr_expect(s, right, cls);
+
+	if (r == TYPE_ERROR) {
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	if (type_canon(type_unconst_of(r)) != cls) {
+		assign_type_error(s, idx, cls, r);
+		s->ast->nodes[idx].data_type = TYPE_ERROR;
+		return 1;
+	}
+	uint32_t msym = s->ast->nodes[method].sym;
+	ASTNode *mn = s->ast->nodes + method;
+	uint32_t ret = s->ast->nodes[mn->child].next_bro;
+
+	mark_assigned(s, left);
+	set_null_state(s, left, left_kind, 0);
+	mark_read(s, left);
+	if (left_kind == NODE_ID) sym_write(s, s->ast->nodes[left].sym, idx);
+	agg_store(s, left, idx);
+	mark_read(s, left);
+	s->ast->nodes[idx].op = 1;
+	s->ast->nodes[idx].sym = msym;
+	s->ast->nodes[idx].data_type = s->ast->nodes[ret].data_type;
 	return 1;
 }
 
@@ -477,6 +506,11 @@ static int assign_copy_op(Sema *s, uint32_t idx, uint32_t left, uint32_t right, 
 		method = chosen;
 	}
 	check_op_visibility(s, method, idx);
+	uint32_t msym = s->ast->nodes[method].sym;
+	Symbol *ms = msym == NO_SYMBOL ? NULL : s->table.symbols + msym;
+
+	if (ms && ms->owner != cls)
+		return assign_inherited_op(s, idx, left, right, cls, method, left_kind);
 	mark_assigned(s, left);
 	set_null_state(s, left, left_kind, 0);
 	mark_read(s, left);
@@ -567,7 +601,7 @@ static TypeId adapt_compound_rhs(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 					"cannot assign %s to a variable of type %s;"
 					" use an explicit cast with 'as'",
-					type_display_name(r), types[l].name);
+					type_display_name(r), type_display_name(l));
 			return TYPE_ERROR;
 		}
 		if (s->ast->nodes[cast].data_type == TYPE_ERROR) return TYPE_ERROR;
@@ -630,7 +664,7 @@ static int check_compound_type_valid (Sema *s, uint32_t idx, TypeId l, TypeId r)
 	if (type_is_aggregate(l)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[l].name);
+				type_display_name(l));
 		return 0;
 	}
 	if (l == TYPE_VOID || r == TYPE_VOID) {
@@ -646,7 +680,7 @@ static TypeId check_compound_ptr(Sema *s, uint32_t idx, uint8_t op, TypeId l, Ty
 	if (op != NODE_ADD && op != NODE_SUB) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[l].name);
+				type_display_name(l));
 		return TYPE_ERROR;
 	}
 	TypeId repr = type_ptr_repr(l);
@@ -782,7 +816,7 @@ static int class_compound_assign(Sema *s, uint32_t idx, uint32_t left, uint32_t 
 	}
 	method = class_op_node(s, cls, base);
 	if (method == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s' or '%s'", types[cls].name, op_spelling(assign), op_spelling(base));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s' or '%s'", type_display_name(cls), op_spelling(assign), op_spelling(base));
 		check_expr(s, right);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 1;
@@ -824,7 +858,7 @@ TypeId check_compound_assign (Sema *s, uint32_t idx)
 	if (type_is_float(l) && !float_binary_ok(op)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[l].name);
+				type_display_name(l));
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
@@ -880,13 +914,13 @@ static void check_multi_decl (Sema *s, uint32_t target, TypeId want)
 	if (t != TYPE_ERROR && type_kind(t) == TK_ARRAY && !sema_array_slice_compat(want, t))
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot assign a value of type %s; arrays and slices"
-				" must be modified element by element", types[t].name);
+				" must be modified element by element", type_display_name(t));
 	else if (want != TYPE_ERROR && t != TYPE_ERROR && t != want
 			&& type_kind(t) != TK_ARRAY && !sema_implicit_cast_ok(want, t))
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot assign %s to a variable of type %s;"
 				" use an explicit cast with 'as'",
-				type_display_name(want), types[t].name);
+				type_display_name(want), type_display_name(t));
 
 	uint32_t sym = sema_declare(s, target, SYMBOL_VAR, t);
 
@@ -924,12 +958,12 @@ static void check_multi_lvalue (Sema *s, uint32_t target, TypeId want, uint32_t 
 	} else if ((type_kind(l) == TK_ARRAY || type_kind(l) == TK_SLICE) && !slice_field)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot assign a value of type %s; arrays and slices"
-				" must be modified element by element", types[l].name);
+				" must be modified element by element", type_display_name(l));
 	else if (want != TYPE_ERROR && l != want && !sema_implicit_cast_ok(want, l))
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot assign %s to a variable of type %s;"
 				" use an explicit cast with 'as'",
-				type_display_name(want), types[l].name);
+				type_display_name(want), type_display_name(l));
 
 	mark_assigned(s, target);
 	set_null_state(s, target, kind, 0);
@@ -1087,7 +1121,7 @@ static int inc_dec_class (Sema *s, uint32_t idx, uint32_t target,
 	uint32_t method = class_op_node(s, cls, op);
 
 	if (method == NO_NODE) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s'", types[cls].name, op_spelling(op));
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no operator '%s'", type_display_name(cls), op_spelling(op));
 		return 0;
 	}
 	if (is_tmpl_decl(s, method)) {
@@ -1140,7 +1174,7 @@ static void inc_dec_set_type (Sema *s, uint32_t idx, TypeId type)
 	if (type != TYPE_ERROR && type_is_aggregate(type)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[type].name);
+				type_display_name(type));
 		type = TYPE_ERROR;
 	} else if (type == TYPE_ERROR || (type != TYPE_VOID
 			&& type_ptr_repr(type) == TYPE_ERROR)) {

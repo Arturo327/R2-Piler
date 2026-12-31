@@ -37,7 +37,7 @@ static void check_class_slot (Sema *s, uint32_t alloc, TypeId cls, uint32_t at)
 			&& !class_slot_ok(slot, cls))
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + at),
 				"the placement slot of a class must be 'ptr %s' or 'ptr void', not %s",
-				types[cls].name, type_display_name(slot));
+				type_display_name(cls), type_display_name(slot));
 }
 
 static int check_new_dims (Sema *s, uint32_t dim, uint32_t dims)
@@ -146,7 +146,7 @@ static int check_new_ctor_args (Sema *s, uint32_t idx, TypeId cls, uint32_t *ini
 		if (picked == 1) sema_pre_args_clear(s);
 		s->ast->nodes[idx].child = s->ast->nodes[call_idx].child;
 	} else if (argc) {
-		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'new' cannot take arguments", types[cls].name);
+		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx), "class '%s' has no initializer; 'new' cannot take arguments", type_display_name(cls));
 	}
 	return 1;
 }

@@ -1,0 +1,7 @@
+tests/sema/243_template_arity_src.r2:12:31: ERROR: wrong number of arguments in call to 'f'
+     12 | pub fn main () : i64 { return f(1); }
+        |                               ^
+tests/sema/243_template_arity_src.r2:10:4: WARNING: unused function 'f'
+     10 | fn f<T> (x : T, y : T) : T { return x; }
+        |    ^
+1 error, 1 warning

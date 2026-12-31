@@ -1,0 +1,4 @@
+tests/asm/146_template_explicit_ctor_src.r2:14:11: WARNING: unused parameter 'self'
+     14 |         destroy (self) { }
+        |                  ^~~~
+0 errors, 1 warning

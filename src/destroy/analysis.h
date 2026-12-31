@@ -382,6 +382,14 @@ void dyn_invalidate_call (FnState *st);
 int has_holder (FnState *st, int32_t id);
 int holder_live_after (FnState *st, int32_t id, uint32_t excl, uint32_t k);
 int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root);
+static inline int unused_own_param (FnState *st, int32_t id)
+{
+	Ident *p = st->d->idents + id;
+
+	return p->kind == IDENT_PARAM && p->owned && p->last_use <= p->birth;
+}
+int fn_class_param_slot (IR *ir, IRFn *fn, uint32_t slot, TypeId *type, uint32_t *n8);
+int32_t class_value_ident (FnState *st, uint32_t reg);
 void touch_ident (FnState *st, int32_t id, uint32_t k);
 IdentVol *ident_vol_snap (FnState *st, uint32_t *n);
 void ident_vol_restore (FnState *st, IdentVol *snap, uint32_t n);

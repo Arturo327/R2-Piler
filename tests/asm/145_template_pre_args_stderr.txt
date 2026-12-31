@@ -1,0 +1,13 @@
+tests/asm/145_template_pre_args_src.r2:14:6: WARNING: unused variable 'y'
+     14 |         var y : i64 = over(1);
+        |             ^
+tests/asm/145_template_pre_args_src.r2:24:14: note: in instantiation of 'tmplfn<i64>' requested here
+     24 |         return take(tmplfn<i64>, 5);
+        |                     ^~~~~~
+tests/asm/145_template_pre_args_src.r2:18:4: WARNING: unused function 'tmplfn'
+     18 | fn tmplfn (x : i64) : i64 { return x * 100; }
+        |    ^~~~~~
+tests/asm/145_template_pre_args_src.r2:21:4: WARNING: unused function 'take'
+     21 | fn take (cb : ptr fn(f64) : f64, v : f64) : f64 { return cb(v); }
+        |    ^~~~
+0 errors, 3 warnings

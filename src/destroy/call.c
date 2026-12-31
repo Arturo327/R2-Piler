@@ -839,6 +839,43 @@ static uint8_t call_arg_eff (CallCtx *cx, Pending *p)
 	return IR_EFFECT_ESCAPE;
 }
 
+static void class_arg_touch (FnState *st, uint32_t reg, uint32_t k)
+{
+	if (reg >= st->nn) return;
+	Repr *r = st->regs + reg;
+	int32_t root = r->load_root;
+
+	if (root < 0 && r->alias >= 0 && (uint32_t)r->alias < st->nn) root = r->alias;
+	if (root < 0) return;
+	if ((uint32_t)root >= st->nn) return;
+	touch_root(st, (uint32_t)root, k);
+	int64_t off = r->load_root >= 0 ? r->load_off : r->alias_off;
+	int32_t at = find_cell(st, (uint32_t)root, off, 0);
+
+	if (at >= 0) touch_ident(st, (int32_t)st->cells[at].ident, k);
+}
+
+static void class_arg_escape (FnState *st, uint32_t reg)
+{
+	int32_t id = class_value_ident(st, reg);
+
+	if (id >= 0) escape_ident(st->d, id, ESC_WHY_NONE);
+	if (reg >= st->nn) return;
+	Repr *r = st->regs + reg;
+	int32_t root = r->load_root;
+
+	if (root < 0 && r->alias >= 0 && (uint32_t)r->alias < st->nn) root = r->alias;
+	if (root >= 0 && (uint32_t)root < st->nn) escape_root(st, (uint32_t)root);
+}
+
+static inline int call_arg_class (FnState *st, IRFn *fn, uint32_t slot)
+{
+	TypeId cpt = TYPE_ERROR;
+	uint32_t cn8 = 0;
+
+	return fn && fn_class_param_slot(st->ir, fn, slot, &cpt, &cn8) && cn8;
+}
+
 static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 {
 	FnState *st = cx->st;
@@ -851,9 +888,14 @@ static void call_apply_arg (CallCtx *cx, Pending *p, uint32_t i)
 		st->regs[st->regs[p->val].alias].fn_of = -1;
 	if (i == 0) cx->first_arg = p->val;
 	if (cx->reset_init && p->slot == 0) return;
+	int is_class = call_arg_class(st, fn, p->slot);
+
+	if (is_class) class_arg_touch(st, p->val, cx->k);
 	uint8_t eff = call_arg_eff(cx, p);
 	uint8_t cell = arg_cell_kind(cx, fn, p);
 
+	if (is_class && eff == IR_EFFECT_ESCAPE)
+		class_arg_escape(st, p->val);
 	if (fn && fn->ret_alias_valid && p->slot == fn->ret_alias_arg) {
 		cx->alias_val = (int32_t)p->val;
 		return;

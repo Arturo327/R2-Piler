@@ -68,7 +68,7 @@ static int unary_operand_ok (Sema *s, ASTNode *n, uint8_t op, TypeId type)
 			|| (op != NODE_NOT_L && (type_ptr_repr(type) != TYPE_ERROR
 				|| type == TYPE_NULL))) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "operator cannot be applied to a value of type %s",
-				types[type].name);
+				type_display_name(type));
 		n->data_type = TYPE_ERROR;
 		return 0;
 	}
@@ -102,7 +102,7 @@ TypeId check_unary (Sema *s, uint32_t idx)
 	if (op == NODE_NOT_A && type_is_float(operand_type)) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"operator cannot be applied to a value of type %s",
-				types[operand_type].name);
+				type_display_name(operand_type));
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
@@ -206,7 +206,7 @@ static TypeId pointer_mismatch (Sema *s, uint32_t idx, TypeId l, TypeId r)
 {
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 			"pointer type mismatch: %s vs %s (use 'as' to convert explicitly)",
-			types[l].name, types[r].name);
+			type_display_name(l), type_display_name(r));
 	return TYPE_ERROR;
 }
 
@@ -348,7 +348,7 @@ static int check_pointer_binary(Sema *s, uint32_t idx, uint32_t *left, uint32_t 
 
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[bad].name);
+				type_display_name(bad));
 		result = TYPE_ERROR;
 		break;
 	}
@@ -372,7 +372,7 @@ static int check_logic(Sema *s, uint32_t idx, uint32_t left, uint32_t right, Typ
 	if (bad == TYPE_STR) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[bad].name);
+				type_display_name(bad));
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 0;
 	}
@@ -488,7 +488,7 @@ static void warn_shift_count (Sema *s, uint32_t idx, TypeId type, uint32_t count
 				(unsigned long long)bits, width);
 	else error_report(s->err, ERR_WARNING, node_loc(s->ast->nodes + idx),
 			"shift count %llu is out of range for type %s (%u bits)",
-			(unsigned long long)bits, types[type].name, width);
+			(unsigned long long)bits, type_display_name(type), width);
 }
 
 static int zero_literal (Sema *s, uint32_t idx)
@@ -534,7 +534,7 @@ static int binary_operands_bad (Sema *s, uint32_t idx, TypeId l, TypeId r)
 
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[bad].name);
+				type_display_name(bad));
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return 1;
 	}
@@ -633,7 +633,7 @@ TypeId check_binary (Sema *s, uint32_t idx)
 
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[bad].name);
+				type_display_name(bad));
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
@@ -674,7 +674,7 @@ static TypeId ternary_unify(Sema *s, uint32_t idx, uint32_t *then_idx, uint32_t 
 			&& !(type_kind(a) == TK_CLASS && a == b)) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator cannot be applied to a value of type %s",
-				types[type_is_aggregate(a) ? a : b].name);
+				type_display_name(type_is_aggregate(a) ? a : b));
 		return TYPE_ERROR;
 	}
 	int a_ptr = type_ptr_repr(a) != TYPE_ERROR || a == TYPE_NULL;
@@ -751,7 +751,7 @@ static int cast_types_ok (Sema *s, ASTNode *n, TypeId from, TypeId to)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot cast between enum types '%s' and '%s';"
 				" cast through the underlying integer type",
-				types[from].name, types[to].name);
+				type_display_name(from), type_display_name(to));
 		return 0;
 	}
 	if (type_kind(fu) == TK_NEWTYPE && type_kind(tu) == TK_NEWTYPE
@@ -762,7 +762,7 @@ static int cast_types_ok (Sema *s, ASTNode *n, TypeId from, TypeId to)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"cannot cast between newtype types '%s' and '%s';"
 				" cast through the underlying %s",
-				types[from].name, types[to].name, via);
+				type_display_name(from), type_display_name(to), via);
 		return 0;
 	}
 	if (type_is_struct_like(from) || type_is_struct_like(to)) {
@@ -828,7 +828,7 @@ TypeId check_cast (Sema *s, uint32_t idx)
 	if (from == to)
 		error_report(s->err, ERR_WARNING, node_loc(n),
 				"redundant cast to '%s'; the value already has that type",
-				types[to].name);
+				type_display_name(to));
 
 	finalize_type(s, n->child, from);
 	return n->data_type;

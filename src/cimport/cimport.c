@@ -353,6 +353,71 @@ static int namespace_state (CImpRun *r, const CompilerOpts *opts, uint32_t node,
 	return 2;
 }
 
+static char *decl_key (CImpRun *r, CDecl *d, uint16_t *out_len)
+{
+	CXSourceLocation loc = clang_getCursorLocation(d->cursor);
+	CXFile file = NULL;
+	unsigned line = 0, col = 0, off = 0;
+
+	clang_getSpellingLocation(loc, &file, &line, &col, &off);
+	CXString fs = clang_getFileName(file);
+	const char *raw = clang_getCString(fs);
+	char resolved[PATH_MAX];
+	const char *path = raw && raw[0] ? raw : "<unknown>";
+	char canon[PATH_MAX];
+
+	if (raw && raw[0] && realpath(raw, resolved)) path = resolved;
+	else {
+		snprintf(canon, sizeof(canon), "%s", path);
+		path = canon;
+	}
+	const char *kind = "U";
+
+	if (d->kind == CDECL_ENUM) kind = "E";
+	else if (d->kind == CDECL_TYPEDEF) kind = "T";
+	else if (clang_getCursorKind(d->cursor) == CXCursor_StructDecl) kind = "S";
+	clang_disposeString(fs);
+	size_t need = strlen(kind) + strlen(path) + 64 + d->spell_len;
+	char *key = arena_alloc(r->a, need);
+
+	int n = snprintf(key, need, "%s:%s:%u:%u:%.*s", kind, path, line, col, (int)d->spell_len, d->spell);
+	*out_len = (uint16_t)(n < 0 ? 0 : n);
+	return key;
+}
+
+static void register_decl_keys (CImpRun *r)
+{
+	CImport *ci = &r->c->cimport;
+
+	for (uint32_t i = 0; i < r->decl_count; i++) {
+		CDecl *d = r->decls + i;
+
+		if (d->skip || d->node == NO_NODE || d->kind == CDECL_FN
+				|| d->kind == CDECL_VAR) continue;
+		uint16_t klen = 0;
+		char *key = decl_key(r, d, &klen);
+		ASTNode *an = r->ast->nodes + d->node;
+
+		cimp_key_register(ci, r->a, d->node, an->str, an->len, key, klen);
+	}
+	for (uint32_t i = 0; i < r->decl_count; i++) {
+		CDecl *d = r->decls + i;
+
+		if (d->skip || d->node == NO_NODE || d->kind == CDECL_FN
+				|| d->kind == CDECL_VAR) continue;
+		CImportKey *k = cimp_key_for_node(ci, d->node);
+
+		if (!k) continue;
+		r->loc = d->loc;
+		uint16_t slen = 0;
+		char *sig = cimp_decl_sig(ci, r->a, r->ast, d->node, &slen);
+		uint32_t idx = (uint32_t)(k - ci->ckeys);
+
+		if (!cimp_key_set_sig(ci, r->a, idx, sig, slen))
+			cimp_error(r, "C type '%.*s' has a different layout/ABI definition in another import", (int)d->spell_len, d->spell);
+	}
+}
+
 static int make_directive (CImpRun *r, uint32_t node)
 {
 	cimp_map_init(&r->usrs, r->a);
@@ -362,6 +427,7 @@ static int make_directive (CImpRun *r, uint32_t node)
 	if (!r->failed) {
 		cimp_assign_names(r);
 		cimp_make_all(r);
+		register_decl_keys(r);
 	}
 	for (uint32_t i = 0; i < r->tu_count; i++)
 		clang_disposeTranslationUnit(r->tus[i]);

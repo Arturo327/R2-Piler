@@ -430,8 +430,8 @@ static void type_key (Sema *s, Kbuf *b, uint32_t decl, uint32_t owner, uint16_t 
 static void type_key_basic (Sema *s, Kbuf *b, uint32_t decl, ASTNode *ref)
 {
 	if (ref->type == NODE_TYPE_CONCRETE) {
-		kputc(b, 'c');
-		knum(b, ref->data_type);
+		kputc(b, 'b');
+		knum(b, type_canon(ref->data_type));
 		return;
 	}
 	int pi = tmpl_param_index(s, decl, ref->str, ref->len);
@@ -439,6 +439,13 @@ static void type_key_basic (Sema *s, Kbuf *b, uint32_t decl, ASTNode *ref)
 	if (pi >= 0) {
 		kputc(b, 't');
 		knum(b, (uint64_t)pi);
+		return;
+	}
+	TypeId id = sema_lookup_type(s, ref->str, ref->len, 0);
+
+	if (id != TYPE_ERROR) {
+		kputc(b, 'b');
+		knum(b, type_canon(id));
 		return;
 	}
 	kputc(b, 'n');
@@ -860,7 +867,7 @@ static TypeId infer_lit_default (ASTNode *n, TypeId at, int *lit)
 	if (at == TYPE_UNTYPED_UINT) return TYPE_u64;
 	if (at == TYPE_UNTYPED_CHAR) return TYPE_i8;
 	if (n && (n->type == NODE_LIT_STR || at == TYPE_STR)) return type_ptr_to(TYPE_i8);
-	if (n && (n->type == NODE_LIT_NULL || at == TYPE_NULL)) return TYPE_ERROR;
+	if (n && (n->type == NODE_LIT_NULL || at == TYPE_NULL)) return TYPE_NULL;
 	*lit = 0;
 	return TYPE_ERROR;
 }
@@ -1595,7 +1602,7 @@ static uint32_t clone_node (CloneCtx *c, uint32_t old)
 	nn.child = NO_NODE;
 	nn.type_node = NO_TYPE_NODE;
 	nn.tmpl = NO_TMPL;
-	if (src.type == NODE_FN_CALL) {
+	if (src.type == NODE_FN_CALL && !(src.flags & NODE_FLAG_INDIRECT)) {
 		int bi = clone_find_bind(c, src.str, src.len);
 		if (bi >= 0) {
 			nn.type = NODE_TMPL_CTOR;
@@ -1628,6 +1635,44 @@ static TmplBind *tmpl_make_binds (Sema *s, uint32_t decl, const TypeId *args, ui
 	return b;
 }
 
+void sema_type_fx_add (Sema *s, const TypeFx *fx)
+{
+	if (s->type_fx_count >= s->type_fx_cap) {
+		uint32_t old = s->type_fx_cap;
+		uint32_t cap = old ? old << 1 : 8;
+
+		s->type_fx = arena_realloc(s->arena, s->type_fx,
+				sizeof(TypeFx) * old, sizeof(TypeFx) * cap);
+		s->type_fx_cap = cap;
+	}
+	uint32_t at = s->type_fx_count;
+
+	while (at > 0 && s->type_fx[at - 1].node > fx->node) {
+		s->type_fx[at] = s->type_fx[at - 1];
+		at--;
+	}
+	s->type_fx[at] = *fx;
+	s->type_fx_count++;
+}
+
+static void clone_type_fx (Sema *s, const uint32_t *map, uint32_t old_total)
+{
+	uint32_t old_count = s->type_fx_count;
+
+	for (uint32_t i = 0; i < old_count; i++) {
+		TypeFx src = s->type_fx[i];
+
+		if (src.node >= old_total) continue;
+		uint32_t nn = map[src.node];
+
+		if (nn == NO_NODE) continue;
+		TypeFx nf = src;
+
+		nf.node = nn;
+		sema_type_fx_add(s, &nf);
+	}
+}
+
 static uint32_t tmpl_clone_decl (Sema *s, uint32_t decl, TmplBind *binds, uint32_t nbind)
 {
 	uint32_t old_total = s->ast->count;
@@ -1636,6 +1681,8 @@ static uint32_t tmpl_clone_decl (Sema *s, uint32_t decl, TmplBind *binds, uint32
 	memset(map, 0xFF, sizeof(uint32_t) * (old_total ? old_total : 1));
 	CloneCtx c = { s, binds, nbind, map, old_total, decl };
 	uint32_t root = clone_node(&c, decl);
+
+	clone_type_fx(s, map, old_total);
 	ASTNode *nn = s->ast->nodes + root;
 
 	nn->tmpl = NO_TMPL;
@@ -1823,6 +1870,12 @@ typedef struct SemaSave {
 	TypeId fn_expected;
 	uint32_t write_root;
 	uint32_t addr_operand;
+	uint32_t init_node;
+	uint8_t type_retry;
+	uint32_t type_deferred;
+	PreArg *pre_args;
+	uint32_t pre_count;
+	uint32_t pre_cap;
 	uint8_t in_imported;
 } SemaSave;
 
@@ -1845,6 +1898,12 @@ static void tmpl_sema_push (Sema *s, SemaSave *sv)
 	sv->fn_expected = s->fn_expected;
 	sv->write_root = s->write_root;
 	sv->addr_operand = s->addr_operand;
+	sv->init_node = s->init_node;
+	sv->type_retry = s->type_retry;
+	sv->type_deferred = s->type_deferred;
+	sv->pre_args = s->pre_args;
+	sv->pre_count = s->pre_count;
+	sv->pre_cap = s->pre_cap;
 	sv->in_imported = s->in_imported;
 }
 
@@ -1867,6 +1926,12 @@ static void tmpl_sema_pop (Sema *s, SemaSave *sv)
 	s->fn_expected = sv->fn_expected;
 	s->write_root = sv->write_root;
 	s->addr_operand = sv->addr_operand;
+	s->init_node = sv->init_node;
+	s->type_retry = sv->type_retry;
+	s->type_deferred = sv->type_deferred;
+	s->pre_args = sv->pre_args;
+	s->pre_count = sv->pre_count;
+	s->pre_cap = sv->pre_cap;
 	s->in_imported = sv->in_imported;
 }
 
@@ -1887,6 +1952,12 @@ static void tmpl_prepare_check (Sema *s, TmplInfo *info, SemaSave *sv, ErrSave *
 	s->fn_expected = TYPE_ERROR;
 	s->write_root = NO_NODE;
 	s->addr_operand = 0;
+	s->init_node = NO_NODE;
+	s->type_retry = 0;
+	s->type_deferred = 0;
+	s->pre_args = NULL;
+	s->pre_count = 0;
+	s->pre_cap = 0;
 	s->in_imported = 0;
 }
 

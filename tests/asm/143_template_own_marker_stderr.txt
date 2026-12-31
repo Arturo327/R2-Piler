@@ -1,0 +1,7 @@
+tests/asm/143_template_own_marker_src.r2:15:11: WARNING: unused parameter 'self'
+     15 |         destroy (self) { called += 100; }
+        |                  ^~~~
+tests/asm/143_template_own_marker_src.r2:18:13: WARNING: unused parameter 'p'
+     18 | pub fn rel (p : ptr C) : void { called += 1; }
+        |             ^
+0 errors, 2 warnings

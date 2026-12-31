@@ -1,0 +1,7 @@
+tests/asm/150_class_value_arg_src.r2:15:11: WARNING: unused parameter 'self'
+     15 |         destroy (self) { destroyed += 1; }
+        |                  ^~~~
+tests/asm/150_class_value_arg_src.r2:18:9: WARNING: unused parameter 'c'
+     18 | fn use (c : C) : i64 { return destroyed; }
+        |         ^
+0 errors, 2 warnings

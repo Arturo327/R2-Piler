@@ -226,7 +226,7 @@ static TypeId check_len_field (Sema *s, uint32_t idx, uint32_t left, TypeId type
 
 	if (n->len != 3 || memcmp(n->str, "len", 3) != 0) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
-				"type %s has no field '%.*s'", types[type].name,
+				"type %s has no field '%.*s'", type_display_name(type),
 				(int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
@@ -313,7 +313,7 @@ static TypeId check_dot_enum (Sema *s, uint32_t idx, Symbol *sym)
 	if (!v) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"enum '%s' has no variant '%.*s'",
-				types[enum_id].name, (int)n->len, n->str);
+				type_display_name(enum_id), (int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
@@ -336,7 +336,7 @@ static TypeId check_field (Sema *s, uint32_t idx, TypeId st)
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"%s '%s' has no field '%.*s'",
 				type_kind(st) == TK_CLASS ? "class" : "struct",
-				types[st].name, (int)n->len, n->str);
+				type_display_name(st), (int)n->len, n->str);
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}
@@ -545,7 +545,7 @@ static TypeId check_index_op (Sema *s, uint32_t idx, uint32_t base,
 
 	if (method == NO_NODE) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
-				"class '%s' has no operator '[]'", types[cls].name);
+				"class '%s' has no operator '[]'", type_display_name(cls));
 		check_index_args(s, first);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		return TYPE_ERROR;
@@ -560,7 +560,7 @@ static TypeId check_index_op (Sema *s, uint32_t idx, uint32_t base,
 	if (got != want) {
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
 				"operator '[]' of class '%s' expects %u index%s, got %u",
-				types[cls].name, want, want == 1 ? "" : "es", got);
+				type_display_name(cls), want, want == 1 ? "" : "es", got);
 		check_index_args(s, first);
 		s->ast->nodes[idx].data_type = TYPE_ERROR;
 		result = TYPE_ERROR;

@@ -156,7 +156,7 @@ static int operand_field_info (Sema *s, ASTNode *n, OperandInfo *info, const cha
 	const StructField *f = find_field(st, n->str, n->len);
 	if (!f) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "struct '%s' has no field '%.*s'",
-				types[st].name, (int)n->len, n->str);
+				type_display_name(st), (int)n->len, n->str);
 		return 0;
 	}
 	info_from_type(info, f->type);
@@ -207,7 +207,7 @@ static TypeId fold_layout_lit (Sema *s, uint32_t idx, uint64_t value)
 static TypeId err_incomplete_type (Sema *s, uint32_t idx, TypeId type)
 {
 	error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + idx),
-			"type '%s' is incomplete", types[type].name);
+			"type '%s' is incomplete", type_display_name(type));
 	s->ast->nodes[idx].data_type = TYPE_ERROR;
 	return TYPE_ERROR;
 }
@@ -243,7 +243,7 @@ static int offsetof_step (Sema *s, ASTNode *field, TypeId *type, uint64_t *off, 
 
 	if (!f) {
 		error_report(s->err, ERR_ERROR, node_loc(field),
-				"struct '%s' has no field '%.*s'", types[*type].name,
+				"struct '%s' has no field '%.*s'", type_display_name(*type),
 				(int)field->len, field->str);
 		return 0;
 	}
@@ -256,7 +256,7 @@ static int offsetof_step (Sema *s, ASTNode *field, TypeId *type, uint64_t *off, 
 	if (!last && !type_is_struct_like(f->type)) {
 		error_report(s->err, ERR_ERROR, node_loc(field),
 				"offsetof cannot traverse field '%.*s' of type %s",
-				(int)field->len, field->str, types[f->type].name);
+				(int)field->len, field->str, type_display_name(f->type));
 		return 0;
 	}
 
@@ -278,7 +278,7 @@ TypeId check_offsetof (Sema *s, uint32_t idx)
 	if (!type_is_struct_like(type)) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"offsetof requires a struct or union type, not '%s'",
-				types[type].name);
+				type_display_name(type));
 		n->data_type = TYPE_ERROR;
 		return TYPE_ERROR;
 	}

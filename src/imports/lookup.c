@@ -228,30 +228,50 @@ uint32_t sema_lookup (Sema *s, const char *name, uint16_t len)
 	return s->ast->nodes[decl->node].sym;
 }
 
+static TypeId lookup_origin_type (Sema *s, const char *name, uint16_t len, int *found)
+{
+	*found = 0;
+	if (s->tmpl_origin_mod == NO_MODULE_ID) return TYPE_ERROR;
+	ImportedDecl *origin = imports_origin_find(s, name, len, 1);
+
+	if (!origin) return TYPE_ERROR;
+	uint32_t osym = s->ast->nodes[origin->node].sym;
+
+	if (osym == NO_SYMBOL) return TYPE_ERROR;
+	*found = 1;
+	TypeId ot = s->table.symbols[osym].type;
+
+	if (ot != TYPE_ERROR) types[ot].used = 1;
+	return ot;
+}
+
 TypeId sema_lookup_type (Sema *s, const char *name, uint16_t len, int in_import)
 {
-	if (s->tmpl_origin_mod != NO_MODULE_ID) {
-		ImportedDecl *origin = imports_origin_find(s, name, len, 1);
-		if (origin) {
-			uint32_t osym = s->ast->nodes[origin->node].sym;
-			if (osym != NO_SYMBOL) {
-				TypeId ot = s->table.symbols[osym].type;
-				if (ot != TYPE_ERROR) types[ot].used = 1;
-				return ot;
-			}
-		}
-	}
+	int found = 0;
+	TypeId origin = lookup_origin_type(s, name, len, &found);
+
+	if (found) return origin;
 	TypeId id = find_type(name, len);
 	uint32_t tsym = sema_find_symbol(s, (char *)name, len);
+	int blocked = 0;
 
 	if (tsym != NO_SYMBOL && !in_import) {
 		uint32_t src = s->table.symbols[tsym].decl;
 
 		if (src != NO_NODE && (s->ast->nodes[src].flags & NODE_FLAG_EXPORT)
 				&& (s->ast->nodes[src].flags & NODE_FLAG_IMPORTED))
-			id = TYPE_ERROR;
+			blocked = 1;
 	}
-	if (id != TYPE_ERROR) return id;
+	if (id != TYPE_ERROR && !blocked) return id;
+	if (!blocked && tsym != NO_SYMBOL) {
+		Symbol *ts = &s->table.symbols[tsym];
+
+		if ((ts->kind == SYMBOL_TYPE || ts->kind == SYMBOL_ENUM)
+				&& ts->type != TYPE_ERROR) {
+			types[ts->type].used = 1;
+			return ts->type;
+		}
+	}
 	ImportedDecl *decl = imports_lookup(s, name, len);
 
 	if (!decl) return TYPE_ERROR;

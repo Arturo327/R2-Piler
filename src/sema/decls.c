@@ -16,12 +16,19 @@ static void decl_enum (Sema *s, uint32_t idx)
 		return;
 	}
 
+	CImportKey *key = sema_cimp_key(s, idx);
+
+	if (key && key->type) {
+		sema_declare(s, idx, SYMBOL_ENUM, (TypeId)key->type);
+		return;
+	}
 	TypeId id = add_type(n->str, n->len, TK_ENUM, TYPE_u32);
 	if (id == TYPE_ERROR) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "too many types");
 		return;
 	}
 	types[id].decl = idx;
+	if (key) key->type = id;
 	sema_declare(s, idx, SYMBOL_ENUM, id);
 }
 
@@ -99,7 +106,7 @@ static int enum_next_value (Sema *s, ASTNode *n, TypeId id, uint64_t prev,
 	if (full) {
 		error_report(s->err, ERR_ERROR, node_loc(n),
 				"enum variant value overflows the underlying type %s",
-				types[types[id].base].name);
+				type_display_name(types[id].base));
 		*out = 0;
 		return 0;
 	}
@@ -260,8 +267,6 @@ static void check_root (Sema *s)
 			check_global_var_init(s, idx);
 		}
 		else if (n->type == NODE_FN_DEC) {
-			if (n->flags & NODE_FLAG_PRIV)
-				error_report(s->err, ERR_ERROR, node_loc(n), "'priv' is only allowed inside a class");
 			if (is_tmpl_decl(s, idx)) {
 				idx = n->next_bro;
 				continue;
@@ -270,6 +275,8 @@ static void check_root (Sema *s)
 				idx = n->next_bro;
 				continue;
 			}
+			if (n->flags & NODE_FLAG_PRIV)
+				error_report(s->err, ERR_ERROR, node_loc(n), "'priv' is only allowed inside a class");
 			check_fn_dec(s, idx);
 		}
 		else if (n->type == NODE_CLASS_DEC) check_class_methods(s, idx);
@@ -501,8 +508,8 @@ static void require_public_type (Sema *s, TypeId type, uint32_t use)
 
 		if (decl && !(decl->flags & NODE_FLAG_PUB))
 			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
-					"public declaration exposes non-public type '%.*s'",
-					(int)types[type].len, types[type].name);
+					"public declaration exposes non-public type '%s'",
+					type_display_name(type));
 		return;
 	}
 	default:
@@ -664,8 +671,8 @@ static void check_export_type (Sema *s, TypeId type, uint32_t use)
 
 		if (decl && !visible)
 			error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + use),
-					"export declaration exposes non-export type '%.*s'",
-					(int)types[type].len, types[type].name);
+					"export declaration exposes non-export type '%s'",
+					type_display_name(type));
 		return;
 	}
 	default: return;

@@ -158,7 +158,7 @@ static TypeId resolve_fn_item(Sema *s, uint32_t *item, TypeId *out, uint8_t *don
 	if (id == TYPE_ERROR) return TYPE_ERROR;
 	if (id == TYPE_VOID || type_kind(id) == TK_FN) {
 		error_report(s->err, ERR_ERROR, node_loc(p),
-				"invalid function pointer %s type '%s'", what, types[id].name);
+				"invalid function pointer %s type '%s'", what, type_display_name(id));
 		return TYPE_ERROR;
 	}
 	*out = id;
@@ -213,7 +213,7 @@ static TypeId resolve_const_spec (Sema *s, ASTNode *ref, uint8_t *done, int *def
 			|| base == TYPE_ANY || type_kind(base) == TK_FN) {
 		error_report(s->err, ERR_ERROR, node_loc(ref),
 				"'const' cannot be applied to type %s;"
-				" only object types can be const", types[base].name);
+				" only object types can be const", type_display_name(base));
 		return TYPE_ERROR;
 	}
 
@@ -258,7 +258,7 @@ static TypeId resolve_spec_at (Sema *s, ASTNode *owner, uint8_t *done, int *defe
 	if (id == TYPE_ERROR) return TYPE_ERROR;
 	if (!ptr_base_ok(id)) {
 		error_report(s->err, ERR_ERROR, node_loc(ref),
-				"invalid pointer base type '%s'", types[id].name);
+				"invalid pointer base type '%s'", type_display_name(id));
 		return TYPE_ERROR;
 	}
 

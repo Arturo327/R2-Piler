@@ -35,7 +35,7 @@ void r2i_build_types (R2i *r)
 
 		if (id == TYPE_ERROR || id >= type_count) continue;
 		if (n->flags & NODE_FLAG_C_IMPORT) {
-			if (kind) r->type_syms[id] = (char *)n->str;
+			if (kind) r->type_syms[id] = mangle_plain(r->ir->arena, n->str, n->len);
 		} else if (!kind || (n->flags & NODE_FLAG_IMPORTED)) {
 			continue;
 		} else if (n->flags & NODE_FLAG_EXPORT) {

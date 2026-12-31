@@ -1,0 +1,10 @@
+tests/asm/153_own_param_unused_src.r2:13:13: WARNING: unused parameter 'p'
+     13 | pub fn rel (p : ptr i64) : void { called += 1; printf("REL\n"); }
+        |             ^
+tests/asm/153_own_param_unused_src.r2:15:12: WARNING: unused parameter 'p'
+     15 | fn unused (p : own(rel) ptr i64) : i64 {
+        |            ^
+tests/asm/153_own_param_unused_src.r2:23:6: WARNING: passing a pointer to a local variable to 'unused', which releases it; the memory does not come from the allocator
+     23 |         var s : i64 = unused($x);
+        |             ^
+0 errors, 3 warnings

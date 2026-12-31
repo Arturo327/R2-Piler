@@ -332,6 +332,52 @@ int32_t new_ident (FnState *st, uint8_t kind, uint32_t k, uint32_t root)
 	return id;
 }
 
+int fn_class_param_slot (IR *ir, IRFn *fn, uint32_t slot, TypeId *type, uint32_t *n8)
+{
+	if (!fn || fn->decl == NO_NODE || fn->decl >= ir->ast->count) return 0;
+	ASTNode *decl = ir->ast->nodes + fn->decl;
+
+	if (decl->type != NODE_FN_DEC) return 0;
+	uint32_t args = decl->child;
+	uint32_t ret = ir->ast->nodes[args].next_bro;
+	uint32_t cur = (uint32_t)fn_uses_sret(ir, ret);
+
+	for (uint32_t p = ir->ast->nodes[args].child; p != NO_NODE;
+			p = ir->ast->nodes[p].next_bro) {
+		ASTNode *pn = ir->ast->nodes + p;
+		TypeId t = pn->data_type;
+		uint32_t w = struct_eightbytes(t);
+		uint32_t span = w ? w : 1u + (uint32_t)type_dyn_rank(t);
+
+		if (slot >= cur && slot < cur + span) {
+			if (type_kind(type_repr(t)) != TK_CLASS) return 0;
+			if (type) *type = t;
+			if (n8) *n8 = w;
+			return 1;
+		}
+		cur += span;
+	}
+	return 0;
+}
+
+int32_t class_value_ident (FnState *st, uint32_t reg)
+{
+	if (!(reg < st->nn)) return -1;
+	Repr *r = st->regs + reg;
+
+	if (r->prov >= 0) return r->prov;
+	if (r->derived >= 0) return r->derived;
+	int32_t root = r->load_root;
+
+	if (root < 0 && r->alias >= 0 && (uint32_t)r->alias < st->nn) root = r->alias;
+	if (root < 0 || (uint32_t)root >= st->nn) return -1;
+	int32_t at = find_cell(st, (uint32_t)root, r->load_off, 0);
+
+	if (at >= 0) return (int32_t)st->cells[at].ident;
+	if (st->root_init[root] >= 0) return st->root_init[root];
+	return st->regs[root].prov;
+}
+
 void touch_ident (FnState *st, int32_t id, uint32_t k)
 {
 	if (id < 0) return;

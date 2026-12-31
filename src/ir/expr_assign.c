@@ -48,12 +48,69 @@ static uint32_t assign_slice_param (IR *ir, ASTNode *lhs, ASTNode *rhs)
 	return src;
 }
 
+static uint32_t gen_inherited_op_call (IR *ir, Symbol *ms, uint32_t dst_b, uint32_t tmp_b, TypeId owner)
+{
+	uint32_t n8 = struct_eightbytes(owner);
+	uint32_t words[2] = { NO_REG, NO_REG };
+
+	if (n8) pack_struct(ir, tmp_b, owner, words);
+	uint32_t argc = 1;
+	make_arg(ir, dst_b, 0);
+	if (n8) {
+		for (uint32_t i = 0; i < n8; i++)
+			make_arg(ir, words[i], argc++);
+	} else make_arg(ir, tmp_b, argc++);
+	ASTNode *mn = ir->ast->nodes + ms->decl;
+	uint32_t ret = ir->ast->nodes[mn->child].next_bro;
+	TypeId rtype = ir->ast->nodes[ret].data_type;
+
+	return make_call(ir, ms->ir_id, (uint16_t)argc, rtype == TYPE_VOID ? TYPE_VOID : rtype);
+}
+
+static void gen_inherited_op_copy (IR *ir, TypeId cls, uint32_t dst_d, uint32_t src_d)
+{
+	for (uint16_t i = 0; i < types[cls].field_count; i++) {
+		const StructField *f = types[cls].fields + i;
+
+		if (f->inherited || f->hidden) continue;
+		uint32_t da = add_offset(ir, dst_d, f->offset);
+		uint32_t sa = add_offset(ir, src_d, f->offset);
+
+		if (type_is_struct_like(f->type) || type_kind(f->type) == TK_ARRAY)
+			gen_copy(ir, da, sa, f->type);
+		else make_str_ptr(ir, da, make_ld_ptr(ir, sa, f->type), f->type);
+	}
+}
+
+static uint32_t gen_inherited_op_assign (IR *ir, ASTNode *n)
+{
+	ASTNode *lhs = ir->ast->nodes + n->child;
+	ASTNode *rhs = ir->ast->nodes + lhs->next_bro;
+	Symbol *ms = ir->symtab->symbols + n->sym;
+	TypeId cls = type_canon(type_unconst_of(lhs->data_type));
+	TypeId owner = (TypeId)ms->owner;
+	uint32_t off = 0;
+
+	if (!type_class_offset(cls, owner, &off)) off = 0;
+	uint32_t dst_d = gen_expr(ir, lhs);
+	uint32_t src_d = gen_expr(ir, rhs);
+	uint32_t dst_b = add_offset(ir, dst_d, off);
+	uint32_t tmp_b = new_struct_temp(ir, owner);
+
+	gen_copy(ir, tmp_b, add_offset(ir, src_d, off), owner);
+	uint32_t result = gen_inherited_op_call(ir, ms, dst_b, tmp_b, owner);
+
+	gen_inherited_op_copy(ir, cls, dst_d, src_d);
+	return result;
+}
+
 uint32_t gen_assign (IR *ir, ASTNode *n)
 {
 	ASTNode *lhs = ir->ast->nodes + n->child;
 	Symbol *sym = lhs->type == NODE_ID ? ir->symtab->symbols + lhs->sym : NULL;
 	int view = sym && sym->view;
 
+	if (n->op == 1 && n->sym != NO_SYMBOL) return gen_inherited_op_assign(ir, n);
 	if ((lhs->type == NODE_DOT || lhs->type == NODE_ID)
 			&& (type_dyn_rank(lhs->data_type) > 0 || view)) {
 		ASTNode *rhs = ir->ast->nodes + lhs->next_bro;

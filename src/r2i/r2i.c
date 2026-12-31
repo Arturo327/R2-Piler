@@ -285,14 +285,26 @@ static void r2i_make_c_imports (R2i *r, Sema *sema)
 	r2i_printf(r, "\n");
 }
 
+static inline void r2i_hex_line (R2i *r, const char *tag, ASTNode *node, const char *data, uint16_t len)
+{
+	r2i_printf(r, "// %s: %.*s ", tag, (int)node->len, node->str);
+	for (uint16_t i = 0; i < len; i++)
+		r2i_printf(r, "%02x", (unsigned char)data[i]);
+	r2i_printf(r, "\n");
+}
+
 static void r2i_make_c_names (R2i *r, CImportNamespace *ns)
 {
+	CImport *ci = r->sema->cimport;
+
 	for (uint32_t i = 0; i < ns->name_count; i++) {
 		CImportName *name = ns->names + i;
 		ASTNode *node = r->ir->ast->nodes + name->node;
+		CImportKey *key = ci ? cimp_key_for_node(ci, name->node) : NULL;
 
-		r2i_printf(r, "// c-name: %.*s = %.*s\n", (int)node->len, node->str,
-				(int)name->len, name->spell);
+		r2i_printf(r, "// c-name: %.*s = %.*s\n", (int)node->len, node->str, (int)name->len, name->spell);
+		if (key && key->key) r2i_hex_line(r, "c-key", node, key->key, key->key_len);
+		if (key && key->sig) r2i_hex_line(r, "c-sig", node, key->sig, key->sig_len);
 	}
 }
 

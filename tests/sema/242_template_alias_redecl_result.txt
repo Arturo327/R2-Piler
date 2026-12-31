@@ -1,0 +1,4 @@
+type A [9:6] depth=0 type=A base=i32
+fn g [11:4] depth=0 type=error
+fn g [12:4] depth=0 type=error
+fn main [14:8] depth=0 type=i64

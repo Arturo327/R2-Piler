@@ -1283,6 +1283,8 @@ delete(mi_free) m;                     // llamada indirecta al deallocator
     pointee (al morir el valor devuelto se libera el pointee, p. ej. `ptr own ptr T`).
   - `own(fn)` libera con `fn` (un símbolo C externo o una función `pub` de R2, simple o
     cualificada `mod::fn`);
+  - sobre un `ptr` a una clase con destructor, `own(fn)` llama solo a `fn`, sin llamar antes
+    al destructor; `own(delete)` destruye y libera, y `own(drop)` solo destruye;
   - `own(delete)` y `own(drop)` piden destruir+liberar o solo destruir.
   - `own` sin función infiere: clase → `drop`, `ptr` a clase con destructor → `delete`, y el
     resto → el deallocator por defecto o el par `allocator`/`deallocator` del módulo.
@@ -1657,6 +1659,9 @@ El ejemplo devuelve `17`: `a.speak()` despacha a `Dog::speak` (7), `d.speak()` d
     desplaza la dirección.
 - **Miembros heredados**: la derivada hereda campos, métodos, operadores (`op`, `op =`,
   `op []`, ...), `init` y `destroy`.
+  - Si la derivada no define `op =` y la base sí, asignar `a = b` entre valores `D` aplica el
+    `op =` de la base a la subparte base de `a` y después copia campo a campo los campos
+    propios de `D`.
   - Un método de la derivada con la misma firma que uno virtual de la base lo sobrescribe
     aunque no repita `virtual`; con otros parámetros convive como sobrecarga (el punto 8.3).
   - Si el método de la base no era virtual, una misma firma en la derivada la oculta para la
@@ -2413,9 +2418,10 @@ Un ejemplo inválido típico es usar `i++` dentro de una expresión (`x = i++;`)
   - La opción `--leak-report` (el punto 16) añade además los avisos de valores no probados y de
     `defer (x)` que nunca dispara.
   - `x` debe ser una variable local o parámetro, o una celda de una local/parámetro (un campo
-    `s.p` o un elemento con índice constante `a[1]`; el índice dinámico es error), y el cuerpo
-    solo puede usar `x` (sin asignarle), globals y las variables que el propio cuerpo declare:
-    cualquier otra local es error.
+    `s.p` o un elemento con índice constante plegable en compilación como `a[1]` o `a[1 + 1]`,
+    comprobado en límites; el índice dinámico es error), y el cuerpo solo puede usar `x` (sin
+    asignarle), globals y las variables que el propio cuerpo declare: cualquier otra local es
+    error.
   - Sobre un parámetro prestado se avisa de que el cuerpo correrá al morir el handle local pero
     el valor no se libera automáticamente.
   - Si la función devuelve ese valor, el valor escapa al llamador y el cuerpo de `defer (x)` se
@@ -2995,6 +3001,11 @@ pub fn probe (d : ptr dma::DMA) : u8 { return d.active; }
     cabecera; la propagación es transitiva.
   - Namespaces idénticos de varios módulos se fusionan; si difieren (misma cabecera con otras
     definiciones, u otra ruta) es error.
+  - Cada declaración C tiene un tipo canónico compartido por todos los namespaces: si
+    `b.h` incluye `a.h`, `a::T` y `b::T` son el mismo tipo y los typedefs son transparentes;
+    también coinciden entre módulos que ven la misma declaración con `as` distintos.
+  - Al fusionar se valida la firma de layout/ABI (tamaño, alineación, offsets y tipos de
+    campo); dos definiciones distintas de la misma declaración son error.
   - Un `import C` directo que coincide con un namespace ya recibido no se vuelve a procesar; si
     no coincide, error.
 - La API pública puede usar tipos C: `pub`/`export` pueden exponer `ptr dma::DMA`, y todo
@@ -3103,8 +3114,9 @@ pub fn main () : i64 {
   valor**; no se infieren del tipo esperado del resultado, del tipo de retorno ni del tipo
   esperado de un puntero a función.
 - Los literales flexibles se resuelven por su tipo por defecto (`i64`, `u64`, `i8`, `f64`,
-  `string`/`ptr i8`, `NULL`); se prueba primero la coincidencia exacta y después las
-  conversiones implícitas admitidas (`f32` a `f64`, ensanchamientos, array a slice, etc.).
+  `string`/`ptr i8`, y `nil` para `NULL`); `NULL` como argumento de una plantilla infiere
+  `T = nil`. Se prueba primero la coincidencia exacta y después las conversiones implícitas
+  admitidas (`f32` a `f64`, ensanchamientos, array a slice, etc.).
 - La inferencia es estructural: `ptr T` deduce `T` del puntero o del decay de array/slice,
   `T[]`/`T[N]` del slice/array, `const T` del tipo sin `const`, `fn(T) : U` de un puntero a
   función de esa aridad, y un mismo `T` repetido debe unificar al mismo tipo.

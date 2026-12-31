@@ -208,7 +208,7 @@ static void check_view_init (Sema *s, uint32_t idx)
 			"cannot initialize view '%.*s' (%s) with a value of type %s;"
 			" a view requires an array or slice of the same rank and element type,"
 			" with the same size in every sized dimension",
-			(int)n->len, n->str, types[n->data_type].name,
+			(int)n->len, n->str, type_display_name(n->data_type),
 			type_display_name(init));
 }
 
@@ -481,7 +481,7 @@ static void check_param_default (Sema *s, uint32_t param, int is_public)
 	if (!ok)
 		error_report(s->err, ERR_ERROR, node_loc(s->ast->nodes + cast),
 				"default argument type %s does not match parameter type %s; use an explicit cast with 'as'",
-				type_display_name(def_type), types[type].name);
+				type_display_name(def_type), type_display_name(type));
 	else if (is_public) check_default_syms(s, def, pname, plen);
 }
 

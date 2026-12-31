@@ -1,0 +1,7 @@
+tests/asm/147_template_init_node_src.r2:11:41: WARNING: redundant cast to 'i64'; the value already has that type
+     11 | fn tmpl<T> (x : T) : i64 { return g + x as i64; }
+        |                                         ^~
+tests/asm/147_template_init_node_src.r2:13:25: note: in instantiation of 'tmpl<i64>' requested here
+     13 | var g : i64 = plain() + tmpl<i64>(1);
+        |                         ^~~~
+0 errors, 1 warning

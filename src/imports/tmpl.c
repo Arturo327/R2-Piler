@@ -23,6 +23,14 @@ typedef struct TmpLineRec {
 	uint16_t hex_len;
 } TmpLineRec;
 
+typedef struct TmpFxRec {
+	uint32_t node;
+	uint16_t level;
+	uint8_t mark;
+	const char *fn;
+	uint16_t fn_len;
+} TmpFxRec;
+
 typedef struct TmpRec {
 	const char *mod;
 	uint16_t mod_len;
@@ -42,6 +50,9 @@ typedef struct TmpRec {
 	TmpLineRec *lines;
 	uint32_t line_count;
 	uint32_t line_cap;
+	TmpFxRec *fxs;
+	uint32_t fx_count;
+	uint32_t fx_cap;
 } TmpRec;
 
 static int hex_val (char c)
@@ -190,6 +201,18 @@ static void tmp_lines_push (TmpRec *rec, Arena *a, const TmpLineRec *ln)
 		rec->line_cap = cap;
 	}
 	rec->lines[rec->line_count++] = *ln;
+}
+
+static void tmp_fx_push (TmpRec *rec, Arena *a, const TmpFxRec *fx)
+{
+	if (rec->fx_count >= rec->fx_cap) {
+		uint32_t old = rec->fx_cap;
+		uint32_t cap = old ? old << 1 : 8;
+
+		rec->fxs = arena_realloc(a, rec->fxs, sizeof(TmpFxRec) * old, sizeof(TmpFxRec) * cap);
+		rec->fx_cap = cap;
+	}
+	rec->fxs[rec->fx_count++] = *fx;
 }
 
 static int parse_tpl_node (Arena *a, TmpRec *rec, const char *p, const char *end)
@@ -341,6 +364,20 @@ static uint32_t find_class_node (ImportLoader *l, uint32_t module_idx, const cha
 	return NO_NODE;
 }
 
+static int tpl_fill_text (Compiler *c, ASTNode *n, TmpNodeRec *src)
+{
+	if (!tmpl_node_has_str(src->type, src->flags)) return 0;
+	if (src->str_hex && src->str_hex_len) {
+		uint16_t slen = 0;
+
+		n->str = hex_decode(&c->arena, src->str_hex, src->str_hex_len, &slen);
+		return n->str ? 0 : 1;
+	}
+	n->str = arena_alloc(&c->arena, 1);
+	n->str[0] = '\0';
+	return 0;
+}
+
 static int tpl_fill_node (Compiler *c, uint32_t base, uint32_t idx, TmpRec *rec, ASTNode *out)
 {
 	TmpNodeRec *src = rec->nodes + idx;
@@ -371,16 +408,7 @@ static int tpl_fill_node (Compiler *c, uint32_t base, uint32_t idx, TmpRec *rec,
 		n.u64 = src->u64 == NO_NODE ? NO_NODE : base + (uint32_t)src->u64;
 	} else if (tmpl_node_has_str(src->type, src->flags)) n.u64 = 0;
 	else n.u64 = src->u64;
-	if (tmpl_node_has_str(src->type, src->flags)) {
-		if (src->str_hex && src->str_hex_len) {
-			uint16_t slen = 0;
-			n.str = hex_decode(&c->arena, src->str_hex, src->str_hex_len, &slen);
-			if (!n.str) return 1;
-		} else {
-			n.str = arena_alloc(&c->arena, 1);
-			n.str[0] = '\0';
-		}
-	}
+	if (tpl_fill_text(c, &n, src)) return 1;
 	*out = n;
 	return 0;
 }
@@ -433,6 +461,27 @@ static void tpl_register_origin (Compiler *c, uint32_t module_idx, TmpRec *rec, 
 	}
 }
 
+static void add_parser_type_fx (Compiler *c, uint32_t node, uint16_t level, uint8_t mark, const char *fn, uint16_t fn_len)
+{
+	Parser *p = &c->parser;
+
+	if (p->type_fx_count >= p->type_fx_cap) {
+		uint32_t old = p->type_fx_cap;
+		uint32_t cap = old ? old << 1 : 8;
+
+		p->type_fx = arena_realloc(p->arena, p->type_fx, sizeof(TypeFx) * old, sizeof(TypeFx) * cap);
+		p->type_fx_cap = cap;
+	}
+	uint32_t at = p->type_fx_count;
+
+	while (at > 0 && p->type_fx[at - 1].node > node) {
+		p->type_fx[at] = p->type_fx[at - 1];
+		at--;
+	}
+	p->type_fx[at] = (TypeFx){ node, fn, fn_len, level, mark };
+	p->type_fx_count++;
+}
+
 static int finalize_tpl_record (ImportLoader *l, uint32_t module_idx, TmpRec *rec)
 {
 	Compiler *c = l->c;
@@ -445,6 +494,12 @@ static int finalize_tpl_record (ImportLoader *l, uint32_t module_idx, TmpRec *re
 	uint32_t base = ast_reserve_nodes(c, rec->node_count);
 	for (uint32_t i = 0; i < rec->node_count; i++)
 		if (tpl_fill_node(c, base, i, rec, &ast->nodes[base + i])) return 1;
+	for (uint32_t i = 0; i < rec->fx_count; i++) {
+		TmpFxRec *fx = rec->fxs + i;
+
+		if (fx->node >= rec->node_count) return 1;
+		add_parser_type_fx(c, base + fx->node, fx->level, fx->mark, fx->fn, fx->fn_len);
+	}
 	uint32_t root = base + rec->root_local;
 	if (tpl_attach_root(l, module_idx, rec, root)) return 1;
 	tpl_register_origin(c, module_idx, rec, root);
@@ -502,6 +557,25 @@ static int parse_tpl_line (ImportLoader *l, TmpRec *rec, const char **pp, const 
 	return 0;
 }
 
+static int parse_tpl_fx (ImportLoader *l, TmpRec *rec, const char *p, const char *end)
+{
+	uint64_t node, level, mark;
+	const char *tok;
+	size_t tlen;
+
+	if (!read_num(&p, end, &node) || !read_num(&p, end, &level)
+			|| !read_num(&p, end, &mark) || !read_tok(&p, end, &tok, &tlen))
+		return 1;
+	TmpFxRec fx = { (uint32_t)node, (uint16_t)level, (uint8_t)mark, NULL, 0 };
+
+	if (!(tlen == 1 && tok[0] == '-')) {
+		fx.fn = hex_decode(&l->c->arena, tok, tlen, &fx.fn_len);
+		if (!fx.fn) return 1;
+	}
+	tmp_fx_push(rec, &l->c->arena, &fx);
+	return 0;
+}
+
 static int parse_tpl_header (ImportLoader *l, uint32_t module_idx, TmpRec *rec, const char *line, size_t len)
 {
 	const char *p = line;
@@ -531,6 +605,7 @@ static int parse_tpl_header (ImportLoader *l, uint32_t module_idx, TmpRec *rec, 
 	if (klen == 4 && memcmp(key, "file", 4) == 0) return parse_tpl_file(l, rec, &p, end);
 	if (klen == 4 && memcmp(key, "line", 4) == 0) return parse_tpl_line(l, rec, &p, end);
 	if (klen == 4 && memcmp(key, "node", 4) == 0) return parse_tpl_node(&l->c->arena, rec, p, end) ? 0 : 1;
+	if (klen == 2 && memcmp(key, "fx", 2) == 0) return parse_tpl_fx(l, rec, p, end);
 	if (klen == 3 && memcmp(key, "end", 3) == 0) return finalize_tpl_record(l, module_idx, rec);
 	return 0;
 }
