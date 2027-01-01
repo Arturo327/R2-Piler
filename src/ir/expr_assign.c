@@ -67,12 +67,16 @@ static uint32_t gen_inherited_op_call (IR *ir, Symbol *ms, uint32_t dst_b, uint3
 	return make_call(ir, ms->ir_id, (uint16_t)argc, rtype == TYPE_VOID ? TYPE_VOID : rtype);
 }
 
-static void gen_inherited_op_copy (IR *ir, TypeId cls, uint32_t dst_d, uint32_t src_d)
+static void gen_inherited_op_copy (IR *ir, TypeId cls, TypeId owner, uint32_t base_off, uint32_t dst_d, uint32_t src_d)
 {
+	uint32_t lo = base_off;
+	uint32_t hi = base_off + types[owner].size;
+
 	for (uint16_t i = 0; i < types[cls].field_count; i++) {
 		const StructField *f = types[cls].fields + i;
 
-		if (f->inherited || f->hidden) continue;
+		if (f->hidden) continue;
+		if (f->offset >= lo && f->offset < hi) continue;
 		uint32_t da = add_offset(ir, dst_d, f->offset);
 		uint32_t sa = add_offset(ir, src_d, f->offset);
 
@@ -100,7 +104,7 @@ static uint32_t gen_inherited_op_assign (IR *ir, ASTNode *n)
 	gen_copy(ir, tmp_b, add_offset(ir, src_d, off), owner);
 	uint32_t result = gen_inherited_op_call(ir, ms, dst_b, tmp_b, owner);
 
-	gen_inherited_op_copy(ir, cls, dst_d, src_d);
+	gen_inherited_op_copy(ir, cls, owner, off, dst_d, src_d);
 	return result;
 }
 

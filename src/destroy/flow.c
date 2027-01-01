@@ -439,21 +439,73 @@ static uint32_t container_delay_use (FnState *st, int32_t id, uint32_t use)
 	return maxuse;
 }
 
-static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
+static int32_t alias_top_id (FnState *st, int32_t id)
+{
+	for (int hop = 0; hop < 64 && id >= 0; hop++) {
+		int32_t up = st->d->idents[id].alias_of;
+
+		if (up < 0 || up == id) break;
+		id = up;
+	}
+	return id;
+}
+
+static int alias_parent_defer (FnState *st, uint32_t b, uint32_t reg, int32_t id, uint32_t *use)
+{
+	int32_t top = alias_top_id(st, id);
+
+	if (top == id) return 0;
+	Ident *tp = st->d->idents + top;
+	if (tp->root >= st->nn || st->root_init[tp->root] != top) return 0;
+	uint32_t proot = tp->root;
+	Ident *cur = st->d->idents + id;
+
+	if (ident_destroy(tp)) {
+		if (*use > st->use_k[proot]) st->use_k[proot] = *use;
+		cur->dropped = 1;
+		cur->exit_scheduled = 1;
+		return 1;
+	}
+	if (!ident_destroy(cur)) {
+		cur->dropped = 1;
+		cur->exit_scheduled = 1;
+		return 1;
+	}
+	if (st->block_of && b < st->block_n && reg_live_out(st, b, proot)) {
+		cur->dropped = 1;
+		cur->exit_scheduled = 1;
+		return 1;
+	}
+	uint32_t top_use = st->use_k[proot];
+
+	if (top_use > *use) *use = top_use;
+	if (*use > st->use_k[reg]) st->use_k[reg] = *use;
+	tp->dropped = 1;
+	tp->exit_scheduled = 1;
+	st->root_init[proot] = -1;
+	return 0;
+}
+
+static int exit_ident_early (FnState *st, uint32_t b, int32_t id, int force)
 {
 	if (st->record && unused_own_param(st, id)) {
 		destroy_mark_dead(st, id);
-		return;
+		return 1;
 	}
 	if (st->d->idents[id].owner_id >= 0) {
 		destroy_mark_dead(st, id);
-		return;
+		return 1;
 	}
 	if (st->d->idents[id].in_container) {
 		destroy_mark_dead(st, id);
-		return;
+		return 1;
 	}
-	if (exit_ident_guard(st, b, id, force)) return;
+	return exit_ident_guard(st, b, id, force);
+}
+
+static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
+{
+	if (exit_ident_early(st, b, id, force)) return;
 	CellRef cref = { .reg = NO_REG };
 
 	uint32_t use;
@@ -464,6 +516,12 @@ static void exit_ident (FnState *st, uint32_t b, int32_t id, int force)
 		return;
 	if (cref.reg != NO_REG)
 		use = container_delay_use(st, id, use);
+	if (cref.reg != NO_REG
+			&& alias_parent_defer(st, b, cref.reg, id, &use)) {
+		if (st->root_init[cref.reg] == id) st->root_init[cref.reg] = -1;
+		destroy_mark_dead(st, id);
+		return;
+	}
 	if (st->record || param_slot_of(st, cref.reg) < 0)
 		destroy_mark_dead(st, id);
 	if (cref.reg != NO_REG) {
@@ -627,30 +685,42 @@ static int root_copy_parent_live (FnState *st, uint32_t b, int32_t id)
 	return par_live;
 }
 
+static int clear_dead_root_one (FnState *st, uint32_t b, uint32_t r)
+{
+	int32_t id = st->root_init[r];
+
+	if (id < 0 || root_alias_live(st, r)) return 0;
+	uint32_t init = st->block_of[st->d->idents[id].birth];
+	if (reg_live_out(st, b, r) && reach_use(st, b, init, r)) return 0;
+	if (defer_ident_redefined(st, id, st->bend, r)) return 0;
+	if (root_has_live_child(st, r, id)) return 0;
+	uint32_t use = st->use_k[r];
+	if (alias_parent_defer(st, b, r, id, &use)) {
+		st->root_init[r] = -1;
+		return 1;
+	}
+	if (root_copy_parent_live(st, b, id)) {
+		st->root_init[r] = -1;
+		return 1;
+	}
+	if (!ident_row_in_block(st, b, id)) {
+		RowSpec rs = { .id = id, .reg = r, .owns = 1, .point = use };
+		exit_death(st, &rs);
+		Ident *cur = st->d->idents + id;
+		if (cur->alias_of >= 0 && cur->escaped) cur->dropped = 1;
+	}
+	st->root_init[r] = -1;
+	return 1;
+}
+
 static void clear_dead_roots (FnState *st, uint32_t b)
 {
-	for (uint32_t r = 0; r < st->nn; r++) {
-		int32_t id = st->root_init[r];
-		uint32_t init;
+	for (uint32_t pass = 0; pass < st->nn; pass++) {
+		int changed = 0;
 
-		if (id < 0 || root_alias_live(st, r)) continue;
-		init = st->block_of[st->d->idents[id].birth];
-		if (reg_live_out(st, b, r) && reach_use(st, b, init, r)) continue;
-		if (defer_ident_redefined(st, id, st->bend, r)) continue;
-		if (root_has_live_child(st, r, id)) continue;
-		if (root_copy_parent_live(st, b, id)) {
-			st->root_init[r] = -1;
-			continue;
-		}
-		if (!ident_row_in_block(st, b, id)) {
-			RowSpec rs = { .id = id, .reg = r, .owns = 1,
-					.point = st->use_k[r] };
-			Ident *cur = st->d->idents + id;
-
-			exit_death(st, &rs);
-			if (cur->alias_of >= 0 && cur->escaped) cur->dropped = 1;
-		}
-		st->root_init[r] = -1;
+		for (uint32_t r = 0; r < st->nn; r++)
+			changed |= clear_dead_root_one(st, b, r);
+		if (!changed) return;
 	}
 }
 
@@ -1125,6 +1195,8 @@ static void entry_ident_insert (FnState *st, uint32_t b, RowSpec *dth)
 static int entry_ident_guard (FnState *st, uint32_t b, int32_t id)
 {
 	if (id >= 0 && st->d->idents[id].owner_id >= 0) return 1;
+	if (id >= 0 && st->d->idents[id].dropped
+			&& st->d->idents[id].alias_of >= 0) return 1;
 	if (holder_live_in(st, b, id)) return 1;
 	if (has_live_alias(st, id)) return 1;
 	if (cell_param_rooted(st, id)) {

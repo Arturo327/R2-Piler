@@ -340,6 +340,52 @@ static void gen_single_return (IR *ir, ASTNode *n, uint32_t ret)
 	make_ret(ir, v, ret_slot_type(type));
 }
 
+static uint32_t class_destroy_node_ir (IR *ir, TypeId cls)
+{
+	uint32_t decl = types[cls].decl;
+
+	if (decl >= ir->ast->count) return NO_NODE;
+	for (uint32_t m = ir->ast->nodes[decl].child; m != NO_NODE; m = ir->ast->nodes[m].next_bro) {
+		ASTNode *d = ir->ast->nodes + m;
+
+		if (d->type == NODE_FN_DEC && (d->flags & NODE_FLAG_DESTROY)
+				&& d->sym != NO_SYMBOL) return m;
+	}
+	return NO_NODE;
+}
+
+static uint32_t find_base_destroy (IR *ir, TypeId owner)
+{
+	TypeId cur = type_canon(type_unconst_of(types[owner].parent));
+
+	for (int depth = 0; depth < type_count && cur < type_count
+			&& type_kind(cur) == TK_CLASS; depth++) {
+		uint32_t bd = class_destroy_node_ir(ir, cur);
+
+		if (bd != NO_NODE) return bd;
+		cur = type_canon(type_unconst_of(types[cur].parent));
+	}
+	return NO_NODE;
+}
+
+static int base_destroy_self_arg (IR *ir, ASTNode *fn, ASTNode *base, TypeId owner, uint32_t bowner)
+{
+	uint32_t first = ir->ast->nodes[base->child].child;
+
+	if (first == NO_NODE || !(ir->ast->nodes[first].flags & NODE_FLAG_SELF)) return 0;
+	uint32_t selfp = ir->ast->nodes[fn->child].child;
+
+	if (selfp == NO_NODE || !(ir->ast->nodes[selfp].flags & NODE_FLAG_SELF)) return -1;
+	Symbol *sp = ir->symtab->symbols + ir->ast->nodes[selfp].sym;
+	uint32_t ptr = sp->ir_id;
+	uint32_t off;
+
+	if (type_class_offset(owner, bowner, &off) && off)
+		ptr = make_op(ir, IR_ADD, ptr, make_const(ir, off, TYPE_i64), TYPE_i64);
+	make_arg(ir, ptr, 0);
+	return 1;
+}
+
 static void gen_base_destroy (IR *ir)
 {
 	if (ir->cur_fn >= ir->fn_count) return;
@@ -349,55 +395,19 @@ static void gen_base_destroy (IR *ir)
 	ASTNode *fn = ir->ast->nodes + decl;
 
 	if (!(fn->flags & NODE_FLAG_DESTROY)) return;
-	Symbol *owns = ir->symtab->symbols + fn->sym;
-	TypeId owner = owns->owner;
-	TypeId parent = type_canon(type_unconst_of(types[owner].parent));
+	TypeId owner = ir->symtab->symbols[fn->sym].owner;
+	uint32_t bd = find_base_destroy(ir, owner);
 
-	if (parent >= type_count || type_kind(parent) != TK_CLASS) return;
-	uint32_t bd = NO_NODE;
-
-	for (TypeId cur = parent; cur < type_count && type_kind(cur) == TK_CLASS; ) {
-		uint32_t cls_decl = types[cur].decl;
-
-		if (cls_decl < ir->ast->count) {
-			for (uint32_t m = ir->ast->nodes[cls_decl].child; m != NO_NODE;
-					m = ir->ast->nodes[m].next_bro) {
-				ASTNode *d = ir->ast->nodes + m;
-
-				if (d->type == NODE_FN_DEC && (d->flags & NODE_FLAG_DESTROY)
-						&& d->sym != NO_SYMBOL) {
-					bd = m;
-					break;
-				}
-			}
-		}
-		if (bd != NO_NODE) break;
-		cur = type_canon(type_unconst_of(types[cur].parent));
-		if (cur >= type_count || type_kind(cur) != TK_CLASS) return;
-	}
 	if (bd == NO_NODE) return;
 	ASTNode *base = ir->ast->nodes + bd;
 	Symbol *bfn = ir->symtab->symbols + base->sym;
-	uint32_t argc = 0;
+	int argc = base_destroy_self_arg(ir, fn, base, owner, bfn->owner);
 
-	if (ir->ast->nodes[base->child].child != NO_NODE
-			&& (ir->ast->nodes[ir->ast->nodes[base->child].child].flags
-				& NODE_FLAG_SELF)) {
-		uint32_t selfp = ir->ast->nodes[fn->child].child;
+	if (argc < 0) return;
+	uint32_t at = ir->instr_count;
 
-		if (selfp == NO_NODE || !(ir->ast->nodes[selfp].flags & NODE_FLAG_SELF))
-			return;
-		Symbol *sp = ir->symtab->symbols + ir->ast->nodes[selfp].sym;
-		uint32_t ptr = sp->ir_id;
-		uint32_t off;
-
-		if (type_class_offset(owner, bfn->owner, &off) && off)
-			ptr = make_op(ir, IR_ADD, ptr,
-					make_const(ir, off, TYPE_i64), TYPE_i64);
-		make_arg(ir, ptr, 0);
-		argc = 1;
-	}
 	make_call(ir, bfn->ir_id, (uint16_t)argc, TYPE_VOID);
+	ir->origins[at] = IR_ORIGIN_BASE_DESTROY;
 }
 
 static void gen_return (IR *ir, ASTNode *n)
@@ -420,13 +430,22 @@ static void gen_return (IR *ir, ASTNode *n)
 	gen_single_return(ir, n, ret);
 }
 
+static void gen_scoped_body (IR *ir, ASTNode *n)
+{
+	uint32_t mark = ir->defer_depth;
+
+	gen_stmt(ir, n);
+	for (uint32_t d = ir->defer_depth; d > mark; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
+	ir->defer_depth = mark;
+}
+
 static void gen_branch (IR *ir, uint32_t cond, uint32_t body, uint32_t end, int more)
 {
 	ASTNode *nodes = ir->ast->nodes;
 	uint32_t next = more ? ir->label_count++ : end;
 
 	gen_jump_if(ir, nodes + cond, next, 0);
-	gen_stmt(ir, nodes + body);
+	gen_scoped_body(ir, nodes + body);
 	if (!more) return;
 	make_jump(ir, IR_JMP, NO_REG, end);
 	make_label(ir, next);
@@ -447,7 +466,7 @@ static void gen_if (IR *ir, ASTNode *n)
 		ASTNode *b = nodes + branch;
 		int more = b->next_bro != NO_NODE;
 
-		if (b->type == NODE_ELSE) gen_stmt(ir, nodes + b->child);
+		if (b->type == NODE_ELSE) gen_scoped_body(ir, nodes + b->child);
 		else gen_branch(ir, b->child, nodes[b->child].next_bro, end, more);
 		branch = b->next_bro;
 	}
@@ -492,15 +511,6 @@ static void gen_loop_jump (IR *ir, ASTNode *n)
 	make_jump(ir, IR_JMP, NO_REG, target);
 }
 
-static void gen_loop_body (IR *ir, ASTNode *n)
-{
-	uint32_t mark = ir->defer_depth;
-
-	gen_stmt(ir, n);
-	for (uint32_t d = ir->defer_depth; d > mark; d--) defer_anchor(ir, ir->defer_stack[d - 1]);
-	ir->defer_depth = mark;
-}
-
 static void gen_while (IR *ir, ASTNode *n)
 {
 	ASTNode *nodes = ir->ast->nodes;
@@ -512,14 +522,14 @@ static void gen_while (IR *ir, ASTNode *n)
 
 	make_jump(ir, IR_JMP, NO_REG, l_cond);
 	make_label(ir, l_body);
-	gen_loop_body(ir, nodes + body);
+	gen_scoped_body(ir, nodes + body);
 	make_label(ir, l_cond);
 	gen_jump_if(ir, nodes + n->child, l_body, 1);
 
 	uint32_t brk = ir->loops[slot].break_label;
 
 	ir->loop_count--;
-	if (els != NO_NODE) gen_stmt(ir, nodes + nodes[els].child);
+	if (els != NO_NODE) gen_scoped_body(ir, nodes + nodes[els].child);
 	if (brk != NO_LABEL) make_label(ir, brk);
 }
 
@@ -533,14 +543,14 @@ static void gen_do_while (IR *ir, ASTNode *n)
 	uint32_t slot = push_loop(ir, NO_LABEL, l_cond);
 
 	make_label(ir, l_body);
-	gen_loop_body(ir, nodes + body);
+	gen_scoped_body(ir, nodes + body);
 	make_label(ir, l_cond);
 	gen_jump_if(ir, nodes + n->child, l_body, 1);
 
 	uint32_t brk = ir->loops[slot].break_label;
 
 	ir->loop_count--;
-	if (els != NO_NODE) gen_stmt(ir, nodes + nodes[els].child);
+	if (els != NO_NODE) gen_scoped_body(ir, nodes + nodes[els].child);
 	if (brk != NO_LABEL) make_label(ir, brk);
 }
 
@@ -562,7 +572,7 @@ static void gen_for (IR *ir, ASTNode *n)
 		make_jump(ir, IR_JMP, NO_REG, l_cond);
 
 	make_label(ir, l_body);
-	gen_loop_body(ir, body);
+	gen_scoped_body(ir, body);
 	if (ir->loops[slot].cont_label != NO_LABEL)
 		make_label(ir, ir->loops[slot].cont_label);
 	gen_stmt(ir, updt);
@@ -573,7 +583,7 @@ static void gen_for (IR *ir, ASTNode *n)
 	uint32_t brk = ir->loops[slot].break_label;
 
 	ir->loop_count--;
-	if (els != NO_NODE) gen_stmt(ir, nodes + nodes[els].child);
+	if (els != NO_NODE) gen_scoped_body(ir, nodes + nodes[els].child);
 	if (brk != NO_LABEL) make_label(ir, brk);
 	if (ir->dwarf) dw_scope_end(ir, saved);
 }

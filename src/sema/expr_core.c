@@ -43,15 +43,12 @@ static TypeId check_expr_node (Sema *s, uint32_t idx, TypeId want)
 	case NODE_TMPL_CTOR: {
 		if (n->str && n->len) {
 			uint32_t sym = sema_lookup(s, n->str, n->len);
+			Symbol *sy = sym == NO_SYMBOL ? NULL : s->table.symbols + sym;
 
-			if (sym != NO_SYMBOL) {
-				uint8_t kind = s->table.symbols[sym].kind;
-
-				if (kind == SYMBOL_VAR || kind == SYMBOL_PARAM
-						|| kind == SYMBOL_FN) {
-					n->type = NODE_FN_CALL;
-					return check_fn_call(s, idx);
-				}
+			if (sy && sy->depth > 0
+					&& (sy->kind == SYMBOL_VAR || sy->kind == SYMBOL_PARAM)) {
+				n->type = NODE_FN_CALL;
+				return check_fn_call(s, idx);
 			}
 		}
 		TypeId cls = type_canon(n->data_type);

@@ -819,9 +819,12 @@ static void diag_template_preview (const CandDiag *d, uint32_t tdecl, const Type
 	Sema *s = d->s;
 	int eph = 0;
 	uint32_t mark = s->ast->count;
+	uint32_t fx_mark = s->type_fx_count;
 	uint32_t prev = tmpl_preview(s, tdecl, args, cnt, &eph);
 
 	if (prev == NO_NODE) {
+		if (eph && s->ast->count > mark) s->ast->count = mark;
+		if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
 		cand_note(s, tdecl, "cannot instantiate template with these arguments");
 		return;
 	}
@@ -837,6 +840,7 @@ static void diag_template_preview (const CandDiag *d, uint32_t tdecl, const Type
 		diag_map_failure(s, tdecl, &p, &fail, d->sh->count);
 	else cand_note(s, tdecl, "arguments do not match");
 	if (eph && s->ast->count > mark) s->ast->count = mark;
+	if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
 }
 
 static void diag_template_candidate (const CandDiag *d, uint32_t tdecl)
@@ -1121,18 +1125,25 @@ static void tmpl_value_eval (ValueSel *vs, uint32_t tdecl)
 	}
 	int eph = 0;
 	uint32_t mark = s->ast->count;
+	uint32_t fx_mark = s->type_fx_count;
 	uint32_t prev = tmpl_preview(s, tdecl, vs->exp, vs->exp_count, &eph);
 
-	if (prev == NO_NODE) return;
+	if (prev == NO_NODE) {
+		if (eph && s->ast->count > mark) s->ast->count = mark;
+		if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
+		return;
+	}
 	if (!vs->first_t) vs->first_t = tdecl;
 	if (vs->want == TYPE_ERROR) {
 		vs->chosen_t = tdecl;
 		vs->hits++;
 		if (eph && s->ast->count > mark) s->ast->count = mark;
+		if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
 		return;
 	}
 	TypeId ft = build_fn_value(s, prev);
 	if (eph && s->ast->count > mark) s->ast->count = mark;
+	if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
 	if (ft != TYPE_ERROR && (ft == vs->want || type_canon(ft) == type_canon(vs->want))) {
 		vs->chosen_t = tdecl;
 		vs->hits++;
@@ -1599,13 +1610,18 @@ static int tmpl_eval_candidate (Sema *s, uint32_t tdecl, const CallShape *sh, co
 	if (!tmpl_check_constraints(s, tdecl, args, cnt, 0, 0)) return 2;
 	int eph = 0;
 	uint32_t mark = s->ast->count;
+	uint32_t fx_mark = s->type_fx_count;
 	uint32_t prev = tmpl_preview(s, tdecl, args, cnt, &eph);
 
-	if (prev == NO_NODE) return 0;
+	if (prev == NO_NODE) {
+		if (eph && s->ast->count > mark) s->ast->count = mark;
+		if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
+		return 0;
+	}
 	CandPick pick;
-
 	int scored = tmpl_score_decl(s, prev, sh, dot_form, &pick);
 	if (eph && s->ast->count > mark) s->ast->count = mark;
+	if (eph && s->type_fx_count > fx_mark) s->type_fx_count = fx_mark;
 	if (!scored) return 0;
 	ev->preview = prev;
 	ev->pick = pick;

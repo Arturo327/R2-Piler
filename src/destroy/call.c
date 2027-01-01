@@ -1600,6 +1600,7 @@ static int call_skip_defer_clone (FnState *st, CallCtx *cx)
 static int call_skip_dropped_destroy (FnState *st, CallCtx *cx)
 {
 	if (!st->record || !fn_is_class_destroy(st, cx->fn)) return 0;
+	if (st->ir->origins[st->start + cx->k] == IR_ORIGIN_BASE_DESTROY) return 0;
 	uint32_t arg = pending_arg0(st, 0);
 
 	if (arg == NO_REG || !arg_was_dropped(st, arg)) return 0;

@@ -370,7 +370,8 @@ static uint32_t parse_indirect_call (Parser *p, uint32_t callee)
 	p->ast.nodes[node].u64 = callee;
 	p->ast.nodes[node].len = p->ast.nodes[callee].len;
 	p->ast.nodes[node].flags |= NODE_FLAG_INDIRECT;
-	if (p->ast.nodes[callee].tmpl != NO_TMPL) {
+	if (p->ast.nodes[callee].tmpl != NO_TMPL
+			&& p->ast.nodes[callee].type == NODE_DOT) {
 		p->ast.nodes[node].tmpl = p->ast.nodes[callee].tmpl;
 		p->ast.nodes[callee].tmpl = NO_TMPL;
 	}

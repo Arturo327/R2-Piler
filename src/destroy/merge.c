@@ -563,7 +563,8 @@ typedef struct EdgeCtx {
 
 static int edge_death_skip (FnState *st, EdgeCtx *cx, int32_t id)
 {
-	return (st->d->idents[id].escaped && !st->d->idents[id].may_released)
+	return st->d->idents[id].dropped || st->d->idents[id].exit_scheduled
+			|| (st->d->idents[id].escaped && !st->d->idents[id].may_released)
 			|| st->d->idents[id].in_container
 			|| has_live_alias(st, id)
 			|| holder_live_in(st, cx->b, id)

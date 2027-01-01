@@ -474,18 +474,13 @@ static void report_super_required (Sema *s, uint32_t idx, TypeId parent)
 			type_display_name(s->curr_class), type_display_name(parent));
 }
 
-static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent,
-		uint32_t *out, int *picked_out)
+static int resolve_super_init (Sema *s, uint32_t idx, TypeId parent, uint32_t *out, int *picked_out)
 {
 	ASTNode *n = s->ast->nodes + idx;
 	uint32_t init = class_init_node(s, parent);
 
 	if (init == NO_NODE) {
 		error_report(s->err, ERR_ERROR, node_loc(n), "base class '%s' has no initializer", type_display_name(parent));
-		return 0;
-	}
-	if (n->virt && base_init_requires_args(s, init)) {
-		report_super_required(s, idx, parent);
 		return 0;
 	}
 	uint32_t chosen = init;

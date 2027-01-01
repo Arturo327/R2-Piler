@@ -873,8 +873,13 @@ static int write_param_effects (FnState *st)
 
 		if (tracked)
 			eff = ident_effect(st->d->idents + st->sum.param_ids[slot]);
-		if (fn->ret_alias_valid && slot == fn->ret_alias_arg)
-			eff = IR_EFFECT_ESCAPE;
+		if (fn->ret_alias_valid && slot == fn->ret_alias_arg) {
+			TypeId pt = TYPE_ERROR;
+			uint32_t n8 = 0;
+
+			if (!(fn_class_param_slot(st->ir, st->fn, slot, &pt, &n8) && n8))
+				eff = IR_EFFECT_ESCAPE;
+		}
 		if (fn->hoist_escape_valid && slot == fn->hoist_escape_arg)
 			eff = IR_EFFECT_ESCAPE;
 		if (tracked && fn->param_inferred[slot] != eff) {

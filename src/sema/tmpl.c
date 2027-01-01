@@ -199,15 +199,31 @@ static void type_text_fn (Sema *s, Kbuf *b, ASTNode *n)
 	uint16_t rcount = (uint16_t)n->u64;
 
 	kput(b, "fn(", 3);
-	for (uint32_t i = 0; item != NO_NODE && i < count + rcount; i++) {
+	for (uint32_t i = 0; i < count && item != NO_NODE; i++) {
 		ASTNode *it = s->ast->nodes + item;
 
-		if (i == count) kput(b, ") : ", 4);
-		else if (i) kput(b, ", ", 2);
+		if (i) kput(b, ", ", 2);
 		type_text_into(s, b, item, it->type_node, it->data_type);
 		item = it->next_bro;
 	}
+	if (n->flags & NODE_FLAG_VARARG) kput(b, count ? ", ..." : "...", count ? 5 : 3);
 	kputc(b, ')');
+	if (rcount == 1 && item != NO_NODE) {
+		ASTNode *it = s->ast->nodes + item;
+
+		kput(b, " : ", 3);
+		type_text_into(s, b, item, it->type_node, it->data_type);
+	} else if (rcount > 1) {
+		kput(b, " : (", 4);
+		for (uint32_t i = 0; i < rcount && item != NO_NODE; i++) {
+			ASTNode *it = s->ast->nodes + item;
+
+			if (i) kput(b, ", ", 2);
+			type_text_into(s, b, item, it->type_node, it->data_type);
+			item = it->next_bro;
+		}
+		kputc(b, ')');
+	}
 }
 
 static void type_text_into (Sema *s, Kbuf *b, uint32_t owner, uint16_t tn, TypeId dt)
@@ -459,7 +475,13 @@ static void type_key_compound (Sema *s, Kbuf *b, uint32_t decl, uint32_t ref_idx
 	kputc(b, tag);
 	kputc(b, '(');
 	if (ref->type == NODE_TYPE_ARRAY) {
-		expr_key(s, b, ref->child);
+		uint64_t dim;
+		int folded = dim_value(s, ref->child, &dim);
+
+		if (folded) {
+			kputc(b, 'i');
+			knum(b, dim);
+		} else expr_key(s, b, ref->child);
 		kputc(b, ',');
 	}
 	type_key(s, b, decl, ref_idx, ref->type_node, ref->data_type);
@@ -923,14 +945,17 @@ static int infer_seq_pattern (Infer *in, uint32_t ref_idx, ASTNode *ref, TypeId 
 
 static int infer_fn_pattern (Infer *in, uint32_t ref_idx, ASTNode *ref, TypeId at, uint32_t expr)
 {
-	TypeId pr = type_ptr_repr(at);
 	TypeId ft;
-	uint32_t item;
 
-	if (pr == TYPE_ERROR || type_kind(types[pr].base) != TK_FN) return 0;
-	ft = types[pr].base;
+	if (type_kind(at) == TK_FN) ft = at;
+	else {
+		TypeId pr = type_ptr_repr(at);
+
+		if (pr == TYPE_ERROR || type_kind(types[pr].base) != TK_FN) return 0;
+		ft = types[pr].base;
+	}
 	if (types[ft].param_count != ref->sym || types[ft].ret_count != (uint16_t)ref->u64) return 0;
-	item = ref->child;
+	uint32_t item = ref->child;
 	for (uint16_t i = 0; i < types[ft].param_count && item != NO_NODE; i++) {
 		ASTNode *it = in->s->ast->nodes + item;
 		if (!infer_pattern(in, item, it->type_node, it->data_type, types[ft].params[i], expr)) return 0;
@@ -1341,7 +1366,20 @@ static int class_assign_ok (Sema *s, TypeId cls, uint8_t op, TypeId recv)
 	return class_op_ok(s, cls, base, recv);
 }
 
-static int scalar_op_ok (Sema *s, TypeId t, uint8_t op)
+static int scalar_index_ok (TypeId t, int is_ptr)
+{
+	TypeKind tk = type_kind(t);
+
+	if (tk == TK_ARRAY || tk == TK_SLICE) return 1;
+	TypeId pr = type_ptr_repr(t);
+
+	if (!is_ptr || pr == TYPE_ERROR) return 0;
+	TypeId base = type_unconst_of(types[pr].base);
+
+	return base != TYPE_VOID && type_kind(base) != TK_FN;
+}
+
+static int scalar_op_ok (TypeId t, uint8_t op)
 {
 	TypeId u = type_unconst_of(type_repr(t));
 	TypeKind k = type_kind(u);
@@ -1350,8 +1388,6 @@ static int scalar_op_ok (Sema *s, TypeId t, uint8_t op)
 	int is_ptr = type_ptr_repr(t) != TYPE_ERROR;
 	int is_fn_ptr = is_ptr && type_kind(type_repr(t)) == TK_PTR
 			&& type_kind(type_unconst_of(types[type_ptr_repr(t)].base)) == TK_FN;
-
-	(void)s;
 	switch (op) {
 	case OP_EQ: case OP_NE:
 		return is_int || is_float || is_ptr || t == TYPE_NULL;
@@ -1378,7 +1414,7 @@ static int scalar_op_ok (Sema *s, TypeId t, uint8_t op)
 	case OP_INC: case OP_DEC:
 		return is_int || is_float || (is_ptr && !is_fn_ptr);
 	case OP_INDEX:
-		return is_ptr || type_kind(t) == TK_ARRAY || type_kind(t) == TK_SLICE;
+		return scalar_index_ok(t, is_ptr);
 	default:
 		return 0;
 	}
@@ -1393,7 +1429,7 @@ static int cons_op_ok (Sema *s, TypeId t, uint8_t op)
 			return class_assign_ok(s, cls, op, t);
 		return class_op_ok(s, cls, op, t);
 	}
-	return scalar_op_ok(s, t, op);
+	return scalar_op_ok(t, op);
 }
 
 static const char *cons_name (uint8_t op)
